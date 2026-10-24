@@ -603,6 +603,17 @@ export const App: React.FC = () => {
           if (path) parts.push(`lut3d=file='${path}'`);
           break;
         }
+        case "chroma-key": {
+          const params = effect.params as Record<string, unknown>;
+          const color = (params.color as string) || "#00ff00";
+          const similarity = Number(params.similarity ?? 0.15);
+          const blend = Number(params.blend ?? 0.1);
+          const hex = color.replace("#", "0x");
+          parts.push(
+            `chromakey=color=${hex}:similarity=${similarity.toFixed(2)}:blend=${blend.toFixed(2)}`,
+          );
+          break;
+        }
       }
     }
     return parts.length > 0 ? parts.join(",") : undefined;

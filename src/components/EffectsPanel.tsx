@@ -109,6 +109,13 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
   const volumeKeyframes = selectedClip?.keyframes?.volume ?? [];
   const blendMode = (selectedClip?.effects.find((e) => e.id === "blend-mode")?.params.value as string) || "normal";
   const lutPath = (selectedClip?.effects.find((e) => e.id === "lut")?.params.value as string) || "";
+  const chromaKeyEffect = selectedClip?.effects.find((e) => e.id === "chroma-key");
+  const chromaKey = {
+    enabled: chromaKeyEffect?.enabled ?? false,
+    color: (chromaKeyEffect?.params.color as string) || "#00ff00",
+    similarity: Number(chromaKeyEffect?.params.similarity ?? 0.15),
+    blend: Number(chromaKeyEffect?.params.blend ?? 0.1),
+  };
 
   if (!selectedClip) {
     return (
@@ -313,6 +320,116 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
           />
         </div>
 
+
+
+        {/* Chroma Key */}
+        <div className="space-y-2 border-t border-[#222] pt-3">
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-medium text-[#aaa]">Chroma Key</label>
+            <button
+              onClick={() => {
+                if (!selectedClipId) return;
+                updateClipEffects(selectedClipId, {
+                  id: "chroma-key",
+                  type: "ai_segmentation",
+                  params: {
+                    color: chromaKey.color,
+                    similarity: chromaKey.similarity,
+                    blend: chromaKey.blend,
+                  },
+                  enabled: !chromaKey.enabled,
+                });
+              }}
+              className={`text-[10px] px-2 py-0.5 rounded border transition ${
+                chromaKey.enabled
+                  ? "bg-[#1a2e1f] border-[#2a4a2a] text-green-400"
+                  : "bg-[#1a1a1a] border-[#333] text-[#aaa]"
+              }`}
+            >
+              {chromaKey.enabled ? "On" : "Off"}
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] text-[#888]">Key Color</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                value={chromaKey.color}
+                disabled={!chromaKey.enabled}
+                onChange={(e) => {
+                  if (!selectedClipId) return;
+                  updateClipEffects(selectedClipId, {
+                    id: "chroma-key",
+                    type: "ai_segmentation",
+                    params: { ...chromaKey, color: e.target.value },
+                    enabled: chromaKey.enabled,
+                  });
+                }}
+                className="w-8 h-8 rounded bg-transparent border-0 p-0 disabled:opacity-30"
+              />
+              <input
+                type="text"
+                value={chromaKey.color}
+                disabled={!chromaKey.enabled}
+                onChange={(e) => {
+                  if (!selectedClipId) return;
+                  updateClipEffects(selectedClipId, {
+                    id: "chroma-key",
+                    type: "ai_segmentation",
+                    params: { ...chromaKey, color: e.target.value },
+                    enabled: chromaKey.enabled,
+                  });
+                }}
+                className="flex-1 bg-[#1a1a1a] border border-[#333] rounded text-[11px] px-2 py-1 text-[#ccc] disabled:opacity-30"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] text-[#888]">Similarity</label>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={chromaKey.similarity}
+              disabled={!chromaKey.enabled}
+              onChange={(e) => {
+                if (!selectedClipId) return;
+                updateClipEffects(selectedClipId, {
+                  id: "chroma-key",
+                  type: "ai_segmentation",
+                  params: { ...chromaKey, similarity: parseFloat(e.target.value) },
+                  enabled: chromaKey.enabled,
+                });
+              }}
+              className="w-full h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500 disabled:opacity-30"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] text-[#888]">Blend</label>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={chromaKey.blend}
+              disabled={!chromaKey.enabled}
+              onChange={(e) => {
+                if (!selectedClipId) return;
+                updateClipEffects(selectedClipId, {
+                  id: "chroma-key",
+                  type: "ai_segmentation",
+                  params: { ...chromaKey, blend: parseFloat(e.target.value) },
+                  enabled: chromaKey.enabled,
+                });
+              }}
+              className="w-full h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500 disabled:opacity-30"
+            />
+          </div>
+        </div>
         {/* Color effects */}
         <div className="space-y-3">
           <label className="text-[11px] font-medium text-[#aaa]">Color & Filters</label>

@@ -159,7 +159,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [ ] Full filter graph editor (node-based or stacked filters)
 - [ ] Motion graphics / titles generator
 - [ ] Sticker / overlay library
-- [ ] Green-screen keyer UI beyond chroma-key fallback
+- [x] **Green-screen chroma-key UI**: color picker, similarity/blend sliders, enable toggle; real-time canvas preview; FFmpeg `chromakey` export
+- [ ] Full AI segmentation preview (per-frame ONNX inference in preview)
 - [ ] LUT / color grading wheels
 
 ### Audio
@@ -257,7 +258,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Full green-screen keyer UI and segmentation preview**.
-2. **Speed ramping, magnetic snapping, clip grouping**.
-3. **CI pipeline** — automate build, test, and clippy.
-4. **Batch export presets**.
+1. **Speed ramping, magnetic snapping, clip grouping**.
+2. **CI pipeline** — automate build, test, and clippy.
+3. **Batch export presets**.
