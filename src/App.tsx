@@ -54,6 +54,8 @@ export const App: React.FC = () => {
     resolution,
     name,
     loadProject: loadProjectState,
+    undo,
+    redo,
   } = useProjectStore();
 
   const playbackRef = useRef<number | null>(null);
@@ -91,6 +93,23 @@ export const App: React.FC = () => {
       if (playbackRef.current) cancelAnimationFrame(playbackRef.current);
     };
   }, [isPlaying, isLooping, timeline.duration, setPlayheadPosition]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.ctrlKey && (e.key === "z" || e.key === "Z")) {
+        e.preventDefault();
+        undo();
+      } else if (e.ctrlKey && (e.key === "y" || e.key === "Y")) {
+        e.preventDefault();
+        redo();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        handlePlayPause();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [undo, redo, handlePlayPause]);
 
   const handleImport = (assets: MediaAsset[]) => {
     for (const asset of assets) {

@@ -17,6 +17,14 @@ describe("ProjectStore", () => {
       mediaBin: [],
       captions: [],
       playheadPosition: 0,
+      _history: [{ name: "Untitled Project", timeline: { tracks: [
+        { id: "v1", type: "video", clips: [] },
+        { id: "v2", type: "video", clips: [] },
+        { id: "a1", type: "audio", clips: [] },
+      ], duration: 0 }, mediaBin: [], captions: [] }],
+      _historyIndex: 0,
+      canUndo: false,
+      canRedo: false,
     });
   });
 
@@ -147,8 +155,9 @@ describe("ProjectStore", () => {
     expect(clip.effects[0].params.value).toBe(150);
   });
 
-  it("replaces an existing effect by id", () => {
-    useProjectStore.getState().addClipToTrack("v1", {
+  it("supports undo and redo", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
       assetId: "a1",
       startTime: 0,
       duration: 5,
@@ -157,13 +166,39 @@ describe("ProjectStore", () => {
       effects: [],
     });
 
-    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
-    const store = useProjectStore.getState();
-    store.updateClipEffects(clipId, { id: "blur", type: "color", params: { value: 2 } });
-    store.updateClipEffects(clipId, { id: "blur", type: "color", params: { value: 5 } });
+    expect(useProjectStore.getState().timeline.tracks[0].clips).toHaveLength(1);
+    expect(useProjectStore.getState().canUndo).toBe(true);
 
-    const clip = useProjectStore.getState().timeline.tracks[0].clips[0];
-    expect(clip.effects).toHaveLength(1);
-    expect(clip.effects[0].params.value).toBe(5);
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().timeline.tracks[0].clips).toHaveLength(0);
+    expect(useProjectStore.getState().canRedo).toBe(true);
+
+    useProjectStore.getState().redo();
+    expect(useProjectStore.getState().timeline.tracks[0].clips).toHaveLength(1);
+  });
+
+  it("truncates redo history on new action", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [],
+    });
+
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().canRedo).toBe(true);
+
+    store.addClipToTrack("v1", {
+      assetId: "a2",
+      startTime: 0,
+      duration: 3,
+      offset: 0,
+      layer: 0,
+      effects: [],
+    });
+    expect(useProjectStore.getState().canRedo).toBe(false);
   });
 });

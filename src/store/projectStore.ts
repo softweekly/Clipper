@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import type { ProjectState, Clip, MediaAsset, Effect } from "../types/project";
 
+interface HistoryEntry {
+  name: string;
+  timeline: ProjectState["timeline"];
+  mediaBin: ProjectState["mediaBin"];
+  captions: ProjectState["captions"];
+}
+
 interface ProjectStore extends ProjectState {
   // Actions
   setProjectName: (name: string) => void;
@@ -12,15 +19,39 @@ interface ProjectStore extends ProjectState {
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
   loadProject: (state: ProjectState) => void;
   updateClipEffects: (clipId: string, effect: Effect) => void;
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   playheadPosition: number;
+  // Internal history state
+  _history: HistoryEntry[];
+  _historyIndex: number;
 }
+
+const MAX_HISTORY = 50;
 
 const computeDuration = (tracks: { clips: { startTime: number; duration: number }[] }[]) => {
   const allClips = tracks.flatMap((t) => t.clips);
   return Math.max(0, ...allClips.map((c) => c.startTime + c.duration));
 };
 
-export const useProjectStore = create<ProjectStore>((set) => ({
+function safeClone<T>(value: T): T {
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return value;
+  }
+}
+
+const cloneHistoryEntry = (state: ProjectState): HistoryEntry => ({
+  name: state.name,
+  timeline: safeClone(state.timeline),
+  mediaBin: safeClone(state.mediaBin),
+  captions: safeClone(state.captions),
+});
+
+const initialProjectState: ProjectState = {
   id: "project-1",
   name: "Untitled Project",
   resolution: { width: 1920, height: 1080, fps: 30 },
@@ -34,14 +65,47 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   },
   mediaBin: [],
   captions: [],
+};
+
+function pushHistory(
+  state: ProjectStore,
+  nextState: ProjectState,
+): Pick<ProjectStore, "_history" | "_historyIndex" | "canUndo" | "canRedo"> {
+  const trimmed = state._history.slice(0, state._historyIndex + 1);
+  const entry = cloneHistoryEntry(nextState);
+  const nextHistory = [...trimmed, entry];
+  if (nextHistory.length > MAX_HISTORY) {
+    nextHistory.shift();
+  }
+  const nextIndex = nextHistory.length - 1;
+
+  return {
+    _history: nextHistory,
+    _historyIndex: nextIndex,
+    canUndo: nextIndex > 0,
+    canRedo: false,
+  };
+}
+
+export const useProjectStore = create<ProjectStore>((set) => ({
+  ...initialProjectState,
   playheadPosition: 0,
 
-  setProjectName: (name) => set({ name }),
+  _history: [cloneHistoryEntry(initialProjectState)],
+  _historyIndex: 0,
+  canUndo: false,
+  canRedo: false,
+
+  setProjectName: (name) => set((state) => {
+    const next = { ...state, name };
+    return { ...next, ...pushHistory(state, next) };
+  }),
 
   addAsset: (asset) =>
-    set((state) => ({
-      mediaBin: [...state.mediaBin, asset],
-    })),
+    set((state) => {
+      const next = { ...state, mediaBin: [...state.mediaBin, asset] };
+      return { ...next, ...pushHistory(state, next) };
+    }),
 
   addClipToTrack: (trackId, clipData) =>
     set((state) => {
@@ -57,13 +121,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         return track;
       });
 
-      return {
+      const next = {
+        ...state,
         timeline: {
           ...state.timeline,
           tracks: newTracks,
           duration: computeDuration(newTracks),
         },
       };
+      return { ...next, ...pushHistory(state, next) };
     }),
 
   moveClip: (clipId, newStartTime) =>
@@ -76,13 +142,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
             : clip,
         ),
       }));
-      return {
+      const next = {
+        ...state,
         timeline: {
           ...state.timeline,
           tracks: newTracks,
           duration: computeDuration(newTracks),
         },
       };
+      return { ...next, ...pushHistory(state, next) };
     }),
 
   updateClipDuration: (clipId, newDuration) =>
@@ -95,13 +163,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
             : clip,
         ),
       }));
-      return {
+      const next = {
+        ...state,
         timeline: {
           ...state.timeline,
           tracks: newTracks,
           duration: computeDuration(newTracks),
         },
       };
+      return { ...next, ...pushHistory(state, next) };
     }),
 
   removeClip: (clipId) =>
@@ -110,13 +180,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...track,
         clips: track.clips.filter((c) => c.id !== clipId),
       }));
-      return {
+      const next = {
+        ...state,
         timeline: {
           ...state.timeline,
           tracks: newTracks,
           duration: computeDuration(newTracks),
         },
       };
+      return { ...next, ...pushHistory(state, next) };
     }),
 
   setPlayheadPosition: (time) =>
@@ -126,17 +198,21 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     })),
 
   loadProject: (state) =>
-    set({
-      id: state.id,
-      name: state.name,
-      resolution: state.resolution,
-      timeline: {
-        ...state.timeline,
-        duration: computeDuration(state.timeline.tracks),
-      },
-      mediaBin: state.mediaBin,
-      captions: state.captions || [],
-      playheadPosition: 0,
+    set((prev) => {
+      const next = {
+        ...prev,
+        id: state.id,
+        name: state.name,
+        resolution: state.resolution,
+        timeline: {
+          ...state.timeline,
+          duration: computeDuration(state.timeline.tracks),
+        },
+        mediaBin: state.mediaBin,
+        captions: state.captions || [],
+        playheadPosition: 0,
+      };
+      return { ...next, ...pushHistory(prev, next) };
     }),
 
   updateClipEffects: (clipId, effect) =>
@@ -149,6 +225,42 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           return { ...clip, effects: [...others, effect] };
         }),
       }));
-      return { timeline: { ...state.timeline, tracks: newTracks } };
+      const next = {
+        ...state,
+        timeline: { ...state.timeline, tracks: newTracks },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  undo: () =>
+    set((state) => {
+      if (state._historyIndex <= 0) return state;
+      const entry = state._history[state._historyIndex - 1];
+      return {
+        ...state,
+        name: entry.name,
+        timeline: { ...entry.timeline, duration: computeDuration(entry.timeline.tracks) },
+        mediaBin: entry.mediaBin,
+        captions: entry.captions,
+        _historyIndex: state._historyIndex - 1,
+        canUndo: state._historyIndex - 1 > 0,
+        canRedo: true,
+      };
+    }),
+
+  redo: () =>
+    set((state) => {
+      if (state._historyIndex >= state._history.length - 1) return state;
+      const entry = state._history[state._historyIndex + 1];
+      return {
+        ...state,
+        name: entry.name,
+        timeline: { ...entry.timeline, duration: computeDuration(entry.timeline.tracks) },
+        mediaBin: entry.mediaBin,
+        captions: entry.captions,
+        _historyIndex: state._historyIndex + 1,
+        canUndo: true,
+        canRedo: state._historyIndex + 1 < state._history.length - 1,
+      };
     }),
 }));

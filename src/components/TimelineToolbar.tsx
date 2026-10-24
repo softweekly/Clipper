@@ -1,4 +1,5 @@
 import type React from "react";
+import { useProjectStore } from "../store/projectStore";
 import {
   Undo,
   Redo,
@@ -17,9 +18,9 @@ import {
 } from "lucide-react";
 
 export const TimelineToolbar: React.FC = () => {
+  const { undo, redo, canUndo, canRedo } = useProjectStore();
+
   const tools = [
-    { icon: Undo, label: "Undo" },
-    { icon: Redo, label: "Redo" },
     { icon: Scissors, label: "Split" },
     { icon: Trash2, label: "Delete" },
     { icon: Crop, label: "Crop" },
@@ -34,6 +35,25 @@ export const TimelineToolbar: React.FC = () => {
 
   return (
     <div className="h-9 bg-[#151515] border-b border-[#2a2a2a] flex items-center px-2 gap-1">
+      <button
+        onClick={undo}
+        disabled={!canUndo}
+        className="p-1.5 rounded hover:bg-[#2a2a2a] text-[#aaa] hover:text-white transition disabled:opacity-30 disabled:cursor-not-allowed"
+        title="Undo (Ctrl+Z)"
+      >
+        <Undo size={14} />
+      </button>
+      <button
+        onClick={redo}
+        disabled={!canRedo}
+        className="p-1.5 rounded hover:bg-[#2a2a2a] text-[#aaa] hover:text-white transition disabled:opacity-30 disabled:cursor-not-allowed"
+        title="Redo (Ctrl+Y)"
+      >
+        <Redo size={14} />
+      </button>
+
+      <div className="w-px h-5 bg-[#333] mx-1" />
+
       {tools.map((tool) => (
         <button
           key={tool.label}
