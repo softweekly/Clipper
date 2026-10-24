@@ -31,6 +31,16 @@ export interface Clip {
   offset: number; // Start point within the source asset (seconds)
   layer: number;
   effects: Effect[];
+  opacity: number; // 0.0 - 1.0
+  transform: Transform;
+}
+
+export interface Transform {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number; // degrees
 }
 
 export interface Transition {
@@ -44,8 +54,9 @@ export interface Transition {
 
 export interface Effect {
   id: string;
-  type: "color" | "transform" | "ai_segmentation" | "audio_filter";
+  type: "color" | "transform" | "ai_segmentation" | "audio_filter" | "lut";
   params: Record<string, unknown>;
+  enabled: boolean;
 }
 
 export interface MediaAsset {
@@ -56,6 +67,7 @@ export interface MediaAsset {
   type: "video" | "audio" | "image";
   resolution?: { width: number; height: number };
   transcript?: TranscriptionSegment[];
+  proxyPath?: string;
 }
 
 export interface Caption {

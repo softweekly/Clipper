@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ProjectState, Clip, MediaAsset, Effect, Transition } from "../types/project";
+import type { ProjectState, Clip, MediaAsset, Effect, Transition, Transform } from "../types/project";
 
 interface HistoryEntry {
   name: string;
@@ -13,6 +13,7 @@ interface ProjectStore extends ProjectState {
   // Actions
   setProjectName: (name: string) => void;
   addAsset: (asset: MediaAsset) => void;
+  updateAsset: (assetId: string, patch: Partial<MediaAsset>) => void;
   addClipToTrack: (trackId: string, clip: Omit<Clip, "id">) => void;
   moveClip: (clipId: string, newStartTime: number) => void;
   updateClipDuration: (clipId: string, newDuration: number) => void;
@@ -21,6 +22,8 @@ interface ProjectStore extends ProjectState {
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
   loadProject: (state: ProjectState) => void;
   updateClipEffects: (clipId: string, effect: Effect) => void;
+  updateClipOpacity: (clipId: string, opacity: number) => void;
+  updateClipTransform: (clipId: string, transform: Transform) => void;
   addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
   addTransition: (transition: Omit<Transition, "id">) => void;
   removeTransition: (id: string) => void;
@@ -113,6 +116,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   addAsset: (asset) =>
     set((state) => {
       const next = { ...state, mediaBin: [...state.mediaBin, asset] };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateAsset: (assetId, patch) =>
+    set((state) => {
+      const next = {
+        ...state,
+        mediaBin: state.mediaBin.map((a) => (a.id === assetId ? { ...a, ...patch } : a)),
+      };
       return { ...next, ...pushHistory(state, next) };
     }),
 
@@ -269,13 +281,37 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         clips: track.clips.map((clip) => {
           if (clip.id !== clipId) return clip;
           const others = clip.effects.filter((e) => e.id !== effect.id);
-          return { ...clip, effects: [...others, effect] };
+          return { ...clip, effects: [...others, { ...effect, enabled: effect.enabled ?? true }] };
         }),
       }));
       const next = {
         ...state,
         timeline: { ...state.timeline, tracks: newTracks },
       };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateClipOpacity: (clipId, opacity) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, opacity: Math.max(0, Math.min(1, opacity)) } : clip,
+        ),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateClipTransform: (clipId, transform) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, transform: { ...clip.transform, ...transform } } : clip,
+        ),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
       return { ...next, ...pushHistory(state, next) };
     }),
 

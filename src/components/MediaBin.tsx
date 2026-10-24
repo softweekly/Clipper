@@ -17,7 +17,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   const [processingFor, setProcessingFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const addCaptions = useProjectStore((s) => s.addCaptions);
+  const updateAsset = useProjectStore((s) => s.updateAsset);
 
   const handleGenerateCaptions = async (asset: MediaAsset) => {
     if (!asset.path || asset.type !== "video") return;
@@ -39,6 +39,10 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
     try {
       const proxyPath = asset.path.replace(/\.([^.]+)$/, "_proxy.$1");
       await api.generateProxy(asset.path, proxyPath, 540);
+      updateAsset(asset.id, { proxyPath });
+      setAssets((prev) =>
+        prev.map((a) => (a.id === asset.id ? { ...a, proxyPath } : a)),
+      );
       alert(`Proxy created: ${proxyPath}`);
     } catch (e) {
       console.error("Proxy generation failed", e);

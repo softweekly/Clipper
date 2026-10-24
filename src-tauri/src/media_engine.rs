@@ -97,66 +97,47 @@ impl MediaEngine {
                     fps,
                     &segment_output,
                 )?;
-            } else {
-                let scale_pad = format!(
-                    "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-                    resolution.0, resolution.1, resolution.0, resolution.1
-                );
-                let video_filter = if let Some(ref f) = seg.filter {
-                    format!("{},{}", f, scale_pad)
+            } else if let Some(ref layers) = seg.layers {
+                if layers.len() == 1 {
+                    // Fast path: single layer renders like the legacy path.
+                    Self::render_single_layer_segment(
+                        &layers[0],
+                        seg.duration,
+                        resolution,
+                        fps,
+                        &segment_output,
+                    )?;
                 } else {
-                    scale_pad
+                    Self::render_composited_segment(
+                        layers,
+                        seg.duration,
+                        resolution,
+                        fps,
+                        &segment_output,
+                    )?;
+                }
+            } else if let (Some(ref path), Some(offset)) = (&seg.path, seg.offset) {
+                let layer = RenderLayer {
+                    path: path.clone(),
+                    offset,
+                    duration: seg.duration,
+                    opacity: None,
+                    transform: None,
+                    blend_mode: None,
+                    filter: seg.filter.clone(),
                 };
-
-                let encoder = Self::select_encoder();
-                let mut args: Vec<String> = vec![
-                    "-y".to_string(),
-                    "-ss".to_string(),
-                    seg.offset.to_string(),
-                    "-i".to_string(),
-                    Path::new(&seg.path)
-                        .to_str()
-                        .ok_or("Invalid input path")?
-                        .to_string(),
-                    "-t".to_string(),
-                    seg.duration.to_string(),
-                    "-vf".to_string(),
-                    video_filter,
-                    "-r".to_string(),
-                    fps.to_string(),
-                    "-c:v".to_string(),
-                    encoder.clone(),
-                    "-pix_fmt".to_string(),
-                    "yuv420p".to_string(),
-                    "-c:a".to_string(),
-                    "aac".to_string(),
-                    "-b:a".to_string(),
-                    "192k".to_string(),
-                    segment_output
-                        .to_str()
-                        .ok_or("Invalid output path")?
-                        .to_string(),
-                ];
-
-                if encoder == "libx264" {
-                    args.extend([
-                        "-preset".to_string(),
-                        "fast".to_string(),
-                        "-crf".to_string(),
-                        "18".to_string(),
-                    ]);
-                } else {
-                    args.extend(["-qp".to_string(), "23".to_string()]);
-                }
-
-                let output_status = Command::new("ffmpeg")
-                    .args(&args)
-                    .output()
-                    .map_err(|e| format!("ffmpeg failed: {}", e))?;
-
-                if !output_status.status.success() {
-                    return Err(String::from_utf8_lossy(&output_status.stderr).to_string());
-                }
+                Self::render_single_layer_segment(
+                    &layer,
+                    seg.duration,
+                    resolution,
+                    fps,
+                    &segment_output,
+                )?;
+            } else {
+                return Err(format!(
+                    "Segment {} has no layers, path, or transition",
+                    idx
+                ));
             }
 
             segment_files.push(segment_output);
@@ -400,6 +381,246 @@ impl MediaEngine {
         let _ = child.kill();
         let _ = child.wait();
         Ok(())
+    }
+
+    fn render_single_layer_segment(
+        layer: &RenderLayer,
+        duration: f64,
+        resolution: (u32, u32),
+        fps: u32,
+        output: &Path,
+    ) -> Result<(), String> {
+        let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+        let scale_pad = format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+            resolution.0, resolution.1, resolution.0, resolution.1
+        );
+
+        let mut filter_parts = vec![scale_pad];
+        if let Some(ref f) = layer.filter {
+            if !f.is_empty() {
+                filter_parts.push(f.clone());
+            }
+        }
+        if opacity < 1.0 - f32::EPSILON {
+            filter_parts.push(format!("format=yuva420p,colorchannelmixer=aa={}", opacity));
+        }
+        let video_filter = filter_parts.join(",");
+
+        let encoder = Self::select_encoder();
+        let mut args: Vec<String> = vec![
+            "-y".to_string(),
+            "-ss".to_string(),
+            layer.offset.to_string(),
+            "-i".to_string(),
+            Path::new(&layer.path)
+                .to_str()
+                .ok_or("Invalid input path")?
+                .to_string(),
+            "-t".to_string(),
+            duration.to_string(),
+            "-vf".to_string(),
+            video_filter,
+            "-r".to_string(),
+            fps.to_string(),
+            "-c:v".to_string(),
+            encoder.clone(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-b:a".to_string(),
+            "192k".to_string(),
+            output.to_str().ok_or("Invalid output path")?.to_string(),
+        ];
+
+        if encoder == "libx264" {
+            args.extend([
+                "-preset".to_string(),
+                "fast".to_string(),
+                "-crf".to_string(),
+                "18".to_string(),
+            ]);
+        } else {
+            args.extend(["-qp".to_string(), "23".to_string()]);
+        }
+
+        let output_status = Command::new("ffmpeg")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("ffmpeg failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// Composite multiple layers into one output segment using an FFmpeg filter_complex.
+    /// Layers are overlaid in order (bottom to top) with optional opacity, transform, blend mode, and filter.
+    fn render_composited_segment(
+        layers: &[RenderLayer],
+        duration: f64,
+        resolution: (u32, u32),
+        fps: u32,
+        output: &Path,
+    ) -> Result<(), String> {
+        if layers.is_empty() {
+            return Err("No layers to composite".to_string());
+        }
+
+        let encoder = Self::select_encoder();
+        let mut args: Vec<String> = vec!["-y".to_string()];
+
+        // Add each layer as an input.
+        for layer in layers {
+            args.extend([
+                "-ss".to_string(),
+                layer.offset.to_string(),
+                "-t".to_string(),
+                duration.to_string(),
+                "-i".to_string(),
+                Path::new(&layer.path)
+                    .to_str()
+                    .ok_or("Invalid input path")?
+                    .to_string(),
+            ]);
+        }
+
+        let (w, h) = resolution;
+        let mut filter_chains: Vec<String> = Vec::new();
+
+        // Scale/pad and apply per-layer filters and opacity.
+        for (i, layer) in layers.iter().enumerate() {
+            let input_label = format!("[{}]", i);
+            let scaled_label = format!("[v{}]", i);
+            let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+            let mut chain_parts = vec![format!(
+                "{}scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                input_label, w, h, w, h
+            )];
+            if let Some(ref f) = layer.filter {
+                if !f.is_empty() {
+                    chain_parts.push(f.clone());
+                }
+            }
+            if opacity < 1.0 - f32::EPSILON {
+                chain_parts.push(format!(
+                    "format=yuva420p,colorchannelmixer=aa={}",
+                    opacity
+                ));
+            }
+            // Apply transform: translate, scale, rotate via affine transform is complex in plain ffmpeg;
+            // we approximate with transpose/scale and an overlay offset for position.
+            if let Some(ref t) = layer.transform {
+                if t.x != 0.0 || t.y != 0.0 {
+                    // Crop/pad to offset the layer; only handles translation for now.
+                    let tx = t.x.round() as i32;
+                    let ty = t.y.round() as i32;
+                    chain_parts.push(format!("crop={}:{}:{}:{}", w, h, -tx.min(0), -ty.min(0)));
+                    chain_parts.push(format!("pad={}:{}:{}:{}:black", w, h, tx.max(0), ty.max(0)));
+                }
+                if (t.scale_x - 1.0).abs() > 0.001 || (t.scale_y - 1.0).abs() > 0.001 {
+                    chain_parts.push(format!(
+                        "scale=iw*{}:ih*{}:flags=lanczos",
+                        t.scale_x, t.scale_y
+                    ));
+                    chain_parts.push(format!(
+                        "pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                        w, h
+                    ));
+                }
+            }
+            filter_chains.push(format!(
+                "{}{}",
+                chain_parts.join(","),
+                scaled_label
+            ));
+        }
+
+        // Build overlay chain from bottom to top.
+        let mut current_label = "[v0]".to_string();
+        for i in 1..layers.len() {
+            let top_label = format!("[v{}]", i);
+            let out_label = if i == layers.len() - 1 {
+                "[video]".to_string()
+            } else {
+                format!("[o{}]", i)
+            };
+            let blend_mode = layers[i]
+                .blend_mode
+                .as_deref()
+                .unwrap_or("normal")
+                .to_lowercase();
+            let blend_param = match blend_mode.as_str() {
+                "multiply" | "screen" | "overlay" | "soft-light" | "hard-light"
+                | "color-dodge" | "color-burn" | "difference" | "exclusion" => {
+                    format!("blend={}", blend_mode.replace('-', ""))
+                }
+                _ => "".to_string(),
+            };
+            if blend_param.is_empty() {
+                filter_chains.push(format!(
+                    "{}{}overlay=format=yuv420{}",
+                    current_label, top_label, out_label
+                ));
+            } else {
+                filter_chains.push(format!(
+                    "{}{}{}{}",
+                    current_label, top_label, blend_param, out_label
+                ));
+            }
+            current_label = out_label.clone();
+        }
+
+        if layers.len() == 1 {
+            filter_chains.push("[v0]format=yuv420p[video]".to_string());
+        }
+
+        // Map audio from the bottom layer (simplest reasonable choice).
+        args.extend([
+            "-filter_complex".to_string(),
+            filter_chains.join(";"),
+            "-map".to_string(),
+            "[video]".to_string(),
+            "-map".to_string(),
+            "0:a".to_string(),
+            "-r".to_string(),
+            fps.to_string(),
+            "-c:v".to_string(),
+            encoder.clone(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-b:a".to_string(),
+            "192k".to_string(),
+            "-shortest".to_string(),
+            output.to_str().ok_or("Invalid output path")?.to_string(),
+        ]);
+
+        if encoder == "libx264" {
+            args.extend([
+                "-preset".to_string(),
+                "fast".to_string(),
+                "-crf".to_string(),
+                "18".to_string(),
+            ]);
+        } else {
+            args.extend(["-qp".to_string(), "23".to_string()]);
+        }
+
+        let output_status = Command::new("ffmpeg")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("ffmpeg compositing failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
     }
 
     fn render_transition_segment(
@@ -658,6 +879,26 @@ fn format_time(seconds: f64) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenderLayer {
+    pub path: String,
+    pub offset: f64,
+    pub duration: f64,
+    pub opacity: Option<f32>,
+    pub transform: Option<RenderTransform>,
+    pub blend_mode: Option<String>,
+    pub filter: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenderTransform {
+    pub x: f32,
+    pub y: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub rotation: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransitionSegment {
     pub from_path: String,
     pub from_offset: f64,
@@ -668,10 +909,11 @@ pub struct TransitionSegment {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenderSegment {
-    pub path: String,
-    pub offset: f64,
     pub duration: f64,
+    pub path: Option<String>,
+    pub offset: Option<f64>,
     pub filter: Option<String>,
+    pub layers: Option<Vec<RenderLayer>>,
     pub transition: Option<TransitionSegment>,
 }
 

@@ -27,13 +27,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Keyboard shortcuts: `Ctrl+Z` undo, `Ctrl+Y` redo, `Space` play/pause
 - [x] Recent projects dropdown in the top bar
 
-### Media Engine
+### Video Preview
 
-- [x] Native Tauri file dialog import returning absolute file paths
-- [x] `ffprobe`-based metadata extraction (duration, resolution, streams)
-- [x] Real clip thumbnails via FFmpeg frame extraction (`extract_thumbnails` / `extract_filmstrip`)
-- [x] Video preview using Tauri `convertFileSrc` for local file playback
 - [x] Sync preview: playhead drives video seek and video time updates playhead
+- [x] **Multi-layer compositing preview**: renders all active video-track clips as stacked layers with opacity, transform, blend mode, and filters
+- [x] **Proxy-based preview quality switching** for large sources
 
 ### Timeline Editing
 
@@ -51,6 +49,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
   - blur, brightness, contrast, saturation, hue, grayscale, sepia, invert
 - [x] CSS filter preview in `VideoPreview`
 - [x] FFmpeg filter string translation during export
+- [x] **Opacity, blend mode, and transform controls** (X, Y, scale, rotation)
+- [x] **LUT file path input** for future 3D LUT export
 
 ### Audio
 
@@ -78,6 +78,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [x] Full timeline export to MP4
 - [x] Per-segment rendering + concat demuxer
+- [x] **Multi-track compositing**: interval-based layered rendering with opacity, transform, blend mode, and per-clip filters via FFmpeg `filter_complex`
 - [x] Consistent resolution, frame rate, and pixel format
 - [x] Hardware encoder auto-detection (NVENC / AMF / QuickSync) with libx264 fallback
 - [x] SRT caption burn-in
@@ -110,6 +111,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [x] Proxy media generation for high-res sources (540p edit proxies)
 - [x] Hardware encoder detection and selection
+- [x] **Preview quality selector** (Full / 1/2 / 1/4) that uses proxy files when available
+- [x] **Hardware-accelerated preview hints**: `decode="async"`, `will-change`, and CSS compositing for multi-layer previews
 
 ### Testing
 
@@ -163,8 +166,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [ ] Export settings dialog (codec, bitrate, resolution presets)
 - [ ] Render queue / batch export
 - [ ] Background render progress with cancel
-- [ ] Hardware-accelerated preview rendering
-- [ ] Proxy-based preview for 4K+ sources
+- [ ] True GPU-driven preview rendering (WebGL/Canvas frame-accurate decoder)
 
 ### Project & Assets
 
@@ -195,7 +197,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 2. **Background removal fallback** — Uses green-screen chroma key unless a real ONNX MediaPipe model URL is configured.
 3. **Export path is hardcoded** — Currently writes `export_output.mp4` in the working directory; needs a save dialog.
 4. **No real audio playback** — Audio waveforms render, but there is no audible timeline mix yet.
-5. **Preview quality selector is cosmetic** — Full/1/2/1/4 preview scaling is not wired to proxy files.
+5. **Multi-track transitions** — When multiple video tracks overlap a transition interval, the transition is not yet composited with the other layers.
 6. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
 
 ---

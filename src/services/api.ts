@@ -1,10 +1,27 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export interface RenderSegment {
+export interface RenderLayer {
   path: string;
   offset: number;
   duration: number;
+  opacity?: number;
+  transform?: {
+    x: number;
+    y: number;
+    scaleX: number;
+    scaleY: number;
+    rotation: number;
+  };
+  blendMode?: string;
   filter?: string;
+}
+
+export interface RenderSegment {
+  path?: string;
+  offset?: number;
+  duration: number;
+  filter?: string;
+  layers?: RenderLayer[];
   transition?: {
     from_path: string;
     from_offset: number;

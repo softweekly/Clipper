@@ -1,5 +1,5 @@
 use app::ai_engine::AiEngine;
-use app::media_engine::{MediaEngine, RenderSegment, CaptionSegment};
+use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
 use app::project_manager::{Asset, Clip, ProjectState};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,13 @@ impl McpServer {
         let _ = stdout.flush();
     }
 
-    fn send_error(&self, stdout: &mut io::StdoutLock, id: Option<Value>, code: i32, message: String) {
+    fn send_error(
+        &self,
+        stdout: &mut io::StdoutLock,
+        id: Option<Value>,
+        code: i32,
+        message: String,
+    ) {
         let response = JsonRpcResponse {
             jsonrpc: "2.0".to_string(),
             id,
@@ -75,11 +81,7 @@ impl McpServer {
         let _ = stdout.flush();
     }
 
-    fn handle_request(
-        &mut self,
-        stdout: &mut io::StdoutLock,
-        request: JsonRpcRequest,
-    ) {
+    fn handle_request(&mut self, stdout: &mut io::StdoutLock, request: JsonRpcRequest) {
         match request.method.as_str() {
             "initialize" => {
                 self.send_response(
@@ -210,10 +212,7 @@ impl McpServer {
         }
     }
 
-    fn call_tool(&mut self,
-        name: &str,
-        args: &Value,
-    ) -> Result<String, String> {
+    fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
         match name {
             "get_media_metadata" => {
                 let path = args["path"].as_str().ok_or("missing path")?;
@@ -257,11 +256,7 @@ impl McpServer {
             }
             "add_clip" => {
                 let asset_id = args["asset_id"].as_str().ok_or("missing asset_id")?;
-                let asset = self
-                    .state
-                    .assets
-                    .get(asset_id)
-                    .ok_or("asset not found")?;
+                let asset = self.state.assets.get(asset_id).ok_or("asset not found")?;
                 let start_time = args["start_time"].as_f64().unwrap_or(0.0);
                 let duration = args["duration"].as_f64().unwrap_or(asset.duration);
                 let offset = args["offset"].as_f64().unwrap_or(0.0);
@@ -297,12 +292,18 @@ impl McpServer {
                 let segments: Vec<RenderSegment> = clips
                     .iter()
                     .map(|c| {
-                        let asset = self.state.assets.get(&c.asset_id).ok_or("missing asset").map_err(|e| e.to_string())?;
+                        let asset = self
+                            .state
+                            .assets
+                            .get(&c.asset_id)
+                            .ok_or("missing asset")
+                            .map_err(|e| e.to_string())?;
                         Ok(RenderSegment {
-                            path: asset.path.clone(),
-                            offset: c.trim_start,
                             duration: c.duration,
+                            path: Some(asset.path.clone()),
+                            offset: Some(c.trim_start),
                             filter: None,
+                            layers: None,
                             transition: None,
                         })
                     })
@@ -320,7 +321,8 @@ impl McpServer {
             "generate_captions" => {
                 let path = args["path"].as_str().ok_or("missing path")?;
                 let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-                let segments = runtime.block_on(AiEngine::transcribe(Path::new(path)))
+                let segments = runtime
+                    .block_on(AiEngine::transcribe(Path::new(path)))
                     .map_err(|e| e.to_string())?;
                 let text = segments
                     .iter()

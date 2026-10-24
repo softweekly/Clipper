@@ -52,7 +52,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const state = useProjectStore.getState();
@@ -68,7 +68,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -87,7 +87,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -116,7 +116,7 @@ describe("ProjectStore", () => {
                 duration: 8,
                 offset: 0,
                 layer: 0,
-                effects: [],
+                effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
               },
             ],
           },
@@ -144,7 +144,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -152,6 +152,7 @@ describe("ProjectStore", () => {
       id: "brightness",
       type: "color",
       params: { value: 150 },
+      enabled: true,
     });
 
     const clip = useProjectStore.getState().timeline.tracks[0].clips[0];
@@ -167,7 +168,7 @@ describe("ProjectStore", () => {
       duration: 8,
       offset: 1,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -191,7 +192,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -208,7 +209,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     expect(useProjectStore.getState().timeline.tracks[0].clips).toHaveLength(1);
@@ -230,7 +231,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     useProjectStore.getState().undo();
@@ -242,7 +243,7 @@ describe("ProjectStore", () => {
       duration: 3,
       offset: 0,
       layer: 0,
-      effects: [],
+      effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
     expect(useProjectStore.getState().canRedo).toBe(false);
   });

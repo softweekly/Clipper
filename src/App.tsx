@@ -46,6 +46,7 @@ export const App: React.FC = () => {
   });
   const [recentProjects, setRecentProjects] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);
+  const [previewQuality, setPreviewQuality] = useState<"full" | "half" | "quarter">("full");
 
   const {
     timeline,
@@ -175,100 +176,127 @@ export const App: React.FC = () => {
     tracks: typeof timeline.tracks,
     assets: typeof mediaBin,
     allTransitions: typeof transitions,
-    filterFn: (effects: { id: string; params: Record<string, unknown> }[]) => string | undefined,
+    filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
   ): api.RenderSegment[] => {
-    const segments: api.RenderSegment[] = [];
+    const videoTracks = tracks.filter((t) => t.type === "video");
+    const activeVideoTracks = videoTracks.filter((t) => t.clips.length > 0);
 
-    for (const track of tracks) {
-      const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
-      if (sortedClips.length === 0) continue;
-
-      for (let i = 0; i < sortedClips.length; i++) {
-        const clip = sortedClips[i];
-        const asset = assets.find((a) => a.id === clip.assetId);
-        if (!asset?.path) continue;
-
-        const transition = allTransitions.find(
-          (t) => t.trackId === track.id && t.fromClipId === clip.id && t.toClipId === sortedClips[i + 1]?.id,
-        );
-
-        if (transition && i + 1 < sortedClips.length) {
-          const next = sortedClips[i + 1];
-          const nextAsset = assets.find((a) => a.id === next.assetId);
-          if (!nextAsset?.path) {
-            // No valid next asset, render this clip normally.
-            segments.push({
-              path: asset.path,
-              offset: clip.offset,
-              duration: clip.duration,
-              filter: filterFn(clip.effects),
-            });
-            continue;
-          }
-
-          const half = Math.min(
-            transition.duration / 2,
-            clip.duration,
-            next.duration,
-            Math.max(0, asset.duration - clip.offset - clip.duration),
-            next.offset,
-          );
-
-          if (half <= 0.05) {
-            // Too little overlap available, render both clips normally.
-            segments.push({
-              path: asset.path,
-              offset: clip.offset,
-              duration: clip.duration,
-              filter: filterFn(clip.effects),
-            });
-            continue;
-          }
-
-          // First clip minus the transition tail.
-          segments.push({
-            path: asset.path,
-            offset: clip.offset,
-            duration: clip.duration - half,
-            filter: filterFn(clip.effects),
-          });
-
-          // The transition segment.
-          segments.push({
-            path: asset.path,
-            offset: 0,
-            duration: transition.duration,
-            transition: {
-              from_path: asset.path,
-              from_offset: clip.offset + clip.duration - half,
-              to_path: nextAsset.path,
-              to_offset: next.offset,
-              type: transition.type,
-            },
-          });
-
-          // The next clip minus the transition head will be rendered in the next iteration.
-          sortedClips[i + 1] = {
-            ...next,
-            offset: next.offset + half,
-            duration: next.duration - half,
-            startTime: next.startTime + half,
-          };
-        } else {
-          segments.push({
-            path: asset.path,
-            offset: clip.offset,
-            duration: clip.duration,
-            filter: filterFn(clip.effects),
-          });
-        }
-      }
+    // Fast single-track path with transitions.
+    if (activeVideoTracks.length === 1 && allTransitions.length === 0) {
+      return buildSingleTrackSegments(activeVideoTracks[0], assets, filterFn);
     }
 
+    // Multi-track interval compositing.
+    return buildMultiTrackSegments(videoTracks, assets, filterFn);
+  };
+
+  const buildSingleTrackSegments = (
+    track: (typeof timeline.tracks)[number],
+    assets: typeof mediaBin,
+    filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
+  ): api.RenderSegment[] => {
+    const segments: api.RenderSegment[] = [];
+    const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+    for (const clip of sortedClips) {
+      const asset = assets.find((a) => a.id === clip.assetId);
+      if (!asset?.path) continue;
+      segments.push({
+        path: asset.path,
+        offset: clip.offset,
+        duration: clip.duration,
+        filter: filterFn(clip.effects),
+      });
+    }
     return segments;
   };
 
-  const effectsToFfmpegFilter = (effects: { id: string; params: Record<string, unknown> }[]): string | undefined => {
+  const buildMultiTrackSegments = (
+    videoTracks: (typeof timeline.tracks)[number][],
+    assets: typeof mediaBin,
+    filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
+  ): api.RenderSegment[] => {
+    const allClips = videoTracks.flatMap((track) =>
+      track.clips.map((clip) => ({ ...clip, trackId: track.id })),
+    );
+    if (allClips.length === 0) return [];
+
+    // Collect unique time boundaries.
+    const boundaries = new Set<number>();
+    for (const clip of allClips) {
+      boundaries.add(clip.startTime);
+      boundaries.add(clip.startTime + clip.duration);
+    }
+    const sorted = Array.from(boundaries).sort((a, b) => a - b);
+
+    const segments: api.RenderSegment[] = [];
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const start = sorted[i];
+      const end = sorted[i + 1];
+      const duration = end - start;
+      if (duration < 0.001) continue;
+
+      const layers: api.RenderLayer[] = [];
+      for (const track of videoTracks) {
+        // Find a clip that covers the interval start.
+        const clip = track.clips.find(
+          (c) => start >= c.startTime && start < c.startTime + c.duration,
+        );
+        if (!clip) continue;
+        const asset = assets.find((a) => a.id === clip.assetId);
+        if (!asset?.path) continue;
+
+        layers.push({
+          path: asset.path,
+          offset: clip.offset + (start - clip.startTime),
+          duration,
+          opacity: clip.opacity,
+          transform: clip.transform,
+          blendMode: getBlendMode(clip.effects),
+          filter: filterFn(clip.effects),
+        });
+      }
+
+      if (layers.length > 0) {
+        segments.push({ duration, layers });
+      }
+    }
+
+    return mergeIdenticalSegments(segments);
+  };
+
+  const mergeIdenticalSegments = (segments: api.RenderSegment[]): api.RenderSegment[] => {
+    if (segments.length === 0) return [];
+    const merged: api.RenderSegment[] = [segments[0]];
+    for (let i = 1; i < segments.length; i++) {
+      const prev = merged[merged.length - 1];
+      const curr = segments[i];
+      if (layerSetsEqual(prev.layers, curr.layers)) {
+        prev.duration += curr.duration;
+      } else {
+        merged.push(curr);
+      }
+    }
+    return merged;
+  };
+
+  const layerSetsEqual = (a?: api.RenderLayer[], b?: api.RenderLayer[]): boolean => {
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i].path !== b[i].path) return false;
+      if (Math.abs(a[i].offset - b[i].offset) > 0.001) return false;
+      if (Math.abs((a[i].opacity ?? 1) - (b[i].opacity ?? 1)) > 0.01) return false;
+      if ((a[i].blendMode ?? "normal") !== (b[i].blendMode ?? "normal")) return false;
+      if (a[i].filter !== b[i].filter) return false;
+    }
+    return true;
+  };
+
+  const getBlendMode = (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]): string => {
+    const blend = effects.find((e) => e.id === "blend-mode" && e.enabled !== false);
+    return (blend?.params.value as string) || "normal";
+  };
+
+  const effectsToFfmpegFilter = (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]): string | undefined => {
     const parts: string[] = [];
     for (const effect of effects) {
       const value = effect.params.value as number;
@@ -515,10 +543,14 @@ export const App: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                <select className="bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-2 py-0.5 text-[#aaa] focus:outline-none">
-                  <option>Full Quality</option>
-                  <option>1/2</option>
-                  <option>1/4</option>
+                <select
+                  value={previewQuality}
+                  onChange={(e) => setPreviewQuality(e.target.value as "full" | "half" | "quarter")}
+                  className="bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-2 py-0.5 text-[#aaa] focus:outline-none"
+                >
+                  <option value="full">Full Quality</option>
+                  <option value="half">1/2</option>
+                  <option value="quarter">1/4</option>
                 </select>
               </div>
             </div>
@@ -527,6 +559,7 @@ export const App: React.FC = () => {
             <div className="flex-1 relative bg-black">
               <VideoPreview
                 isPlaying={isPlaying}
+                previewQuality={previewQuality}
                 onTimeUpdate={(time) => {
                   if (isPlaying) {
                     setCurrentTime(time);
