@@ -30,6 +30,20 @@ const COLOR_EFFECTS = [
   { id: "invert", label: "Invert", type: "invert", defaultValue: 0, min: 0, max: 100, step: 1, unit: "%" },
 ];
 
+function formatSeconds(seconds: number): string {
+  const m = Math.floor(seconds / 60).toString().padStart(2, "0");
+  const s = Math.floor(seconds % 60).toString().padStart(2, "0");
+  const ms = Math.round((seconds % 1) * 100)
+    .toString()
+    .padStart(2, "0");
+  return `${m}:${s}.${ms}`;
+}
+
+const AUDIO_FILTERS = [
+  { id: "audio-normalize", label: "Normalize Loudness" },
+  { id: "audio-noise-reduction", label: "Noise Reduction" },
+];
+
 export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) => {
   const {
     timeline,
@@ -37,6 +51,10 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
     updateClipOpacity,
     updateClipTransform,
     updateClipVolume,
+    setClipKeyframe,
+    removeClipKeyframe,
+    applyClipAudioPreset,
+    playheadPosition,
   } = useProjectStore();
 
   const selectedClip = selectedClipId
@@ -88,6 +106,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
   const transform = selectedClip?.transform ?? { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 };
   const opacity = selectedClip?.opacity ?? 1;
   const volume = selectedClip?.volume ?? 1;
+  const volumeKeyframes = selectedClip?.keyframes?.volume ?? [];
   const blendMode = (selectedClip?.effects.find((e) => e.id === "blend-mode")?.params.value as string) || "normal";
   const lutPath = (selectedClip?.effects.find((e) => e.id === "lut")?.params.value as string) || "";
 
@@ -128,7 +147,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
         </div>
 
         {/* Volume */}
-        <div className="space-y-1">
+        <div className="space-y-2">
           <label className="text-[11px] font-medium text-[#aaa]">Volume</label>
           <div className="flex items-center gap-2">
             <input
@@ -140,7 +159,103 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
               onChange={(e) => updateClipVolume(selectedClipId, parseFloat(e.target.value))}
               className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
             />
-            <span className="text-[10px] font-mono text-[#888] w-12 text-right">{Math.round(volume * 100)}%</span>
+            <span className="text-[10px] font-mono text-[#888] w-12 text-right">
+              {Math.round(volume * 100)}%
+            </span>
+          </div>
+
+          <div className="flex gap-2">
+            <button
+              onClick={() => applyClipAudioPreset(selectedClipId, "fadeIn")}
+              className="flex-1 bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] rounded text-[10px] text-[#aaa] py-1 transition"
+            >
+              Fade In
+            </button>
+            <button
+              onClick={() => applyClipAudioPreset(selectedClipId, "fadeOut")}
+              className="flex-1 bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] rounded text-[10px] text-[#aaa] py-1 transition"
+            >
+              Fade Out
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-[#888]">Volume keyframes</span>
+              <button
+                onClick={() => {
+                  if (!selectedClip) return;
+                  const localTime =
+                    playheadPosition - selectedClip.startTime + selectedClip.offset;
+                  const clamped = Math.max(0, Math.min(selectedClip.duration, localTime));
+                  setClipKeyframe(selectedClipId, "volume", {
+                    time: clamped,
+                    value: volume,
+                    interpolation: "linear",
+                  });
+                }}
+                className="text-[10px] text-blue-400 hover:text-blue-300"
+              >
+                + at playhead
+              </button>
+            </div>
+            <div className="max-h-24 overflow-y-auto space-y-1">
+              {volumeKeyframes.length === 0 ? (
+                <div className="text-[10px] text-[#555] italic">No keyframes</div>
+              ) : (
+                volumeKeyframes
+                  .slice()
+                  .sort((a, b) => a.time - b.time)
+                  .map((kf) => (
+                    <div
+                      key={kf.time}
+                      className="flex items-center justify-between bg-[#1a1a1a] border border-[#2a2a2a] rounded px-2 py-1"
+                    >
+                      <span className="text-[10px] text-[#aaa]">
+                        {formatSeconds(kf.time)} → {Math.round(kf.value * 100)}%
+                      </span>
+                      <button
+                        onClick={() => removeClipKeyframe(selectedClipId, "volume", kf.time)}
+                        className="text-[9px] text-[#666] hover:text-red-400"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Audio filters */}
+        <div className="space-y-2 border-t border-[#222] pt-3">
+          <label className="text-[11px] font-medium text-[#aaa]">Audio Filters</label>
+          <div className="space-y-1">
+            {AUDIO_FILTERS.map(({ id, label }) => {
+              const enabled =
+                selectedClip?.effects.find((e) => e.id === id)?.enabled ?? false;
+              return (
+                <button
+                  key={id}
+                  onClick={() => {
+                    if (!selectedClipId) return;
+                    updateClipEffects(selectedClipId, {
+                      id,
+                      type: "audio_filter",
+                      params: { enabled: !enabled },
+                      enabled: !enabled,
+                    });
+                  }}
+                  className={`w-full text-left text-[10px] px-2 py-1 rounded border transition ${
+                    enabled
+                      ? "bg-[#1a2e1f] border-[#2a4a2a] text-green-400"
+                      : "bg-[#1a1a1a] border-[#333] text-[#aaa]"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
         </div>
 

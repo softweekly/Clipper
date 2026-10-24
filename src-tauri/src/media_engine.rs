@@ -143,6 +143,9 @@ impl MediaEngine {
                     offset,
                     duration: seg.duration,
                     opacity: None,
+                    volume: None,
+                    volume_keyframes: None,
+                    audio_filter: None,
                     transform: None,
                     blend_mode: None,
                     filter: seg.filter.clone(),
@@ -431,6 +434,17 @@ impl MediaEngine {
         }
         let video_filter = filter_parts.join(",");
 
+        let mut audio_parts = vec![Self::volume_filter(
+            layer.volume.unwrap_or(1.0),
+            layer.volume_keyframes.as_deref(),
+        )];
+        if let Some(ref f) = layer.audio_filter {
+            if !f.is_empty() {
+                audio_parts.push(f.clone());
+            }
+        }
+        let audio_filter = audio_parts.join(",");
+
         let mut args: Vec<String> = vec![
             "-y".to_string(),
             "-ss".to_string(),
@@ -444,6 +458,8 @@ impl MediaEngine {
             duration.to_string(),
             "-vf".to_string(),
             video_filter,
+            "-af".to_string(),
+            audio_filter,
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
@@ -468,6 +484,55 @@ impl MediaEngine {
         } else {
             Err(String::from_utf8_lossy(&output_status.stderr).to_string())
         }
+    }
+
+    fn volume_filter(
+        base_volume: f32,
+        keyframes: Option<&[VolumeKeyframe]>,
+    ) -> String {
+        let base = base_volume.clamp(0.0, 1.0) as f64;
+        let Some(kfs) = keyframes else {
+            return format!("volume={:.4}", base);
+        };
+        if kfs.is_empty() {
+            return format!("volume={:.4}", base);
+        }
+        let mut sorted = kfs.to_vec();
+        sorted.sort_by(|a, b| {
+            a.time
+                .partial_cmp(&b.time)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let mut expr = format!(
+            "{:.4}",
+            (sorted.last().unwrap().value as f64 * base).clamp(0.0, 1.0)
+        );
+        for i in (0..sorted.len() - 1).rev() {
+            let left = &sorted[i];
+            let right = &sorted[i + 1];
+            let left_v = (left.value as f64 * base).clamp(0.0, 1.0);
+            let right_v = (right.value as f64 * base).clamp(0.0, 1.0);
+            let segment_expr = if left.interpolation == "hold" || right.interpolation == "hold" {
+                format!("{:.4}", left_v)
+            } else {
+                format!(
+                    "{:.4}+({:.4}-{:.4})*(t-{:.6})/{:.6}",
+                    left_v,
+                    right_v,
+                    left_v,
+                    left.time,
+                    right.time - left.time
+                )
+            };
+            expr = format!(
+                "if(between(t,{:.6},{:.6}),{},{})",
+                left.time, right.time, segment_expr, expr
+            );
+        }
+        let first = &sorted[0];
+        let first_v = (first.value as f64 * base).clamp(0.0, 1.0);
+        expr = format!("if(lt(t,{:.6}),{:.4},{})", first.time, first_v, expr);
+        format!("volume='{}'", expr)
     }
 
     /// Composite multiple layers into one output segment using an FFmpeg filter_complex.
@@ -633,13 +698,25 @@ impl MediaEngine {
 
         // Map audio from the bottom layer. If it has a transition, both inputs carry audio; pick the from input.
         let audio_input = input_indices[0].0.to_string();
+        let bottom = &layers[0];
+        let mut audio_parts = vec![Self::volume_filter(
+            bottom.volume.unwrap_or(1.0),
+            bottom.volume_keyframes.as_deref(),
+        )];
+        if let Some(ref f) = bottom.audio_filter {
+            if !f.is_empty() {
+                audio_parts.push(f.clone());
+            }
+        }
+        let audio_chain = format!("[{}:a]{}[audio]", audio_input, audio_parts.join(","));
+        filter_chains.push(audio_chain);
         args.extend([
             "-filter_complex".to_string(),
             filter_chains.join(";"),
             "-map".to_string(),
             "[video]".to_string(),
             "-map".to_string(),
-            format!("{}:a", audio_input),
+            "[audio]".to_string(),
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
@@ -985,10 +1062,21 @@ pub struct RenderLayer {
     pub offset: f64,
     pub duration: f64,
     pub opacity: Option<f32>,
+    pub volume: Option<f32>,
+    pub volume_keyframes: Option<Vec<VolumeKeyframe>>,
+    pub audio_filter: Option<String>,
     pub transform: Option<RenderTransform>,
     pub blend_mode: Option<String>,
     pub filter: Option<String>,
     pub transition: Option<LayerTransition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeKeyframe {
+    pub time: f64,
+    pub value: f32,
+    pub interpolation: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

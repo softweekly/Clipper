@@ -52,7 +52,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const state = useProjectStore.getState();
@@ -68,7 +68,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -87,7 +87,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -116,7 +116,7 @@ describe("ProjectStore", () => {
                 duration: 8,
                 offset: 0,
                 layer: 0,
-                effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+                effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
               },
             ],
           },
@@ -144,7 +144,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -168,7 +168,7 @@ describe("ProjectStore", () => {
       duration: 8,
       offset: 1,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -192,7 +192,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
@@ -209,7 +209,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     expect(useProjectStore.getState().timeline.tracks[0].clips).toHaveLength(1);
@@ -231,7 +231,7 @@ describe("ProjectStore", () => {
       duration: 5,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
 
     useProjectStore.getState().undo();
@@ -243,8 +243,69 @@ describe("ProjectStore", () => {
       duration: 3,
       offset: 0,
       layer: 0,
-      effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
     });
     expect(useProjectStore.getState().canRedo).toBe(false);
+  });
+
+  it("adds and removes volume keyframes", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    store.setClipKeyframe(clipId, "volume", { time: 0, value: 0, interpolation: "linear" });
+    store.setClipKeyframe(clipId, "volume", { time: 2, value: 1, interpolation: "linear" });
+
+    const keyframes = useProjectStore.getState().timeline.tracks[0].clips[0].keyframes.volume;
+    expect(keyframes).toHaveLength(2);
+    expect(keyframes?.[0].value).toBe(0);
+    expect(keyframes?.[1].value).toBe(1);
+
+    store.removeClipKeyframe(clipId, "volume", 0);
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].keyframes.volume).toHaveLength(1);
+  });
+
+  it("applies volume fade preset", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 0.8, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    store.applyClipAudioPreset(clipId, "fadeIn");
+
+    const keyframes = useProjectStore.getState().timeline.tracks[0].clips[0].keyframes.volume;
+    expect(keyframes?.[0].value).toBe(0);
+    expect(keyframes?.[keyframes.length - 1].value).toBe(0.8);
+  });
+
+  it("applies normalize audio filter", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    store.applyClipAudioPreset(clipId, "normalize");
+
+    const effects = useProjectStore.getState().timeline.tracks[0].clips[0].effects;
+    expect(effects.some((e) => e.id === "audio-normalize" && e.enabled)).toBe(true);
   });
 });

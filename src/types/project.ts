@@ -34,6 +34,13 @@ export interface Clip {
   opacity: number; // 0.0 - 1.0
   volume: number; // 0.0 - 1.0
   transform: Transform;
+  keyframes: Record<string, Keyframe[]>; // e.g. volume automation
+}
+
+export interface Keyframe {
+  time: number; // Relative to clip start (seconds)
+  value: number;
+  interpolation: "linear" | "hold";
 }
 
 export interface Transform {

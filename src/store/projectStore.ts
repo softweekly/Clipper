@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ProjectState, Clip, MediaAsset, Effect, Transition, Transform } from "../types/project";
+import type { ProjectState, Clip, Keyframe, MediaAsset, Effect, Transition, Transform } from "../types/project";
 
 interface HistoryEntry {
   name: string;
@@ -25,6 +25,9 @@ interface ProjectStore extends ProjectState {
   updateClipOpacity: (clipId: string, opacity: number) => void;
   updateClipTransform: (clipId: string, transform: Transform) => void;
   updateClipVolume: (clipId: string, volume: number) => void;
+  setClipKeyframe: (clipId: string, property: string, keyframe: Keyframe) => void;
+  removeClipKeyframe: (clipId: string, property: string, time: number) => void;
+  applyClipAudioPreset: (clipId: string, preset: "fadeIn" | "fadeOut" | "normalize") => void;
   addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
   addTransition: (transition: Omit<Transition, "id">) => void;
   updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
@@ -134,7 +137,8 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     set((state) => {
       const newClip: Clip = {
         ...clipData,
-        id: Math.random().toString(36).substr(2, 9),
+        keyframes: clipData.keyframes ?? {},
+        id: Math.random().toString(36).slice(2, 11),
       };
 
       const newTracks = state.timeline.tracks.map((track) => {
@@ -213,7 +217,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         };
         const right: Clip = {
           ...clip,
-          id: Math.random().toString(36).substr(2, 9),
+          id: Math.random().toString(36).slice(2, 11),
           startTime: clip.startTime + localSplit,
           duration: clip.duration - localSplit,
           offset: clip.offset + localSplit,
@@ -329,6 +333,70 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       return { ...next, ...pushHistory(state, next) };
     }),
 
+  setClipKeyframe: (clipId, property, keyframe) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const list = (clip.keyframes[property] ?? []).filter((k) => k.time !== keyframe.time);
+          const updated = [...list, { ...keyframe }].sort((a, b) => a.time - b.time);
+          return { ...clip, keyframes: { ...clip.keyframes, [property]: updated } };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  removeClipKeyframe: (clipId, property, time) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const updated = (clip.keyframes[property] ?? []).filter((k) => k.time !== time);
+          return { ...clip, keyframes: { ...clip.keyframes, [property]: updated } };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  applyClipAudioPreset: (clipId, preset) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const list = [...(clip.keyframes.volume ?? [])];
+          const end = Math.max(0, clip.duration - 0.001);
+          if (preset === "fadeIn") {
+            list.push({ time: 0, value: 0, interpolation: "linear" });
+            list.push({ time: Math.min(1, end), value: clip.volume, interpolation: "linear" });
+          } else if (preset === "fadeOut") {
+            list.push({ time: Math.max(0, end - 1), value: clip.volume, interpolation: "linear" });
+            list.push({ time: end, value: 0, interpolation: "linear" });
+          } else if (preset === "normalize") {
+            // normalization is handled as an audio filter/effect
+            const others = clip.effects.filter((e) => e.id !== "audio-normalize");
+            const normalizeEffect: Effect = {
+              id: "audio-normalize",
+              type: "audio_filter",
+              params: { enabled: true },
+              enabled: true,
+            };
+            return { ...clip, effects: [...others, normalizeEffect] };
+          }
+          const updated = list
+            .filter((k, idx, arr) => idx === arr.findIndex((o) => o.time === k.time))
+            .sort((a, b) => a.time - b.time);
+          return { ...clip, keyframes: { ...clip.keyframes, volume: updated } };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
   addCaptions: (segments) =>
     set((state) => {
       const newCaptions = segments.map((seg, idx) => ({
@@ -346,7 +414,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     set((state) => {
       const newTransition: Transition = {
         ...transition,
-        id: Math.random().toString(36).substr(2, 9),
+        id: Math.random().toString(36).slice(2, 11),
       };
       const next = {
         ...state,

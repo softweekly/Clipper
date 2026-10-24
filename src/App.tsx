@@ -352,19 +352,65 @@ export const App: React.FC = () => {
     assets: typeof mediaBin,
     filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
   ): RenderSegment[] => {
-    const segments: RenderSegment[] = [];
     const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
-    for (const clip of sortedClips) {
-      const asset = assets.find((a) => a.id === clip.assetId);
-      if (!asset?.path) continue;
-      segments.push({
-        path: asset.path,
-        offset: clip.offset,
-        duration: clip.duration,
-        filter: filterFn(clip.effects),
-      });
+    return sortedClips
+      .map((clip) => {
+        const asset = assets.find((a) => a.id === clip.assetId);
+        if (!asset?.path) return null;
+        return {
+          duration: clip.duration,
+          layers: [
+            {
+              path: asset.path,
+              offset: clip.offset,
+              duration: clip.duration,
+              opacity: clip.opacity,
+              volume: clip.volume,
+              volumeKeyframes: clip.keyframes?.volume,
+              audioFilter: getAudioFilter(clip.effects),
+              transform: clip.transform,
+              blendMode: getBlendMode(clip.effects),
+              filter: filterFn(clip.effects),
+            },
+          ],
+        };
+      })
+      .filter((seg): seg is NonNullable<typeof seg> => seg !== null);
+  };
+
+  const getAudioFilter = (
+    effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[],
+  ): string | undefined => {
+    const filters: string[] = [];
+    const normalize = effects.find((e) => e.id === "audio-normalize" && e.enabled !== false);
+    if (normalize) {
+      filters.push("loudnorm=I=-16:TP=-1.5:LRA=11");
     }
-    return segments;
+    const noiseReduction = effects.find(
+      (e) => e.id === "audio-noise-reduction" && e.enabled !== false,
+    );
+    if (noiseReduction) {
+      filters.push("afftdn=nr=80:nf=-25");
+    }
+    return filters.length === 0 ? undefined : filters.join(",");
+  };
+
+  const adjustVolumeKeyframes = (
+    keyframes:
+      | { time: number; value: number; interpolation: "linear" | "hold" }[]
+      | undefined,
+    clipOffset: number,
+    layerOffset: number,
+    duration: number,
+  ):
+    | { time: number; value: number; interpolation: "linear" | "hold" }[]
+    | undefined => {
+    if (!keyframes || keyframes.length === 0) return undefined;
+    const offset = layerOffset - clipOffset;
+    return keyframes
+      .map((kf) => ({ ...kf, time: kf.time - offset }))
+      .filter((kf) => kf.time >= -0.001 && kf.time <= duration + 0.001)
+      .map((kf) => ({ ...kf, time: Math.max(0, kf.time) }));
   };
 
   const buildMultiTrackSegments = (
@@ -438,6 +484,13 @@ export const App: React.FC = () => {
                   duration: intervalDuration,
                   opacity: clipAtStart.opacity,
                   volume: clipAtStart.volume,
+                  volumeKeyframes: adjustVolumeKeyframes(
+                    clipAtStart.keyframes?.volume,
+                    clipAtStart.offset,
+                    clipAtStart.offset + clipAtStart.duration - half,
+                    intervalDuration,
+                  ),
+                  audioFilter: getAudioFilter(clipAtStart.effects),
                   transform: clipAtStart.transform,
                   blendMode: getBlendMode(clipAtStart.effects),
                   filter: filterFn(clipAtStart.effects),
@@ -459,6 +512,13 @@ export const App: React.FC = () => {
             duration: intervalDuration,
             opacity: clipAtStart.opacity,
             volume: clipAtStart.volume,
+            volumeKeyframes: adjustVolumeKeyframes(
+              clipAtStart.keyframes?.volume,
+              clipAtStart.offset,
+              clipAtStart.offset + (start - clipAtStart.startTime),
+              intervalDuration,
+            ),
+            audioFilter: getAudioFilter(clipAtStart.effects),
             transform: clipAtStart.transform,
             blendMode: getBlendMode(clipAtStart.effects),
             filter: filterFn(clipAtStart.effects),
@@ -495,6 +555,8 @@ export const App: React.FC = () => {
       if (a[i].path !== b[i].path) return false;
       if (Math.abs(a[i].offset - b[i].offset) > 0.001) return false;
       if (Math.abs((a[i].opacity ?? 1) - (b[i].opacity ?? 1)) > 0.01) return false;
+      if (Math.abs((a[i].volume ?? 1) - (b[i].volume ?? 1)) > 0.01) return false;
+      if (JSON.stringify(a[i].volumeKeyframes ?? []) !== JSON.stringify(b[i].volumeKeyframes ?? [])) return false;
       if ((a[i].blendMode ?? "normal") !== (b[i].blendMode ?? "normal")) return false;
       if (a[i].filter !== b[i].filter) return false;
     }

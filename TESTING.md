@@ -93,7 +93,17 @@ This document outlines the testing strategy and verification procedures for **Cl
   cargo test --test export_golden
   ```
 
-### 6. End-to-End (E2E) Manual Verification
+### 6. Volume Keyframes & Audio Effects Tests
+
+**Goal:** Verify clip volume automation and audio filter state.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Volume keyframes state | `npm test -- tests/projectStore.test.ts` | `setClipKeyframe` / `removeClipKeyframe` add and remove volume automation points |
+| Fade presets | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("fadeIn")` creates 0 → volume keyframes |
+| Normalize filter | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("normalize")` adds an `audio-normalize` effect to the clip |
+
+### 7. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 
@@ -107,9 +117,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **4** | Move playhead | `VideoPreview` seeks to the correct frame |
 | **5** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
 | **6** | Add effects / captions | Preview and export reflect the changes |
-| **7** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **8** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **9** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **7** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
+| **8** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **9** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **10** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **11** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

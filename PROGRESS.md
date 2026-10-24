@@ -164,8 +164,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Audio
 
-- [ ] Volume keyframes and normalization
-- [ ] Noise reduction and EQ filters
+- [x] Per-clip volume slider
+- [x] **Volume keyframes / automation** with linear/hold interpolation; preview via Web Audio `GainNode`; export via FFmpeg volume expression
+- [x] **Audio effects**: loudness normalization (`loudnorm`) and noise reduction (`afftdn`)
+- [ ] Volume keyframes editor with curve visualization
+- [ ] EQ / audio filters beyond normalize/noise reduction
 - [ ] Voiceover recording directly into timeline
 
 ### Export & Rendering
@@ -254,8 +257,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Volume keyframes, audio effects, and noise reduction**.
-2. **Full green-screen keyer UI and segmentation preview**.
-3. **Speed ramping, magnetic snapping, clip grouping**.
-4. **CI pipeline** — automate build, test, and clippy.
-5. **Batch export presets**.
+1. **Full green-screen keyer UI and segmentation preview**.
+2. **Speed ramping, magnetic snapping, clip grouping**.
+3. **CI pipeline** — automate build, test, and clippy.
+4. **Batch export presets**.
