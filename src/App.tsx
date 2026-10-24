@@ -10,7 +10,10 @@ import { TransitionsPanel } from "./components/TransitionsPanel";
 import { AiChat } from "./components/AiChat";
 import { AudioMixer } from "./components/AudioMixer";
 import { ExportDialog } from "./components/ExportDialog";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { RenderSegment, RenderLayer } from "./services/api";
+import { api } from "./services/api";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
 import { MediaAsset, type ProjectState } from "./types/project";
@@ -58,6 +61,8 @@ export const App: React.FC = () => {
     playheadPosition,
     setPlayheadPosition,
     addAsset,
+    addClipToTrack,
+    addCaptions,
     mediaBin,
     resolution,
     name,
@@ -107,6 +112,150 @@ export const App: React.FC = () => {
       if (playbackRef.current) cancelAnimationFrame(playbackRef.current);
     };
   }, [isPlaying, isLooping, timeline.duration, setPlayheadPosition]);
+
+  useEffect(() => {
+    const sync = async () => {
+      const state: ProjectState = {
+        id: "project-1",
+        name,
+        resolution,
+        timeline,
+        mediaBin,
+        captions,
+        transitions,
+      };
+      try {
+        await invoke("sync_mcp_state", { state: JSON.stringify(state) });
+      } catch (e) {
+        // MCP bridge is best-effort; don't spam the user.
+        console.error("MCP state sync failed", e);
+      }
+    };
+    void sync();
+  }, [timeline, mediaBin, captions, transitions, resolution, name]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+
+    void (async () => {
+      unlisten = await listen<{
+        id: number;
+        tool: string;
+        args: Record<string, unknown>;
+      }>("mcp:tool-request", async (event) => {
+        if (cancelled) return;
+        const { id, tool, args } = event.payload;
+        let result: Record<string, unknown> | unknown;
+
+        try {
+          switch (tool) {
+            case "get_media_metadata": {
+              const path = String(args.path ?? "");
+              result = await api.fetchMediaMetadata(path);
+              break;
+            }
+            case "add_asset": {
+              const path = String(args.path ?? "");
+              const metadata = (await api.fetchMediaMetadata(path)) as {
+                format?: { duration?: number };
+                streams?: { width?: number; height?: number }[];
+              };
+              const ext = path.split(".").pop()?.toLowerCase() || "";
+              const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
+                ? "video"
+                : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
+                ? "audio"
+                : "image";
+              const asset: MediaAsset = {
+                id: Math.random().toString(36).substr(2, 9),
+                path,
+                name: path.split(/[\\/]/).pop() || path,
+                duration: metadata.format?.duration || 0,
+                type,
+                resolution: {
+                  width: metadata.streams?.[0]?.width || 0,
+                  height: metadata.streams?.[0]?.height || 0,
+                },
+              };
+              addAsset(asset);
+              result = { asset_id: asset.id, name: asset.name };
+              break;
+            }
+            case "add_clip": {
+              const assetId = String(args.asset_id ?? "");
+              const startTime = Number(args.start_time ?? 0);
+              const duration = Number(args.duration ?? 5);
+              const offset = Number(args.offset ?? 0);
+              const videoTrack = timeline.tracks.find((t) => t.type === "video");
+              if (!videoTrack) throw new Error("No video track available");
+              addClipToTrack(videoTrack.id, {
+                assetId,
+                startTime,
+                duration,
+                offset,
+                layer: 0,
+                effects: [],
+                opacity: 1,
+                volume: 1,
+                transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+              });
+              result = { added: true };
+              break;
+            }
+            case "export_video": {
+              const outputPath = String(args.output_path ?? "");
+              const segments = buildRenderSegments(
+                timeline.tracks,
+                mediaBin,
+                transitions,
+                effectsToFfmpegFilter,
+              );
+              if (segments.length === 0) throw new Error("No timeline content to export");
+              await api.exportTimeline(segments, {
+                outputPath,
+                resolution,
+                captions,
+              });
+              result = { output_path: outputPath };
+              break;
+            }
+            case "generate_captions": {
+              const path = String(args.path ?? "");
+              const segments = await api.generateCaptions(path);
+              addCaptions(segments);
+              result = { segments };
+              break;
+            }
+            default:
+              throw new Error(`Unsupported MCP tool: ${tool}`);
+          }
+        } catch (e) {
+          result = { error: e instanceof Error ? e.message : String(e) };
+        }
+
+        try {
+          await invoke("mcp_action_response", { id, result });
+        } catch (e) {
+          console.error("MCP action response failed", e);
+        }
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, [
+    addAsset,
+    addClipToTrack,
+    addCaptions,
+    timeline,
+    mediaBin,
+    transitions,
+    captions,
+    resolution,
+  ]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

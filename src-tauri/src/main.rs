@@ -6,11 +6,12 @@ use app::ai_engine::{AiEngine, ModelInfo, TranscriptionSegment};
 use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
 use app::project_manager::{ProjectManager, RecordingArea};
 use app::ollama_client::OllamaClient;
+use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::{command, Emitter, State, Window};
+use tauri::{command, Emitter, Manager, State, Window};
 use serde_json::Value;
 
 #[derive(serde::Deserialize)]
@@ -83,6 +84,17 @@ async fn export_timeline(
 #[command]
 async fn cancel_export(state: State<'_, Arc<AtomicBool>>) -> Result<(), String> {
     state.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[command]
+async fn sync_mcp_state(state: String, bridge: State<'_, McpBridge>) -> Result<(), String> {
+    bridge.sync_state(&state).await
+}
+
+#[command]
+async fn mcp_action_response(id: u64, result: Value, bridge: State<'_, McpBridge>) -> Result<(), String> {
+    bridge.action_response(id, result).await;
     Ok(())
 }
 
@@ -240,12 +252,26 @@ fn main() {
         .manage(ProjectManager::new())
         .manage(OllamaClient::new("http://10.0.0.252:11434".to_string()))
         .manage(Arc::new(AtomicBool::new(false)))
+        .setup(|app| {
+            let bridge = McpBridge::new(app.handle().clone());
+            let managed = bridge.clone();
+            app.manage(managed);
+            tauri::async_runtime::spawn(async move {
+                match bridge.start_server().await {
+                    Ok(port) => println!("MCP bridge listening on port {}", port),
+                    Err(e) => eprintln!("MCP bridge failed to start: {}", e),
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_media_metadata,
             trim_media,
             render_sequence,
             export_timeline,
             cancel_export,
+            sync_mcp_state,
+            mcp_action_response,
             extract_thumbnails,
             extract_waveform,
             generate_proxy,

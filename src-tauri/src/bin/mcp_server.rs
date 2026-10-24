@@ -4,8 +4,11 @@ use app::project_manager::{Asset, Clip, ProjectState};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::path::Path;
+use std::sync::mpsc::{channel, Sender};
+use std::thread;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct JsonRpcRequest {
@@ -45,170 +48,132 @@ impl McpServer {
         }
     }
 
-    fn send_response(&self, stdout: &mut io::StdoutLock, id: Option<Value>, result: Value) {
-        let response = JsonRpcResponse {
-            jsonrpc: "2.0".to_string(),
-            id,
-            result: Some(result),
-            error: None,
-        };
-        let line = serde_json::to_string(&response).unwrap();
-        let _ = stdout.write_all(line.as_bytes());
-        let _ = stdout.write_all(b"\n");
-        let _ = stdout.flush();
-    }
-
-    fn send_error(
-        &self,
-        stdout: &mut io::StdoutLock,
-        id: Option<Value>,
-        code: i32,
-        message: String,
-    ) {
-        let response = JsonRpcResponse {
-            jsonrpc: "2.0".to_string(),
-            id,
-            result: None,
-            error: Some(JsonRpcError {
-                code,
-                message,
-                data: None,
-            }),
-        };
-        let line = serde_json::to_string(&response).unwrap();
-        let _ = stdout.write_all(line.as_bytes());
-        let _ = stdout.write_all(b"\n");
-        let _ = stdout.flush();
-    }
-
-    fn handle_request(&mut self, stdout: &mut io::StdoutLock, request: JsonRpcRequest) {
+    fn handle_request_to_string(
+        &mut self,
+        request: JsonRpcRequest,
+    ) -> Option<String> {
         match request.method.as_str() {
-            "initialize" => {
-                self.send_response(
-                    stdout,
-                    request.id,
-                    json!({
+            "initialize" => Some(
+                serde_json::to_string(&JsonRpcResponse {
+                    jsonrpc: "2.0".to_string(),
+                    id: request.id,
+                    result: Some(json!({
                         "protocolVersion": "2024-11-05",
-                        "capabilities": {
-                            "tools": {}
-                        },
+                        "capabilities": { "tools": {} },
                         "serverInfo": {
                             "name": "clipper-mcp-server",
                             "version": env!("CARGO_PKG_VERSION")
                         }
-                    }),
-                );
-            }
-            "notifications/initialized" | "initialized" => {
-                // No response for notifications.
-            }
-            "tools/list" => {
-                self.send_response(stdout, request.id, json!({
-                    "tools": [
-                        {
-                            "name": "get_media_metadata",
-                            "description": "Extract metadata from a media file using ffprobe.",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "path": { "type": "string", "description": "Absolute path to the media file" }
-                                },
-                                "required": ["path"]
+                    })),
+                    error: None,
+                })
+                .ok()?,
+            ),
+            "notifications/initialized" | "initialized" => None,
+            "tools/list" => Some(
+                serde_json::to_string(&JsonRpcResponse {
+                    jsonrpc: "2.0".to_string(),
+                    id: request.id,
+                    result: Some(json!({
+                        "tools": [
+                            {
+                                "name": "get_media_metadata",
+                                "description": "Extract metadata from a media file using ffprobe.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": { "path": { "type": "string" } },
+                                    "required": ["path"]
+                                }
+                            },
+                            {
+                                "name": "add_asset",
+                                "description": "Add a media asset to the project by path.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": { "path": { "type": "string" } },
+                                    "required": ["path"]
+                                }
+                            },
+                            {
+                                "name": "add_clip",
+                                "description": "Add a clip to the timeline referencing an asset.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "asset_id": { "type": "string" },
+                                        "start_time": { "type": "number" },
+                                        "duration": { "type": "number" },
+                                        "offset": { "type": "number" }
+                                    },
+                                    "required": ["asset_id", "start_time", "duration"]
+                                }
+                            },
+                            {
+                                "name": "export_video",
+                                "description": "Render the current timeline to an MP4 file.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "output_path": { "type": "string" },
+                                        "width": { "type": "integer" },
+                                        "height": { "type": "integer" },
+                                        "fps": { "type": "integer" }
+                                    },
+                                    "required": ["output_path"]
+                                }
+                            },
+                            {
+                                "name": "generate_captions",
+                                "description": "Transcribe a video file and return caption segments.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": { "path": { "type": "string" } },
+                                    "required": ["path"]
+                                }
                             }
-                        },
-                        {
-                            "name": "add_asset",
-                            "description": "Add a media asset to the project by path.",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "path": { "type": "string", "description": "Absolute path to the media file" }
-                                },
-                                "required": ["path"]
-                            }
-                        },
-                        {
-                            "name": "add_clip",
-                            "description": "Add a clip to the timeline referencing an asset.",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "asset_id": { "type": "string" },
-                                    "start_time": { "type": "number" },
-                                    "duration": { "type": "number" },
-                                    "offset": { "type": "number" }
-                                },
-                                "required": ["asset_id", "start_time", "duration"]
-                            }
-                        },
-                        {
-                            "name": "export_video",
-                            "description": "Render the current timeline to an MP4 file.",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "output_path": { "type": "string" },
-                                    "width": { "type": "integer" },
-                                    "height": { "type": "integer" },
-                                    "fps": { "type": "integer" }
-                                },
-                                "required": ["output_path"]
-                            }
-                        },
-                        {
-                            "name": "generate_captions",
-                            "description": "Transcribe a video file and return caption segments.",
-                            "inputSchema": {
-                                "type": "object",
-                                "properties": {
-                                    "path": { "type": "string", "description": "Absolute path to the video file" }
-                                },
-                                "required": ["path"]
-                            }
-                        }
-                    ]
-                }));
-            }
+                        ]
+                    })),
+                    error: None,
+                })
+                .ok()?,
+            ),
             "tools/call" => {
                 let params = request.params.unwrap_or(json!({}));
                 let name = params["name"].as_str().unwrap_or("");
                 let args = params["arguments"].clone();
                 let result = self.call_tool(name, &args);
-                match result {
-                    Ok(content) => {
-                        self.send_response(
-                            stdout,
-                            request.id,
-                            json!({
-                                "content": [
-                                    { "type": "text", "text": content }
-                                ],
-                                "isError": false
+                Some(
+                    serde_json::to_string(&JsonRpcResponse {
+                        jsonrpc: "2.0".to_string(),
+                        id: request.id,
+                        result: Some(match result {
+                            Ok(content) => json!({
+                                "content": [{ "type": "text", "text": content }],
+                                "isError": false,
                             }),
-                        );
-                    }
-                    Err(e) => {
-                        self.send_response(
-                            stdout,
-                            request.id,
-                            json!({
-                                "content": [
-                                    { "type": "text", "text": e }
-                                ],
-                                "isError": true
+                            Err(e) => json!({
+                                "content": [{ "type": "text", "text": e }],
+                                "isError": true,
                             }),
-                        );
-                    }
-                }
+                        }),
+                        error: None,
+                    })
+                    .ok()?,
+                )
             }
-            _ => {
-                self.send_error(
-                    stdout,
-                    request.id,
-                    -32601,
-                    format!("Method not found: {}", request.method),
-                );
-            }
+            _ => Some(
+                serde_json::to_string(&JsonRpcResponse {
+                    jsonrpc: "2.0".to_string(),
+                    id: request.id,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32601,
+                        message: format!("Method not found: {}", request.method),
+                        data: None,
+                    }),
+                })
+                .ok()?,
+            ),
         }
     }
 
@@ -346,12 +311,55 @@ fn random_id() -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-fn main() {
-    let mut server = McpServer::new();
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut lock = stdout.lock();
+fn app_port() -> Option<u16> {
+    let dir = dirs::data_local_dir()?.join("clipper");
+    let raw = std::fs::read_to_string(dir.join("mcp-port.txt")).ok()?;
+    raw.trim().parse().ok()
+}
 
+fn connect_app() -> Option<TcpStream> {
+    let port = app_port()?;
+    let addr = format!("127.0.0.1:{}", port);
+    TcpStream::connect(&addr).ok()
+}
+
+fn run_proxy(mut stream: TcpStream, stdout_tx: Sender<String>) {
+    let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+    thread::spawn(move || {
+        let mut line = String::new();
+        while let Ok(n) = reader.read_line(&mut line) {
+            if n == 0 {
+                break;
+            }
+            if stdout_tx.send(line.clone()).is_err() {
+                break;
+            }
+            line.clear();
+        }
+    });
+
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        match line {
+            Ok(l) if !l.trim().is_empty() => {
+                if stream.write_all(l.as_bytes()).is_err() {
+                    break;
+                }
+                if stream.write_all(b"\n").is_err() {
+                    break;
+                }
+                if stream.flush().is_err() {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+fn run_local(server: &mut McpServer, stdout_tx: Sender<String>) {
+    let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = match line {
             Ok(l) => l,
@@ -373,12 +381,35 @@ fn main() {
                         data: None,
                     }),
                 };
-                let _ = serde_json::to_writer(&mut lock, &response);
-                let _ = lock.write_all(b"\n");
-                let _ = lock.flush();
+                if let Ok(s) = serde_json::to_string(&response) {
+                    let _ = stdout_tx.send(s);
+                }
                 continue;
             }
         };
-        server.handle_request(&mut lock, request);
+        if let Some(s) = server.handle_request_to_string(request) {
+            let _ = stdout_tx.send(s);
+        }
     }
 }
+
+fn main() {
+    let (stdout_tx, stdout_rx) = channel::<String>();
+
+    thread::spawn(move || {
+        let mut stdout = io::stdout().lock();
+        while let Ok(line) = stdout_rx.recv() {
+            let _ = stdout.write_all(line.as_bytes());
+            let _ = stdout.write_all(b"\n");
+            let _ = stdout.flush();
+        }
+    });
+
+    if let Some(stream) = connect_app() {
+        run_proxy(stream, stdout_tx);
+    } else {
+        let mut server = McpServer::new();
+        run_local(&mut server, stdout_tx);
+    }
+}
+

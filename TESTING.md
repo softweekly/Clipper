@@ -77,11 +77,26 @@ This document outlines the testing strategy and verification procedures for **Cl
   {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_media_metadata","arguments":{"path":"/path/to/video.mp4"}}}
   ```
 
-### 5. End-to-End (E2E) Manual Verification
+### 5. End-to-End (E2E) Engine Tests
+
+**Goal:** Validate the complete import-to-export pipeline using real FFmpeg invocations and synthetic test media.
+
+- **Tool**: Rust integration tests in `src-tauri/tests/export_golden.rs`
+- **What it checks**:
+  - **Transition export**: Two synthetic videos are rendered with a dissolve transition via `MediaEngine::render_timeline`.
+  - **Multi-track compositing**: Two synthetic videos are composited as layers with opacity, and the output is verified to exist and be non-empty.
+- **How to run**:
+
+  ```bash
+  cd Clipper/src-tauri
+  cargo test --test export_golden
+  ```
+
+### 6. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 
-**The "Golden Path" Test Suite:**
+**The "Golden Path" Test Suite:****
 
 | Step | Action | Expected Result |
 | :--- | :--- | :--- |

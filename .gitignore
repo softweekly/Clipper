@@ -38,6 +38,9 @@ yarn-error.log*
 # Tauri generated schemas
 src-tauri/gen/
 
+# Pi-lens runner cache
+.pi-lens/
+
 # App backup and reference images
 App_backup.txt
 Filmora-15-Trimming.jpg

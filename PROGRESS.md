@@ -123,6 +123,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [x] Jest + ts-jest + jsdom frontend test suite
 - [x] Tests for timeline math, playhead state, undo/redo, clip splitting
+- [x] **Rust E2E engine tests**: synthetic import-to-export pipeline verifying transitions and multi-track compositing
 - [x] `cargo clippy` and `cargo test` passing
 - [x] `npm run build` passing
 - [x] Smoke test script for external dependencies
@@ -133,6 +134,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 > **Advanced transitions** — 21 transition types with per-transition duration control is now complete.
 > **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails.
+
 - [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
 - [ ] **AI Director robustness** — Ollama JSON tool parsing works but is fragile; should move to structured function calling
 
@@ -188,7 +190,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Quality & DevEx
 
-- [ ] E2E tests with Playwright / Tauri driver
+- [x] E2E engine tests for import-to-export pipeline
+- [ ] E2E UI tests with Playwright / Tauri driver
 - [ ] Rust unit tests for media engine functions
 - [ ] CI pipeline for build, test, and clippy
 - [ ] Code signing and installer packaging
@@ -244,5 +247,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
-2. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
+1. **AI Director robustness** — Move Ollama tool parsing to structured function calling.
+2. **Background rendering / render queue** — Export without blocking the UI and queue multiple jobs.
+3. **Volume keyframes, audio effects, and noise reduction**.
+4. **Full green-screen keyer UI and segmentation preview**.
+5. **Speed ramping, magnetic snapping, clip grouping**.
