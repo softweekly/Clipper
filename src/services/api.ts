@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface RenderLayer {
   path: string;
@@ -99,6 +100,16 @@ export const api = {
 
   async cancelExport(): Promise<void> {
     return invoke("cancel_export");
+  },
+
+  async listenExportProgress(
+    callback: (progress: { current: number; total: number }) => void,
+  ): Promise<UnlistenFn> {
+    return listen<{ type: string; current: number; total: number }>("export-progress", (event) => {
+      if (event.payload.type === "progress") {
+        callback({ current: event.payload.current, total: event.payload.total });
+      }
+    });
   },
 
   async extractThumbnails(

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, type RenderSegment } from "../services/api";
-import { X, FileVideo, Settings2 } from "lucide-react";
+import type { RenderSegment } from "../services/api.ts";
+import { useRenderQueueStore } from "../store/renderQueueStore.ts";
+import { X, FileVideo, Settings2, ListPlus } from "lucide-react";
 
 interface ExportDialogProps {
   isOpen: boolean;
@@ -69,10 +69,8 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const [preset, setPreset] = useState<PresetKey>("source");
   const [codec, setCodec] = useState<CodecKey>("auto");
   const [bitrate, setBitrate] = useState<BitrateKey>("auto");
-  const [isExporting, setIsExporting] = useState(false);
-  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [successPath, setSuccessPath] = useState<string | null>(null);
+  const [queuedJobId, setQueuedJobId] = useState<string | null>(null);
+  const addJob = useRenderQueueStore((s) => s.addJob);
 
   const effectiveResolution = React.useMemo(() => {
     if (preset === "source") return resolution;
@@ -89,37 +87,9 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       setPreset("source");
       setCodec("auto");
       setBitrate("auto");
-      setIsExporting(false);
-      setProgress(null);
-      setError(null);
-      setSuccessPath(null);
+      setQueuedJobId(null);
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    let unlisten: UnlistenFn | undefined;
-    if (isExporting) {
-      void (async () => {
-        unlisten = await listen<string>("export-progress", (event) => {
-          try {
-            const data = JSON.parse(event.payload) as {
-              type: string;
-              current: number;
-              total: number;
-            };
-            if (data.type === "progress") {
-              setProgress({ current: data.current, total: data.total });
-            }
-          } catch {
-            // ignore malformed event
-          }
-        });
-      })();
-    }
-    return () => {
-      if (unlisten) void unlisten();
-    };
-  }, [isExporting]);
 
   const handleBrowse = async () => {
     try {
@@ -138,49 +108,20 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
     }
   };
 
-  const handleExport = async () => {
-    if (!outputPath) {
-      setError("Please choose an output file.");
-      return;
-    }
-    if (segments.length === 0) {
-      setError("No timeline segments to export.");
-      return;
-    }
+  const handleQueue = () => {
+    if (!outputPath) return;
+    if (segments.length === 0) return;
 
-    setIsExporting(true);
-    setError(null);
-    setProgress({ current: 0, total: segments.length });
-
-    try {
-      await api.exportTimeline(segments, {
-        outputPath,
-        resolution: effectiveResolution,
-        codec: CODECS[codec].ffmpeg || undefined,
-        bitrate: bitrate === "auto" ? undefined : bitrate,
-        captions,
-      });
-      setSuccessPath(outputPath);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      setError(message.includes("cancelled") ? "Export cancelled." : "Export failed: " + message);
-    } finally {
-      setIsExporting(false);
-      setProgress(null);
-    }
-  };
-
-  const handleCancel = async () => {
-    try {
-      await api.cancelExport();
-    } catch (e) {
-      console.error("Cancel export failed", e);
-    }
-  };
-
-  const handleClose = () => {
-    if (isExporting) return;
-    onClose();
+    const id = addJob({
+      name: outputPath.split(/[\\/]/).pop() || outputPath,
+      outputPath,
+      segments,
+      captions,
+      resolution: effectiveResolution,
+      codec: CODECS[codec].ffmpeg || undefined,
+      bitrate: bitrate === "auto" ? undefined : bitrate,
+    });
+    setQueuedJobId(id);
   };
 
   if (!isOpen) return null;
@@ -194,23 +135,23 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             Export Video
           </div>
           <button
-            onClick={handleClose}
-            disabled={isExporting}
-            className="text-[#888] hover:text-white disabled:opacity-30 transition"
+            onClick={onClose}
+            className="text-[#888] hover:text-white transition"
           >
             <X size={16} />
           </button>
         </div>
 
         <div className="p-4 space-y-4">
-          {successPath ? (
+          {queuedJobId ? (
             <div className="space-y-3">
               <div className="p-3 bg-[#1a2e1f] border border-[#2a4a2a] rounded text-[#8fdf8f] text-xs">
-                Export completed successfully.
+                Export job queued and will render in the background.
               </div>
-              <div className="text-[11px] text-[#aaa] break-all">{successPath}</div>
+              <div className="text-[11px] text-[#666] font-mono">{queuedJobId}</div>
+              <div className="text-[11px] text-[#aaa] break-all">{outputPath}</div>
               <button
-                onClick={handleClose}
+                onClick={onClose}
                 className="w-full bg-[#1a7a4a] hover:bg-[#1f8f59] text-white text-xs font-semibold py-2 rounded transition"
               >
                 Done
@@ -218,7 +159,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             </div>
           ) : (
             <>
-              {/* Output path */}
               <div className="space-y-1">
                 <label className="text-[11px] font-medium text-[#aaa]">Output file</label>
                 <div className="flex gap-2">
@@ -231,22 +171,19 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   />
                   <button
                     onClick={handleBrowse}
-                    disabled={isExporting}
-                    className="bg-[#2a2a2a] hover:bg-[#333] text-white text-xs font-medium px-3 py-1.5 rounded transition disabled:opacity-50"
+                    className="bg-[#2a2a2a] hover:bg-[#333] text-white text-xs font-medium px-3 py-1.5 rounded transition"
                   >
                     Browse
                   </button>
                 </div>
               </div>
 
-              {/* Settings row */}
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium text-[#aaa]">Preset</label>
                   <select
                     value={preset}
                     onChange={(e) => setPreset(e.target.value as PresetKey)}
-                    disabled={isExporting}
                     className="w-full bg-[#0f0f0f] border border-[#2a2a2a] rounded px-2 py-1.5 text-xs text-white focus:outline-none"
                   >
                     {Object.entries(PRESETS).map(([key, p]) => (
@@ -262,7 +199,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   <select
                     value={codec}
                     onChange={(e) => setCodec(e.target.value as CodecKey)}
-                    disabled={isExporting}
                     className="w-full bg-[#0f0f0f] border border-[#2a2a2a] rounded px-2 py-1.5 text-xs text-white focus:outline-none"
                   >
                     {Object.entries(CODECS).map(([key, c]) => (
@@ -278,7 +214,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   <select
                     value={bitrate}
                     onChange={(e) => setBitrate(e.target.value as BitrateKey)}
-                    disabled={isExporting}
                     className="w-full bg-[#0f0f0f] border border-[#2a2a2a] rounded px-2 py-1.5 text-xs text-white focus:outline-none"
                   >
                     {Object.entries(BITRATES).map(([key, b]) => (
@@ -290,7 +225,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 </div>
               </div>
 
-              {/* Resolution summary */}
               <div className="flex items-center gap-2 text-[10px] text-[#666]">
                 <Settings2 size={12} />
                 <span>
@@ -299,60 +233,21 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 </span>
               </div>
 
-              {/* Progress */}
-              {isExporting && progress && (
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[10px] text-[#aaa]">
-                    <span>
-                      Rendering segment {progress.current} of {progress.total}
-                    </span>
-                    <span>
-                      {Math.round((progress.current / Math.max(1, progress.total)) * 100)}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 bg-[#2a2a2a] rounded overflow-hidden">
-                    <div
-                      className="h-full bg-[#1a7a4a] transition-all duration-200"
-                      style={{
-                        width: `${(progress.current / Math.max(1, progress.total)) * 100}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {error && (
-                <div className="p-2 bg-[#2a1a1a] border border-[#4a2a2a] rounded text-[11px] text-[#e68a8a]">
-                  {error}
-                </div>
-              )}
-
-              {/* Actions */}
               <div className="flex gap-2 pt-2">
-                {isExporting ? (
-                  <button
-                    onClick={handleCancel}
-                    className="flex-1 bg-[#cc3333] hover:bg-[#dd4444] text-white text-xs font-semibold py-2 rounded transition"
-                  >
-                    Cancel Render
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      onClick={handleClose}
-                      className="flex-1 bg-[#2a2a2a] hover:bg-[#333] text-white text-xs font-semibold py-2 rounded transition"
-                    >
-                      Close
-                    </button>
-                    <button
-                      onClick={handleExport}
-                      disabled={!outputPath || segments.length === 0}
-                      className="flex-1 bg-[#1a7a4a] hover:bg-[#1f8f59] disabled:bg-[#1a3a2a] disabled:text-[#888] text-white text-xs font-semibold py-2 rounded transition"
-                    >
-                      Export
-                    </button>
-                  </>
-                )}
+                <button
+                  onClick={onClose}
+                  className="flex-1 bg-[#2a2a2a] hover:bg-[#333] text-white text-xs font-semibold py-2 rounded transition"
+                >
+                  Close
+                </button>
+                <button
+                  onClick={handleQueue}
+                  disabled={!outputPath || segments.length === 0}
+                  className="flex-1 bg-[#1a7a4a] hover:bg-[#1f8f59] disabled:bg-[#1a3a2a] disabled:text-[#888] text-white text-xs font-semibold py-2 rounded transition flex items-center justify-center gap-1.5"
+                >
+                  <ListPlus size={14} />
+                  Queue Export
+                </button>
               </div>
             </>
           )}

@@ -10,6 +10,7 @@ import { TransitionsPanel } from "./components/TransitionsPanel";
 import { AiChat } from "./components/AiChat";
 import { AudioMixer } from "./components/AudioMixer";
 import { ExportDialog } from "./components/ExportDialog";
+import { RenderQueuePanel } from "./components/RenderQueuePanel";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { RenderSegment, RenderLayer } from "./services/api";
@@ -54,6 +55,7 @@ export const App: React.FC = () => {
   const [showRecent, setShowRecent] = useState(false);
   const [previewQuality, setPreviewQuality] = useState<"full" | "half" | "quarter">("full");
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isRenderQueueOpen, setIsRenderQueueOpen] = useState(false);
   const [exportSegments, setExportSegments] = useState<RenderSegment[]>([]);
 
   const {
@@ -682,6 +684,14 @@ export const App: React.FC = () => {
               </div>
             )}
             <button
+              onClick={() => setIsRenderQueueOpen(true)}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-[#aaa] hover:text-white hover:bg-[#222] transition"
+              title="Render Queue"
+            >
+              <Film size={12} />
+              Queue
+            </button>
+            <button
               onClick={() => setIsSettingsOpen(true)}
               className="p-1 rounded text-[#aaa] hover:text-white hover:bg-[#222] transition"
               title="Settings"
@@ -839,6 +849,11 @@ export const App: React.FC = () => {
         captions={captions}
         resolution={resolution}
         defaultFilename={`${name.replace(/\s+/g, "_") || "export"}.mp4`}
+      />
+
+      <RenderQueuePanel
+        isOpen={isRenderQueueOpen}
+        onClose={() => setIsRenderQueueOpen(false)}
       />
 
       {/* Footer */}

@@ -79,6 +79,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### Export
 
 - [x] **Export settings dialog** with output path picker, preset/codec/bitrate selection, render progress bar, and cancel button
+- [x] **Background render queue**: exports are queued and processed sequentially without blocking the UI; live progress, cancel, and clear-completed in a side panel
 - [x] Full timeline export to MP4
 - [x] Per-segment rendering + concat demuxer
 - [x] **Multi-track compositing**: interval-based layered rendering with opacity, transform, blend mode, and per-clip filters via FFmpeg `filter_complex`
@@ -171,8 +172,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [x] Export settings dialog (output path, codec, bitrate, resolution presets)
 - [x] Render progress with cancel
-- [ ] Render queue / batch export
-- [ ] Background render progress with cancel
+- [x] **Render queue / background export**: queue multiple jobs, process sequentially, view progress and cancel from a dedicated panel
+- [ ] Batch export presets
 - [ ] True GPU-driven preview rendering (WebGL/Canvas frame-accurate decoder)
 
 ### Project & Assets
@@ -192,6 +193,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### Quality & DevEx
 
 - [x] E2E engine tests for import-to-export pipeline
+- [x] AI Director structured response parsing tests
 - [ ] E2E UI tests with Playwright / Tauri driver
 - [ ] Rust unit tests for media engine functions
 - [ ] CI pipeline for build, test, and clippy
@@ -233,6 +235,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Effects | `src/components/EffectsPanel.tsx` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
+| Export dialog | `src/components/ExportDialog.tsx` |
+| Render queue | `src/components/RenderQueuePanel.tsx`, `src/store/renderQueueStore.ts` |
 | AI Director parsing | `src/utils/aiDirector.ts` |
 | State store | `src/store/projectStore.ts` |
 | API | `src/services/api.ts`, `src/services/projectService.ts` |
@@ -250,8 +254,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Background rendering / render queue** — Export without blocking the UI and queue multiple jobs.
-2. **Volume keyframes, audio effects, and noise reduction**.
-3. **Full green-screen keyer UI and segmentation preview**.
-4. **Speed ramping, magnetic snapping, clip grouping**.
-5. **CI pipeline** — automate build, test, and clippy.
+1. **Volume keyframes, audio effects, and noise reduction**.
+2. **Full green-screen keyer UI and segmentation preview**.
+3. **Speed ramping, magnetic snapping, clip grouping**.
+4. **CI pipeline** — automate build, test, and clippy.
+5. **Batch export presets**.
