@@ -69,23 +69,36 @@ export const api = {
 
   async exportTimeline(
     segments: RenderSegment[],
-    outputPath: string,
-    resolution: { width: number; height: number; fps: number },
-    captions: Array<{ startTime: number; endTime: number; text: string }> = [],
+    options: {
+      outputPath: string;
+      resolution: { width: number; height: number; fps: number };
+      codec?: string;
+      bitrate?: string;
+      captions?: Array<{ startTime: number; endTime: number; text: string }>;
+      onProgress?: (progress: { current: number; total: number }) => void;
+    },
   ): Promise<void> {
-    const mappedCaptions = captions.map((c) => ({
+    const mappedCaptions = (options.captions ?? []).map((c) => ({
       start: c.startTime,
       end: c.endTime,
       text: c.text,
     }));
     return invoke("export_timeline", {
       segments,
-      outputPath,
-      width: resolution.width,
-      height: resolution.height,
-      fps: resolution.fps,
+      settings: {
+        outputPath: options.outputPath,
+        width: options.resolution.width,
+        height: options.resolution.height,
+        fps: options.resolution.fps,
+        codec: options.codec ?? null,
+        bitrate: options.bitrate ?? null,
+      },
       captions: mappedCaptions,
     });
+  },
+
+  async cancelExport(): Promise<void> {
+    return invoke("cancel_export");
   },
 
   async extractThumbnails(

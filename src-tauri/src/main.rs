@@ -1,15 +1,28 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use app::media_engine::{MediaEngine, RenderSegment, CaptionSegment};
+use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
 use app::ai_engine::{AiEngine, ModelInfo, TranscriptionSegment};
 use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
 use app::project_manager::{ProjectManager, RecordingArea};
 use app::ollama_client::OllamaClient;
 use app::mcp_commands;
 use std::path::Path;
-use tauri::{command, State};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::{command, Emitter, State, Window};
 use serde_json::Value;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportSettings {
+    output_path: String,
+    width: u32,
+    height: u32,
+    fps: u32,
+    codec: Option<String>,
+    bitrate: Option<String>,
+}
 
 #[command]
 async fn get_media_metadata(path: String) -> Result<Value, String> {
@@ -31,20 +44,46 @@ async fn trim_media(input_path: String, output_path: String, start: f64, duratio
 #[command]
 async fn export_timeline(
     segments: Vec<RenderSegment>,
-    output_path: String,
-    width: u32,
-    height: u32,
-    fps: u32,
+    settings: ExportSettings,
     captions: Vec<CaptionSegment>,
+    window: Window,
+    state: State<'_, Arc<AtomicBool>>,
 ) -> Result<(), String> {
-    MediaEngine::render_timeline(
-        &segments,
-        Path::new(&output_path),
-        (width, height),
-        fps,
-        &captions,
-    )
+    state.store(false, Ordering::SeqCst);
+    let cancel = Arc::clone(&state);
+    let progress_window = window.clone();
+
+    tokio::task::spawn_blocking(move || {
+        let progress = Some(Box::new(move |current: usize, total: usize| {
+            let payload = serde_json::json!({
+                "type": "progress",
+                "current": current,
+                "total": total,
+            });
+            let _ = progress_window.emit("export-progress", payload);
+        }) as Box<dyn Fn(usize, usize) + Send>);
+
+        MediaEngine::render_timeline(
+            &segments,
+            Path::new(&settings.output_path),
+            (settings.width, settings.height),
+            settings.fps,
+            &captions,
+            settings.codec.as_deref(),
+            settings.bitrate.as_deref(),
+            Some(cancel),
+            progress,
+        )
+    })
+    .await
+    .map_err(|e| format!("render task failed: {}", e))?
     .map_err(|e| e.to_string())
+}
+
+#[command]
+async fn cancel_export(state: State<'_, Arc<AtomicBool>>) -> Result<(), String> {
+    state.store(true, Ordering::SeqCst);
+    Ok(())
 }
 
 #[command]
@@ -200,11 +239,13 @@ fn main() {
         .manage(MediaEngine::new())
         .manage(ProjectManager::new())
         .manage(OllamaClient::new("http://10.0.0.252:11434".to_string()))
+        .manage(Arc::new(AtomicBool::new(false)))
         .invoke_handler(tauri::generate_handler![
             get_media_metadata,
             trim_media,
             render_sequence,
             export_timeline,
+            cancel_export,
             extract_thumbnails,
             extract_waveform,
             generate_proxy,

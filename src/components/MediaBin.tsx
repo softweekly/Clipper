@@ -7,6 +7,11 @@ import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Subtitles, Zap, User } from "lucide-react";
 
+interface MediaMetadata {
+  format?: { duration?: number };
+  streams?: { width?: number; height?: number }[];
+}
+
 interface MediaBinProps {
   onImport?: (assets: MediaAsset[]) => void;
 }
@@ -18,10 +23,11 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const updateAsset = useProjectStore((s) => s.updateAsset);
+  const addCaptions = useProjectStore((s) => s.addCaptions);
 
   const handleGenerateCaptions = async (asset: MediaAsset) => {
     if (!asset.path || asset.type !== "video") return;
-    setGeneratingFor(asset.id);
+    setProcessingFor(asset.id);
     try {
       const segments = await api.generateCaptions(asset.path);
       addCaptions(segments);
@@ -29,7 +35,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
       console.error("Caption generation failed", e);
       alert("Caption generation failed. Make sure a Whisper CLI binary is available.");
     } finally {
-      setGeneratingFor(null);
+      setProcessingFor(null);
     }
   };
 
@@ -90,7 +96,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
     for (const file of Array.from(files)) {
       const path = file.name;
       try {
-        const metadata = await api.fetchMediaMetadata(path);
+        const metadata = (await api.fetchMediaMetadata(path)) as MediaMetadata;
         const type = file.type.startsWith("video")
           ? "video"
           : file.type.startsWith("audio")
@@ -134,7 +140,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
 
       for (const path of paths) {
         try {
-          const metadata = await api.fetchMediaMetadata(path);
+          const metadata = (await api.fetchMediaMetadata(path)) as MediaMetadata;
           const ext = path.split(".").pop()?.toLowerCase() || "";
           const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
             ? "video"
@@ -271,13 +277,14 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                 className="group bg-[#1a1a1a] rounded border border-[#2a2a2a] hover:border-[#3a7a9a] transition cursor-grab active:cursor-grabbing overflow-hidden"
               >
                 <div className="aspect-video bg-[#0d0d0d] relative flex items-center justify-center">
-                  {asset.type === "video" && asset.duration > 0 ? (
-                    thumbnails[asset.id] ? (
-                      <img
-                        src={thumbnails[asset.id]}
-                        alt=""
-                        className="absolute inset-0 w-full h-full object-cover"
-                      />
+                    {asset.type === "video" && asset.duration > 0 ? (
+                      thumbnails[asset.id] ? (
+                        <img
+                          src={thumbnails[asset.id] ?? undefined}
+                          alt=""
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+
                     ) : (
                       <div className="absolute inset-0 flex animate-pulse">
                         {Array.from({ length: 3 }).map((_, i) => (
@@ -302,7 +309,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                           e.stopPropagation();
                           void handleGenerateCaptions(asset);
                         }}
-                        disabled={generatingFor === asset.id || processingFor === asset.id}
+                        disabled={processingFor === asset.id}
                         className="p-1 rounded bg-black/60 hover:bg-blue-600/80 text-white transition disabled:opacity-50"
                         title="Generate captions"
                       >
@@ -313,7 +320,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                           e.stopPropagation();
                           void handleGenerateProxy(asset);
                         }}
-                        disabled={generatingFor === asset.id || processingFor === asset.id}
+                        disabled={processingFor === asset.id}
                         className="p-1 rounded bg-black/60 hover:bg-yellow-600/80 text-white transition disabled:opacity-50"
                         title="Generate proxy"
                       >
@@ -324,7 +331,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                           e.stopPropagation();
                           void handleRemoveBackground(asset);
                         }}
-                        disabled={generatingFor === asset.id || processingFor === asset.id}
+                        disabled={processingFor === asset.id}
                         className="p-1 rounded bg-black/60 hover:bg-green-600/80 text-white transition disabled:opacity-50"
                         title="Remove background"
                       >

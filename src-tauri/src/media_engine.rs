@@ -3,7 +3,8 @@ use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub struct MediaEngine {
     recording: Mutex<Option<Child>>,
@@ -70,23 +71,38 @@ impl MediaEngine {
 
     /// Render a timeline composed of segments with optional offsets (in-point).
     /// Each segment is rendered to a temp file, then concatenated.
+    /// Reports progress as `current / total` segment count and checks the cancel flag between segments.
+    #[allow(clippy::too_many_arguments)]
     pub fn render_timeline(
         segments: &[RenderSegment],
         output: &Path,
         resolution: (u32, u32),
         fps: u32,
         captions: &[CaptionSegment],
+        codec: Option<&str>,
+        bitrate: Option<&str>,
+        cancel: Option<Arc<AtomicBool>>,
+        progress: Option<Box<dyn Fn(usize, usize) + Send>>,
     ) -> Result<(), String> {
         if segments.is_empty() {
             return Err("No segments to render".to_string());
         }
 
+        let encoder = Self::choose_encoder(codec);
+        let quality_args = Self::quality_args(&encoder, bitrate);
+
         let temp_dir = std::env::temp_dir().join(format!("clipper-render-{}", uuid()));
         std::fs::create_dir_all(&temp_dir).map_err(|e| format!("temp dir: {}", e))?;
 
         let mut segment_files: Vec<PathBuf> = Vec::new();
+        let total = segments.len();
 
         for (idx, seg) in segments.iter().enumerate() {
+            if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return Err("Export cancelled".to_string());
+            }
+
             let segment_output = temp_dir.join(format!("seg_{}.mp4", idx));
 
             if let Some(ref transition) = seg.transition {
@@ -96,16 +112,19 @@ impl MediaEngine {
                     resolution,
                     fps,
                     &segment_output,
+                    &encoder,
+                    &quality_args,
                 )?;
             } else if let Some(ref layers) = seg.layers {
                 if layers.len() == 1 {
-                    // Fast path: single layer renders like the legacy path.
                     Self::render_single_layer_segment(
                         &layers[0],
                         seg.duration,
                         resolution,
                         fps,
                         &segment_output,
+                        &encoder,
+                        &quality_args,
                     )?;
                 } else {
                     Self::render_composited_segment(
@@ -114,6 +133,8 @@ impl MediaEngine {
                         resolution,
                         fps,
                         &segment_output,
+                        &encoder,
+                        &quality_args,
                     )?;
                 }
             } else if let (Some(ref path), Some(offset)) = (&seg.path, seg.offset) {
@@ -133,6 +154,8 @@ impl MediaEngine {
                     resolution,
                     fps,
                     &segment_output,
+                    &encoder,
+                    &quality_args,
                 )?;
             } else {
                 return Err(format!(
@@ -142,6 +165,15 @@ impl MediaEngine {
             }
 
             segment_files.push(segment_output);
+
+            if let Some(ref p) = progress {
+                p(idx + 1, total);
+            }
+        }
+
+        if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err("Export cancelled".to_string());
         }
 
         // Build concat demuxer list
@@ -175,7 +207,6 @@ impl MediaEngine {
             ));
         }
 
-        let encoder = Self::select_encoder();
         final_args.extend([
             "-r".to_string(),
             fps.to_string(),
@@ -187,19 +218,9 @@ impl MediaEngine {
             "aac".to_string(),
             "-b:a".to_string(),
             "192k".to_string(),
-            output.to_str().ok_or("Invalid output path")?.to_string(),
         ]);
-
-        if encoder == "libx264" {
-            final_args.extend([
-                "-preset".to_string(),
-                "fast".to_string(),
-                "-crf".to_string(),
-                "18".to_string(),
-            ]);
-        } else {
-            final_args.extend(["-qp".to_string(), "23".to_string()]);
-        }
+        final_args.extend(quality_args.clone());
+        final_args.push(output.to_str().ok_or("Invalid output path")?.to_string());
 
         // Final concat with re-encode to ensure consistent parameters
         let output_status = Command::new("ffmpeg")
@@ -390,6 +411,8 @@ impl MediaEngine {
         resolution: (u32, u32),
         fps: u32,
         output: &Path,
+        encoder: &str,
+        quality_args: &[String],
     ) -> Result<(), String> {
         let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
         let scale_pad = format!(
@@ -408,7 +431,6 @@ impl MediaEngine {
         }
         let video_filter = filter_parts.join(",");
 
-        let encoder = Self::select_encoder();
         let mut args: Vec<String> = vec![
             "-y".to_string(),
             "-ss".to_string(),
@@ -425,26 +447,16 @@ impl MediaEngine {
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
-            encoder.clone(),
+            encoder.to_string(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
             "-c:a".to_string(),
             "aac".to_string(),
             "-b:a".to_string(),
             "192k".to_string(),
-            output.to_str().ok_or("Invalid output path")?.to_string(),
         ];
-
-        if encoder == "libx264" {
-            args.extend([
-                "-preset".to_string(),
-                "fast".to_string(),
-                "-crf".to_string(),
-                "18".to_string(),
-            ]);
-        } else {
-            args.extend(["-qp".to_string(), "23".to_string()]);
-        }
+        args.extend(quality_args.iter().cloned());
+        args.push(output.to_str().ok_or("Invalid output path")?.to_string());
 
         let output_status = Command::new("ffmpeg")
             .args(&args)
@@ -467,12 +479,13 @@ impl MediaEngine {
         resolution: (u32, u32),
         fps: u32,
         output: &Path,
+        encoder: &str,
+        quality_args: &[String],
     ) -> Result<(), String> {
         if layers.is_empty() {
             return Err("No layers to composite".to_string());
         }
 
-        let encoder = Self::select_encoder();
         let mut args: Vec<String> = vec!["-y".to_string()];
 
         // Add inputs. Layers with transitions require two inputs (from + to).
@@ -545,12 +558,7 @@ impl MediaEngine {
                 let xfade_offset = transition.duration / 2.0;
                 chain_parts = vec![format!(
                     "[{}][{}]xfade=transition={}:duration={}:offset={}[lt{}]",
-                    from_idx,
-                    to_idx,
-                    xfade_name,
-                    transition.duration,
-                    xfade_offset,
-                    i
+                    from_idx, to_idx, xfade_name, transition.duration, xfade_offset, i
                 )];
                 chain_parts.push(format!(
                     "[lt{}]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
@@ -569,10 +577,7 @@ impl MediaEngine {
                 }
             }
             if opacity < 1.0 - f32::EPSILON {
-                chain_parts.push(format!(
-                    "format=yuva420p,colorchannelmixer=aa={}",
-                    opacity
-                ));
+                chain_parts.push(format!("format=yuva420p,colorchannelmixer=aa={}", opacity));
             }
             if let Some(ref t) = layer.transform {
                 if t.x != 0.0 || t.y != 0.0 {
@@ -586,17 +591,10 @@ impl MediaEngine {
                         "scale=iw*{}:ih*{}:flags=lanczos",
                         t.scale_x, t.scale_y
                     ));
-                    chain_parts.push(format!(
-                        "pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-                        w, h
-                    ));
+                    chain_parts.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:black", w, h));
                 }
             }
-            filter_chains.push(format!(
-                "{}{}",
-                chain_parts.join(","),
-                scaled_label
-            ));
+            filter_chains.push(format!("{}{}", chain_parts.join(","), scaled_label));
         }
 
         // Build overlay chain from bottom to top.
@@ -614,8 +612,8 @@ impl MediaEngine {
                 .unwrap_or("normal")
                 .to_lowercase();
             let blend_param = match blend_mode.as_str() {
-                "multiply" | "screen" | "overlay" | "soft-light" | "hard-light"
-                | "color-dodge" | "color-burn" | "difference" | "exclusion" => {
+                "multiply" | "screen" | "overlay" | "soft-light" | "hard-light" | "color-dodge"
+                | "color-burn" | "difference" | "exclusion" => {
                     format!("blend={}", blend_mode.replace('-', ""))
                 }
                 _ => "".to_string(),
@@ -650,7 +648,7 @@ impl MediaEngine {
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
-            encoder.clone(),
+            encoder.to_string(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
             "-c:a".to_string(),
@@ -658,19 +656,9 @@ impl MediaEngine {
             "-b:a".to_string(),
             "192k".to_string(),
             "-shortest".to_string(),
-            output.to_str().ok_or("Invalid output path")?.to_string(),
         ]);
-
-        if encoder == "libx264" {
-            args.extend([
-                "-preset".to_string(),
-                "fast".to_string(),
-                "-crf".to_string(),
-                "18".to_string(),
-            ]);
-        } else {
-            args.extend(["-qp".to_string(), "23".to_string()]);
-        }
+        args.extend(quality_args.iter().cloned());
+        args.push(output.to_str().ok_or("Invalid output path")?.to_string());
 
         let output_status = Command::new("ffmpeg")
             .args(&args)
@@ -690,6 +678,8 @@ impl MediaEngine {
         resolution: (u32, u32),
         fps: u32,
         output: &Path,
+        encoder: &str,
+        quality_args: &[String],
     ) -> Result<(), String> {
         let scale_pad = format!(
             "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
@@ -721,7 +711,6 @@ impl MediaEngine {
             duration = duration
         );
 
-        let encoder = Self::select_encoder();
         let mut args: Vec<String> = vec![
             "-y".to_string(),
             "-ss".to_string(),
@@ -749,26 +738,16 @@ impl MediaEngine {
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
-            encoder.clone(),
+            encoder.to_string(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
             "-c:a".to_string(),
             "aac".to_string(),
             "-b:a".to_string(),
             "192k".to_string(),
-            output.to_str().ok_or("Invalid output path")?.to_string(),
         ];
-
-        if encoder == "libx264" {
-            args.extend([
-                "-preset".to_string(),
-                "fast".to_string(),
-                "-crf".to_string(),
-                "18".to_string(),
-            ]);
-        } else {
-            args.extend(["-qp".to_string(), "23".to_string()]);
-        }
+        args.extend(quality_args.iter().cloned());
+        args.push(output.to_str().ok_or("Invalid output path")?.to_string());
 
         let output_status = Command::new("ffmpeg")
             .args(&args)
@@ -875,6 +854,39 @@ impl MediaEngine {
             Ok(())
         } else {
             Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// Choose an encoder based on the requested codec name. Falls back to hardware/software auto-detection when unspecified.
+    fn choose_encoder(codec: Option<&str>) -> String {
+        match codec {
+            Some("h264") => "libx264".to_string(),
+            Some("hevc") => "libx265".to_string(),
+            Some("prores") => "prores_ks".to_string(),
+            _ => Self::select_encoder(),
+        }
+    }
+
+    /// Build encoder quality/bitrate arguments. A user-supplied bitrate overrides quality presets.
+    fn quality_args(encoder: &str, bitrate: Option<&str>) -> Vec<String> {
+        if let Some(b) = bitrate {
+            return vec!["-b:v".to_string(), b.to_string()];
+        }
+
+        match encoder {
+            "libx264" => {
+                vec!["-preset".to_string(), "fast".to_string(), "-crf".to_string(), "18".to_string()]
+            }
+            "libx265" => {
+                vec!["-preset".to_string(), "fast".to_string(), "-crf".to_string(), "23".to_string()]
+            }
+            "prores_ks" => {
+                vec!["-profile:v".to_string(), "3".to_string()]
+            }
+            _ => {
+                // Hardware encoders and unknown codecs use QP-based quality by default.
+                vec!["-qp".to_string(), "23".to_string()]
+            }
         }
     }
 

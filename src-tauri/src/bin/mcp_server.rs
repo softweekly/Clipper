@@ -315,6 +315,10 @@ impl McpServer {
                     (width, height),
                     fps,
                     &[] as &[CaptionSegment],
+                    None,
+                    None,
+                    None,
+                    None,
                 )?;
                 Ok(format!("Exported video to {}", output_path))
             }

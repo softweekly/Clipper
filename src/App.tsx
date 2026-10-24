@@ -8,7 +8,8 @@ import { EffectsPanel } from "./components/EffectsPanel";
 import { RecordingPanel } from "./components/RecordingPanel";
 import { AiChat } from "./components/AiChat";
 import { AudioMixer } from "./components/AudioMixer";
-import { api } from "./services/api";
+import { ExportDialog } from "./components/ExportDialog";
+import type { RenderSegment, RenderLayer } from "./services/api";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
 import { MediaAsset, type ProjectState } from "./types/project";
@@ -48,6 +49,8 @@ export const App: React.FC = () => {
   const [recentProjects, setRecentProjects] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);
   const [previewQuality, setPreviewQuality] = useState<"full" | "half" | "quarter">("full");
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [exportSegments, setExportSegments] = useState<RenderSegment[]>([]);
 
   const {
     timeline,
@@ -157,20 +160,21 @@ export const App: React.FC = () => {
     setPlayheadPosition(Math.max(0, playheadPosition + direction * frameStep));
   };
 
-  const handleExport = async () => {
-    try {
-      const segments = buildRenderSegments(timeline.tracks, mediaBin, transitions, effectsToFfmpegFilter);
+  const handleExport = () => {
+    const segments = buildRenderSegments(
+      timeline.tracks,
+      mediaBin,
+      transitions,
+      effectsToFfmpegFilter,
+    );
 
-      if (segments.length === 0) {
-        alert("No clips on the timeline to export.");
-        return;
-      }
-
-      await api.exportTimeline(segments, "export_output.mp4", resolution, captions);
-      alert("Export completed: export_output.mp4");
-    } catch (e) {
-      alert("Export failed: " + e);
+    if (segments.length === 0) {
+      alert("No clips on the timeline to export.");
+      return;
     }
+
+    setExportSegments(segments);
+    setIsExportOpen(true);
   };
 
   const buildRenderSegments = (
@@ -178,7 +182,7 @@ export const App: React.FC = () => {
     assets: typeof mediaBin,
     allTransitions: typeof transitions,
     filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
-  ): api.RenderSegment[] => {
+  ): RenderSegment[] => {
     const videoTracks = tracks.filter((t) => t.type === "video");
     const activeVideoTracks = videoTracks.filter((t) => t.clips.length > 0);
 
@@ -195,8 +199,8 @@ export const App: React.FC = () => {
     track: (typeof timeline.tracks)[number],
     assets: typeof mediaBin,
     filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
-  ): api.RenderSegment[] => {
-    const segments: api.RenderSegment[] = [];
+  ): RenderSegment[] => {
+    const segments: RenderSegment[] = [];
     const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
     for (const clip of sortedClips) {
       const asset = assets.find((a) => a.id === clip.assetId);
@@ -216,7 +220,7 @@ export const App: React.FC = () => {
     assets: typeof mediaBin,
     allTransitions: typeof transitions,
     filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
-  ): api.RenderSegment[] => {
+  ): RenderSegment[] => {
     const allClips = videoTracks.flatMap((track) =>
       track.clips.map((clip) => ({ ...clip, trackId: track.id })),
     );
@@ -240,14 +244,14 @@ export const App: React.FC = () => {
     }
     const sorted = Array.from(boundaries).sort((a, b) => a - b);
 
-    const segments: api.RenderSegment[] = [];
+    const segments: RenderSegment[] = [];
     for (let i = 0; i < sorted.length - 1; i++) {
       const start = sorted[i];
       const end = sorted[i + 1];
       const intervalDuration = end - start;
       if (intervalDuration < 0.001) continue;
 
-      const layers: api.RenderLayer[] = [];
+      const layers: RenderLayer[] = [];
       for (const track of videoTracks) {
         const clipAtStart = track.clips.find(
           (c) => start >= c.startTime && start < c.startTime + c.duration,
@@ -318,9 +322,9 @@ export const App: React.FC = () => {
     return mergeIdenticalSegments(segments);
   };
 
-  const mergeIdenticalSegments = (segments: api.RenderSegment[]): api.RenderSegment[] => {
+  const mergeIdenticalSegments = (segments: RenderSegment[]): RenderSegment[] => {
     if (segments.length === 0) return [];
-    const merged: api.RenderSegment[] = [segments[0]];
+    const merged: RenderSegment[] = [segments[0]];
     for (let i = 1; i < segments.length; i++) {
       const prev = merged[merged.length - 1];
       const curr = segments[i];
@@ -333,7 +337,7 @@ export const App: React.FC = () => {
     return merged;
   };
 
-  const layerSetsEqual = (a?: api.RenderLayer[], b?: api.RenderLayer[]): boolean => {
+  const layerSetsEqual = (a?: RenderLayer[], b?: RenderLayer[]): boolean => {
     if (!a || !b || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
       if (a[i].path !== b[i].path) return false;
@@ -677,6 +681,15 @@ export const App: React.FC = () => {
       </div>
 
       <AudioMixer isPlaying={isPlaying} playheadPosition={playheadPosition} />
+
+      <ExportDialog
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        segments={exportSegments}
+        captions={captions}
+        resolution={resolution}
+        defaultFilename={`${name.replace(/\s+/g, "_") || "export"}.mp4`}
+      />
 
       {/* Footer */}
       <footer className="h-5 bg-[#0f0f0f] border-t border-[#1a1a1a] flex items-center px-3 justify-between text-[9px] text-[#666]">

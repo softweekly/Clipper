@@ -77,6 +77,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Export
 
+- [x] **Export settings dialog** with output path picker, preset/codec/bitrate selection, render progress bar, and cancel button
 - [x] Full timeline export to MP4
 - [x] Per-segment rendering + concat demuxer
 - [x] **Multi-track compositing**: interval-based layered rendering with opacity, transform, blend mode, and per-clip filters via FFmpeg `filter_complex`
@@ -85,6 +86,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] SRT caption burn-in
 - [x] Transition rendering
 - [x] **3D LUT color grading export** via `lut3d`
+- [x] **Cancelable export** via shared atomic flag and `cancel_export` command
 
 ### Recording
 
@@ -163,7 +165,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Export & Rendering
 
-- [ ] Export settings dialog (codec, bitrate, resolution presets)
+- [x] Export settings dialog (output path, codec, bitrate, resolution presets)
+- [x] Render progress with cancel
 - [ ] Render queue / batch export
 - [ ] Background render progress with cancel
 - [ ] True GPU-driven preview rendering (WebGL/Canvas frame-accurate decoder)
@@ -195,7 +198,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 1. **Whisper binary not bundled** — The app downloads the model but requires the user to install `whisper-cli` / `whisper-main` and add it to PATH. UI alerts on failure.
 2. **Background removal fallback** — Uses green-screen chroma key unless a real ONNX MediaPipe model URL is configured.
-3. **Export path is hardcoded** — Currently writes `export_output.mp4` in the working directory; needs a save dialog.
+3. **Export path is no longer hardcoded** — The export dialog lets users choose the output file, preset, codec, and bitrate.
 4. **Audio playback duplication** — Audio mixing creates separate hidden media elements, duplicating decode for video clips. Acceptable for basic mixing but not optimal for 4K+ sources.
 5. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
 
@@ -240,8 +243,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Export dialog + progress** — Let users choose output path/codecs and show render progress.
-2. **Advanced transitions UI** — Add duration control, preview thumbnails, and more transition types.
-3. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
-4. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
-5. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
+1. **Advanced transitions UI** — Add duration control, preview thumbnails, and more transition types.
+2. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
+3. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
+4. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
