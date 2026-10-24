@@ -48,10 +48,7 @@ impl McpServer {
         }
     }
 
-    fn handle_request_to_string(
-        &mut self,
-        request: JsonRpcRequest,
-    ) -> Option<String> {
+    fn handle_request_to_string(&mut self, request: JsonRpcRequest) -> Option<String> {
         match request.method.as_str() {
             "initialize" => Some(
                 serde_json::to_string(&JsonRpcResponse {
@@ -412,4 +409,3 @@ fn main() {
         run_local(&mut server, stdout_tx);
     }
 }
-

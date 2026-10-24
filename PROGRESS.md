@@ -106,6 +106,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [x] AI Director chat panel using local Ollama
 - [x] Ollama system prompt with project-context tools
+- [x] **Structured function calling**: Ollama responses conform to a JSON schema with `thought`, `response`, and `tool_calls`; the frontend executes tool calls and reports results
 - [x] In-app `mcp_invoke_tool` Tauri command for `add_asset`, `add_clip`, `export_video`
 - [x] Standalone stdio MCP server binary (`mcp_server`)
   - JSON-RPC transport
@@ -134,9 +135,9 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 > **Advanced transitions** — 21 transition types with per-transition duration control is now complete.
 > **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails.
+> **AI Director robustness** — Ollama tool parsing now uses structured JSON output with a typed `thought/response/tool_calls` schema, replacing fragile markdown code-block regex parsing.
 
 - [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
-- [ ] **AI Director robustness** — Ollama JSON tool parsing works but is fragile; should move to structured function calling
 
 ---
 
@@ -232,10 +233,12 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Effects | `src/components/EffectsPanel.tsx` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
+| AI Director parsing | `src/utils/aiDirector.ts` |
 | State store | `src/store/projectStore.ts` |
 | API | `src/services/api.ts`, `src/services/projectService.ts` |
 | Rust media engine | `src-tauri/src/media_engine.rs` |
 | Rust AI engine | `src-tauri/src/ai_engine.rs` |
+| Rust Ollama client | `src-tauri/src/ollama_client.rs` |
 | Rust segmentation | `src-tauri/src/segmentation_engine.rs` |
 | Rust MCP server | `src-tauri/src/bin/mcp_server.rs` |
 | Tauri main | `src-tauri/src/main.rs` |
@@ -247,8 +250,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **AI Director robustness** — Move Ollama tool parsing to structured function calling.
-2. **Background rendering / render queue** — Export without blocking the UI and queue multiple jobs.
-3. **Volume keyframes, audio effects, and noise reduction**.
-4. **Full green-screen keyer UI and segmentation preview**.
-5. **Speed ramping, magnetic snapping, clip grouping**.
+1. **Background rendering / render queue** — Export without blocking the UI and queue multiple jobs.
+2. **Volume keyframes, audio effects, and noise reduction**.
+3. **Full green-screen keyer UI and segmentation preview**.
+4. **Speed ramping, magnetic snapping, clip grouping**.
+5. **CI pipeline** — automate build, test, and clippy.

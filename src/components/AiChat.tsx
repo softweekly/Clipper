@@ -4,6 +4,7 @@ import { api, type RenderSegment } from "../services/api";
 import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { projectService } from "../services/projectService";
+import { parseDirectorResponse } from "../utils/aiDirector";
 import type { ProjectState, MediaAsset } from "../types/project";
 
 interface AiChatProps {
@@ -134,12 +135,11 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
           return { error: "No clips to export" };
         }
         const { captions } = useProjectStore.getState();
-        await api.exportTimeline(
-          segments,
-          (args.output_path as string) || "export_output.mp4",
+        await api.exportTimeline(segments, {
+          outputPath: (args.output_path as string) || "export_output.mp4",
           resolution,
           captions,
-        );
+        });
         return { output: args.output_path || "export_output.mp4" };
       }
 
@@ -197,24 +197,33 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
 
     try {
       const context = buildContext();
-      const promptWithContext = `${input}\n\nCurrent project state: ${context}`;
-      let response = await api.chatWithAi(settings.model, promptWithContext);
+      const raw = await api.chatWithAi(settings.model, input, context);
 
-      const jsonMatch = response.match(/```json\n([\s\S]*?)\n```/);
-      if (jsonMatch?.[1]) {
-        try {
-          const toolCall = JSON.parse(jsonMatch[1]);
-          const { tool, args } = toolCall;
-          const result = await executeTool(tool, args);
-          const followUpPrompt = `Tool ${tool} returned: ${JSON.stringify(result)}. Confirm the action briefly to the user.`;
-          const finalResponse = await api.chatWithAi(settings.model, followUpPrompt);
-          response = `${response}\n\n${finalResponse}`;
-        } catch (e) {
-          response += `\n\n(Tool execution failed: ${e})`;
-        }
+      const parsed = parseDirectorResponse(raw);
+      if (!parsed.ok) {
+        setMessages((prev) => [
+          ...prev,
+          { role: "ai" as const, text: raw || `Error parsing AI response: ${parsed.error}` },
+        ]);
+        setIsLoading(false);
+        return;
       }
 
-      setMessages((prev) => [...prev, { role: "ai" as const, text: response }]);
+      const { response: directorResponse, tool_calls } = parsed.response;
+      const results: Record<string, unknown>[] = [];
+      for (const call of tool_calls) {
+        const result = await executeTool(call.tool, call.args);
+        results.push({ tool: call.tool, result });
+      }
+
+      let displayText = directorResponse || "";
+      if (tool_calls.length > 0) {
+        displayText += `\n\nExecuted ${tool_calls.length} tool(s): ${tool_calls
+          .map((c) => c.tool)
+          .join(", ")}.`;
+      }
+
+      setMessages((prev) => [...prev, { role: "ai" as const, text: displayText.trim() }]);
     } catch (error) {
       setMessages((prev) => [
         ...prev,

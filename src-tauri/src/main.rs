@@ -215,10 +215,13 @@ async fn chat_with_ai(
     state: State<'_, OllamaClient>,
     model: String,
     prompt: String,
+    project_context: Option<String>,
 ) -> Result<String, String> {
-    state.chat(&model, &prompt)
-        .await
-        .map_err(|e| e.to_string())
+    match project_context {
+        Some(ctx) => state.chat_with_tools(&model, &prompt, &ctx).await,
+        None => state.chat(&model, &prompt).await,
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[command]

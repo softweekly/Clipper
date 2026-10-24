@@ -38,20 +38,20 @@ This document outlines the testing strategy and verification procedures for **Cl
   npm test
   ```
 
-### 3. Rust Backend Tests
+### 3. AI Director Response Parsing Tests
 
-**Goal:** Ensure the Rust backend compiles and passes basic checks.
+**Goal:** Ensure the AI Director's structured function-calling responses are parsed reliably.
 
-- **Tool**: `cargo test` / `cargo clippy`
+- **Tool**: Jest + TypeScript
 - **What it checks**:
-  - FFI command registration compiles correctly.
-  - No critical clippy errors.
+  - Valid `thought/response/tool_calls` JSON is parsed correctly.
+  - Empty `tool_calls` arrays are accepted.
+  - Malformed JSON, missing `tool_calls`, and invalid tool-call entries are rejected gracefully.
 - **How to run**:
 
   ```bash
-  cd Clipper/src-tauri
-  cargo test
-  cargo clippy --all-targets --all-features
+  cd Clipper
+  npm test
   ```
 
 ### 4. AI Integration & MCP Tests
@@ -60,10 +60,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 
 - **Mechanism**: Contract testing within `mcp_commands.rs`, `AiChat.tsx`, and `src/bin/mcp_server.rs`.
 - **What it checks**:
-  - **JSON Parsing**: Ensures the AI's tool calls are correctly deserialized.
+  - **Structured function calling**: AI Director responses conform to a JSON schema with `thought`, `response`, and `tool_calls`.
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
   - **MCP Bridge**: Confirms that `mcp_invoke_tool` routes `add_asset`, `add_clip`, and `export_video` correctly.
   - **Standalone MCP Server**: Confirms the `mcp_server` binary builds and responds to `initialize`, `tools/list`, and `tools/call` JSON-RPC messages.
+  - **MCP State Sync**: When the Tauri app is running, the standalone `mcp_server` proxies tool requests to the live app via a local TCP bridge.
   - **Whisper**: Confirms `check_whisper_status` and `download_model` commands are registered.
 - **How to run MCP server**:
 
@@ -96,7 +97,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 
 **Goal:** Validate the complete user journey from import to export.
 
-**The "Golden Path" Test Suite:****
+**The "Golden Path" Test Suite:**
 
 | Step | Action | Expected Result |
 | :--- | :--- | :--- |

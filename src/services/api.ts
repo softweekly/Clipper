@@ -46,8 +46,8 @@ export interface TranscriptionSegment {
 
 export const api = {
   // AI Director API
-  async chatWithAi(model: string, prompt: string): Promise<string> {
-    return invoke("chat_with_ai", { model, prompt });
+  async chatWithAi(model: string, prompt: string, projectContext?: string): Promise<string> {
+    return invoke("chat_with_ai", { model, prompt, projectContext });
   },
 
   // Media Operations

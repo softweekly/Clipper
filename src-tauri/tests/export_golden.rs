@@ -1,4 +1,6 @@
-use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment, RenderLayer, TransitionSegment};
+use app::media_engine::{
+    CaptionSegment, MediaEngine, RenderLayer, RenderSegment, TransitionSegment,
+};
 use std::path::Path;
 use std::process::Command;
 

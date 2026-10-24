@@ -892,10 +892,20 @@ impl MediaEngine {
 
         match encoder {
             "libx264" => {
-                vec!["-preset".to_string(), "fast".to_string(), "-crf".to_string(), "18".to_string()]
+                vec![
+                    "-preset".to_string(),
+                    "fast".to_string(),
+                    "-crf".to_string(),
+                    "18".to_string(),
+                ]
             }
             "libx265" => {
-                vec!["-preset".to_string(), "fast".to_string(), "-crf".to_string(), "23".to_string()]
+                vec![
+                    "-preset".to_string(),
+                    "fast".to_string(),
+                    "-crf".to_string(),
+                    "23".to_string(),
+                ]
             }
             "prores_ks" => {
                 vec!["-profile:v".to_string(), "3".to_string()]

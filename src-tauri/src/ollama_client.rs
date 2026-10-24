@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use reqwest::Client;
 use std::error::Error;
 
@@ -7,6 +8,8 @@ pub struct OllamaRequest {
     pub model: String,
     pub prompt: String,
     pub stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -27,13 +30,20 @@ impl OllamaClient {
         }
     }
 
-pub async fn chat(&self, model: &str, prompt: &str) -> Result<String, Box<dyn Error>> {
-    let url = format!("{}/api/generate", self.base_url);
-    
-    let system_prompt = "You are the AI Director for Clipper, a professional video editor. 
-You control the app by outputting tool calls in JSON format inside a fenced code block.
-Available tools:
-- add_asset(): Opens a file dialog and imports a media asset. Returns asset info.
+    fn build_tool_call_prompt(prompt: &str, project_context: &str) -> String {
+        format!(
+            "You are the AI Director for Clipper, a professional video editor.
+
+Current project state (JSON):
+{}
+
+The user says: {}
+
+You MUST respond with a single JSON object (no markdown, no extra text outside the JSON). The JSON must match this schema:
+{}
+
+The 'tool_calls' array lists tools to execute in order. Available tools and their parameters:
+- add_asset(): Opens a file dialog and imports a media asset.
 - add_clip(asset_id: string, track_id: string = 'v1', start_time: number = 0, duration: number?, offset: number = 0): Places a media asset on the timeline.
 - set_playhead(time: number): Moves the playhead to the given time in seconds.
 - export_timeline(output_path: string = 'export_output.mp4'): Renders the current timeline to an MP4.
@@ -44,28 +54,93 @@ Available tools:
 - start_recording(output_path, crop, record_mic): Starts screen capture.
 - stop_recording(): Stops capture.
 
-You are given the current project state (assets, timeline clips, resolution) before each user message. If the user asks to edit, use the project state to pick the right asset_id.
-If you want to use a tool, you MUST output exactly one JSON block like this:
-```json
-{ \"tool\": \"tool_name\", \"args\": { ... } }
-```
-Always explain what you are doing to the user in plain text before or after the JSON block.";
+Use the project state to pick the correct asset_id when the user refers to an asset by name.
+If you do not need any tools, set tool_calls to an empty array and explain in 'response'.",
+            project_context,
+            prompt,
+            serde_json::to_string(&Self::tool_response_schema()).unwrap_or_default()
+        )
+    }
 
-    let full_prompt = format!("{}\n\nUser: {}", system_prompt, prompt);
+    fn tool_response_schema() -> Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "thought": {
+                    "type": "string",
+                    "description": "Brief internal reasoning about what the user wants"
+                },
+                "response": {
+                    "type": "string",
+                    "description": "Friendly explanation shown to the user"
+                },
+                "tool_calls": {
+                    "type": "array",
+                    "description": "Tools to execute, in order",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": { "type": "string" },
+                            "args": { "type": "object" }
+                        },
+                        "required": ["tool", "args"]
+                    }
+                }
+            },
+            "required": ["thought", "response", "tool_calls"]
+        })
+    }
 
-    let request = OllamaRequest {
-        model: model.to_string(),
-        prompt: full_prompt,
-        stream: false,
-    };
+    /// Send a prompt to Ollama and return the raw text response.
+    pub async fn chat(&self, model: &str, prompt: &str) -> Result<String, Box<dyn Error>> {
+        let url = format!("{}/api/generate", self.base_url);
 
-    let res = self.client.post(url)
-        .json(&request)
-        .send()
-        .await?
-        .json::<OllamaResponse>()
-        .await?;
+        let request = OllamaRequest {
+            model: model.to_string(),
+            prompt: prompt.to_string(),
+            stream: false,
+            format: None,
+        };
 
-    Ok(res.response)
-}
+        let res = self
+            .client
+            .post(url)
+            .json(&request)
+            .send()
+            .await?
+            .json::<OllamaResponse>()
+            .await?;
+
+        Ok(res.response)
+    }
+
+    /// Send a prompt to Ollama and force a JSON response that matches the tool-calling schema.
+    pub async fn chat_with_tools(
+        &self,
+        model: &str,
+        prompt: &str,
+        project_context: &str,
+    ) -> Result<String, Box<dyn Error>> {
+        let url = format!("{}/api/generate", self.base_url);
+
+        let full_prompt = Self::build_tool_call_prompt(prompt, project_context);
+
+        let request = OllamaRequest {
+            model: model.to_string(),
+            prompt: full_prompt,
+            stream: false,
+            format: Some(Self::tool_response_schema()),
+        };
+
+        let res = self
+            .client
+            .post(url)
+            .json(&request)
+            .send()
+            .await?
+            .json::<OllamaResponse>()
+            .await?;
+
+        Ok(res.response)
+    }
 }
