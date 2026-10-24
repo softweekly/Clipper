@@ -17,6 +17,7 @@ interface ProjectStore extends ProjectState {
   addClipToTrack: (trackId: string, clip: Omit<Clip, "id">) => void;
   moveClip: (clipId: string, newStartTime: number) => void;
   updateClipDuration: (clipId: string, newDuration: number) => void;
+  updateClip: (clipId: string, patch: Partial<Omit<Clip, "id">>) => void;
   splitClip: (clipId: string, splitTime: number) => void;
   removeClip: (clipId: string) => void;
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
@@ -32,6 +33,12 @@ interface ProjectStore extends ProjectState {
   addTransition: (transition: Omit<Transition, "id">) => void;
   updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
   removeTransition: (id: string) => void;
+  // Selection
+  selectedClipIds: string[];
+  selectClip: (clipId: string, additive?: boolean, rangeAnchor?: string | null) => void;
+  clearSelection: () => void;
+  groupSelected: () => void;
+  ungroup: (groupId: string) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -107,6 +114,7 @@ function pushHistory(
 export const useProjectStore = create<ProjectStore>((set) => ({
   ...initialProjectState,
   playheadPosition: 0,
+  selectedClipIds: [],
 
   _history: [cloneHistoryEntry(initialProjectState)],
   _historyIndex: 0,
@@ -161,13 +169,23 @@ export const useProjectStore = create<ProjectStore>((set) => ({
 
   moveClip: (clipId, newStartTime) =>
     set((state) => {
+      const movedClip = state.timeline.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.id === clipId);
+      const groupId = movedClip?.groupId;
+      const delta = Math.max(0, newStartTime) - (movedClip?.startTime ?? 0);
+
       const newTracks = state.timeline.tracks.map((track) => ({
         ...track,
-        clips: track.clips.map((clip) =>
-          clip.id === clipId
-            ? { ...clip, startTime: Math.max(0, newStartTime) }
-            : clip,
-        ),
+        clips: track.clips.map((clip) => {
+          if (clip.id === clipId) {
+            return { ...clip, startTime: Math.max(0, newStartTime) };
+          }
+          if (groupId && clip.groupId === groupId) {
+            return { ...clip, startTime: Math.max(0, clip.startTime + delta) };
+          }
+          return clip;
+        }),
       }));
       const next = {
         ...state,
@@ -201,6 +219,21 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       return { ...next, ...pushHistory(state, next) };
     }),
 
+  updateClip: (clipId, patch) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, ...patch } : clip,
+        ),
+      }));
+      const next = {
+        ...state,
+        timeline: { ...state.timeline, tracks: newTracks, duration: computeDuration(newTracks) },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
   splitClip: (clipId, splitTime) =>
     set((state) => {
       const newTracks = state.timeline.tracks.map((track) => {
@@ -214,6 +247,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         const left: Clip = {
           ...clip,
           duration: localSplit,
+          groupId: undefined,
         };
         const right: Clip = {
           ...clip,
@@ -221,6 +255,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           startTime: clip.startTime + localSplit,
           duration: clip.duration - localSplit,
           offset: clip.offset + localSplit,
+          groupId: undefined,
         };
 
         const clips = [...track.clips];
@@ -435,6 +470,69 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   removeTransition: (id) =>
     set((state) => {
       const next = { ...state, transitions: state.transitions.filter((t) => t.id !== id) };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  selectClip: (clipId, additive, rangeAnchor) =>
+    set((state) => {
+      let selected = [...state.selectedClipIds];
+      if (additive) {
+        if (selected.includes(clipId)) {
+          selected = selected.filter((id) => id !== clipId);
+        } else {
+          selected.push(clipId);
+        }
+      } else if (rangeAnchor) {
+        const allClips = state.timeline.tracks.flatMap((t) => t.clips);
+        const anchorIndex = allClips.findIndex((c) => c.id === rangeAnchor);
+        const targetIndex = allClips.findIndex((c) => c.id === clipId);
+        if (anchorIndex !== -1 && targetIndex !== -1) {
+          const [start, end] =
+            anchorIndex < targetIndex
+              ? [anchorIndex, targetIndex]
+              : [targetIndex, anchorIndex];
+          const rangeIds = allClips.slice(start, end + 1).map((c) => c.id);
+          selected = Array.from(new Set([...selected, ...rangeIds]));
+        }
+      } else {
+        selected = [clipId];
+      }
+      return { selectedClipIds: selected };
+    }),
+
+  clearSelection: () => set({ selectedClipIds: [] }),
+
+  groupSelected: () =>
+    set((state) => {
+      const selected = state.selectedClipIds;
+      if (selected.length < 2) return state;
+      const groupId = Math.random().toString(36).slice(2, 11);
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          selected.includes(clip.id) ? { ...clip, groupId } : clip,
+        ),
+      }));
+      const next = {
+        ...state,
+        selectedClipIds: [],
+        timeline: { ...state.timeline, tracks: newTracks },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  ungroup: (groupId) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.groupId === groupId ? { ...clip, groupId: undefined } : clip,
+        ),
+      }));
+      const next = {
+        ...state,
+        timeline: { ...state.timeline, tracks: newTracks },
+      };
       return { ...next, ...pushHistory(state, next) };
     }),
 

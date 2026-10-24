@@ -1,9 +1,9 @@
 import type React from "react";
 import { useProjectStore } from "../store/projectStore";
-import { Scissors, Trash2, Crop, Gauge, Mic, Magnet, Grid3X3, Type, Music, Image, Undo, Redo, ZoomIn, ZoomOut } from "lucide-react";
+import { Scissors, Trash2, Crop, Gauge, Mic, Magnet, Grid3X3, Type, Music, Image, Undo, Redo, ZoomIn, ZoomOut, Group, Ungroup } from "lucide-react";
 
 export const TimelineToolbar: React.FC = () => {
-  const { undo, redo, canUndo, canRedo, splitClip, removeClip, playheadPosition, timeline } = useProjectStore();
+  const { undo, redo, canUndo, canRedo, splitClip, removeClip, playheadPosition, timeline, selectedClipIds, groupSelected, ungroup } = useProjectStore();
 
   const handleSplit = () => {
     for (const track of timeline.tracks) {
@@ -29,6 +29,21 @@ export const TimelineToolbar: React.FC = () => {
     }
   };
 
+  const selectedGroupId = (() => {
+    const clips = timeline.tracks.flatMap((t) => t.clips).filter((c) => selectedClipIds.includes(c.id));
+    if (clips.length === 0) return null;
+    const groupId = clips[0].groupId;
+    return groupId && clips.every((c) => c.groupId === groupId) ? groupId : null;
+  })();
+
+  const handleGroup = () => {
+    groupSelected();
+  };
+
+  const handleUngroup = () => {
+    if (selectedGroupId) ungroup(selectedGroupId);
+  };
+
   const tools = [
     { icon: Scissors, label: "Split", action: handleSplit },
     { icon: Trash2, label: "Delete", action: handleDelete },
@@ -40,6 +55,8 @@ export const TimelineToolbar: React.FC = () => {
     { icon: Type, label: "Text", action: () => {} },
     { icon: Music, label: "Audio", action: () => {} },
     { icon: Image, label: "Media", action: () => {} },
+    { icon: Group, label: "Group", action: handleGroup, disabled: selectedClipIds.length < 2 },
+    { icon: Ungroup, label: "Ungroup", action: handleUngroup, disabled: !selectedGroupId },
   ];
 
   return (
@@ -67,7 +84,8 @@ export const TimelineToolbar: React.FC = () => {
         <button
           key={tool.label}
           onClick={tool.action}
-          className="p-1.5 rounded hover:bg-[#2a2a2a] text-[#aaa] hover:text-white transition"
+          disabled={tool.disabled}
+          className="p-1.5 rounded hover:bg-[#2a2a2a] text-[#aaa] hover:text-white transition disabled:opacity-30 disabled:cursor-not-allowed"
           title={tool.label}
         >
           <tool.icon size={14} />

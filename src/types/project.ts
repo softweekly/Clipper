@@ -35,6 +35,7 @@ export interface Clip {
   volume: number; // 0.0 - 1.0
   transform: Transform;
   keyframes: Record<string, Keyframe[]>; // e.g. volume automation
+  groupId?: string; // Optional group for moving clips together
 }
 
 export interface Keyframe {

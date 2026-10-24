@@ -93,7 +93,18 @@ This document outlines the testing strategy and verification procedures for **Cl
   cargo test --test export_golden
   ```
 
-### 6. Volume Keyframes & Audio Effects Tests
+### 6. Selection and Grouping Tests
+
+**Goal:** Verify multi-selection and clip grouping behavior.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Group selected clips | `npm test -- tests/projectStore.test.ts` | `groupSelected` assigns the same `groupId` to selected clips |
+| Move group | `npm test -- tests/projectStore.test.ts` | Moving one grouped clip moves all clips in the group by the same delta |
+| Ungroup | `npm test -- tests/projectStore.test.ts` | `ungroup` removes `groupId` from all clips in the group |
+| Split grouped clip | `npm test -- tests/projectStore.test.ts` | Splitting a grouped clip removes `groupId` from both resulting clips |
+
+### 7. Volume Keyframes & Audio Effects Tests
 
 **Goal:** Verify clip volume automation and audio filter state.
 

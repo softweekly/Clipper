@@ -28,6 +28,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     captions,
     transitions,
     addTransition,
+    selectedClipIds,
+    selectClip,
+    clearSelection,
   } = useProjectStore();
 
   const PIXELS_PER_SECOND = 40;
@@ -41,6 +44,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     initialStartTime: number;
     initialDuration: number;
   } | null>(null);
+  const [lastSelectedClipId, setLastSelectedClipId] = useState<string | null>(null);
 
   const [snapLine, setSnapLine] = useState<number | null>(null);
 
@@ -93,6 +97,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     const time = Math.max(0, x / PIXELS_PER_SECOND);
     setPlayheadPosition(time);
     onPlayheadDrag?.(time);
+    clearSelection();
   };
 
   const handleClipMouseDown = (
@@ -360,13 +365,36 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                       onMouseDown={(e) =>
                         handleClipMouseDown(e, clip.id, clip.startTime, clip.duration)
                       }
-                      onClick={() => onClipSelect(clip.id)}
-                      className="absolute top-1.5 h-[calc(100%-12px)] rounded-md overflow-hidden border border-[#2a5a8a] bg-gradient-to-b from-[#1a4a7a] to-[#0f2f4f] cursor-move group shadow-sm hover:border-[#4a9aff]"
+                      onClick={(e) => {
+                        if (e.shiftKey && lastSelectedClipId) {
+                          selectClip(clip.id, false, lastSelectedClipId);
+                        } else {
+                          selectClip(clip.id, e.ctrlKey || e.metaKey);
+                        }
+                        setLastSelectedClipId(clip.id);
+                        onClipSelect(clip.id);
+                      }}
+                      className={`absolute top-1.5 h-[calc(100%-12px)] rounded-md overflow-hidden border cursor-move group shadow-sm hover:border-[#4a9aff] ${
+                        selectedClipIds.includes(clip.id)
+                          ? "border-yellow-400"
+                          : clip.groupId
+                            ? "border-[#1a7a4a]"
+                            : "border-[#2a5a8a]"
+                      } ${
+                        selectedClipIds.includes(clip.id)
+                          ? "bg-gradient-to-b from-[#5a4a1a] to-[#2f2f0f]"
+                          : "bg-gradient-to-b from-[#1a4a7a] to-[#0f2f4f]"
+                      }`}
                       style={{
                         left: clip.startTime * PIXELS_PER_SECOND,
                         width: clipWidth,
                       }}
                     >
+                      {clip.groupId && (
+                        <div className="absolute top-0 right-0 px-1 text-[8px] text-[#8fdf8f] bg-[#1a3a2a] rounded-bl">
+                          G
+                        </div>
+                      )}
                       {/* Filmstrip thumbnails */}
                       {asset?.path && asset.type === "video" ? (
                         <ClipFilmstrip

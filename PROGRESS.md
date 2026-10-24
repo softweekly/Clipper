@@ -148,7 +148,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [ ] Multi-select and bulk operations on clips
 - [ ] Ripple delete / insert edits
-- [ ] Clip grouping and nesting
+- [x] **Clip grouping**: Ctrl/Cmd+click and Shift+click multi-selection, group/ungroup toolbar buttons, grouped clips move together
 - [ ] Keyframe animation for effects and transforms
 - [ ] Speed ramping / time remapping
 - [x] **Magnetic snapping**: clips and trim edges snap to playhead, clip boundaries, and timeline zero with a visual indicator
@@ -258,7 +258,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Clip grouping and nesting**.
-2. **Speed ramping / time remapping**.
-3. **CI pipeline** — automate build, test, and clippy.
-4. **Batch export presets**.
+1. **Speed ramping / time remapping**.
+2. **CI pipeline** — automate build, test, and clippy.
+3. **Batch export presets**.

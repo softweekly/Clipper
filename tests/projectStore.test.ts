@@ -308,4 +308,90 @@ describe("ProjectStore", () => {
     const effects = useProjectStore.getState().timeline.tracks[0].clips[0].effects;
     expect(effects.some((e) => e.id === "audio-normalize" && e.enabled)).toBe(true);
   });
+
+  it("groups selected clips and moves them together", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+    store.addClipToTrack("v1", {
+      assetId: "a2",
+      startTime: 10,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clips = useProjectStore.getState().timeline.tracks[0].clips;
+    store.selectClip(clips[0].id);
+    store.selectClip(clips[1].id, true);
+    store.groupSelected();
+
+    const grouped = useProjectStore.getState().timeline.tracks[0].clips;
+    expect(grouped[0].groupId).toBeDefined();
+    expect(grouped[1].groupId).toBe(grouped[0].groupId);
+
+    store.moveClip(grouped[0].id, 3);
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].startTime).toBe(3);
+    expect(useProjectStore.getState().timeline.tracks[0].clips[1].startTime).toBe(13);
+  });
+
+  it("ungroups clips", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+    store.addClipToTrack("v1", {
+      assetId: "a2",
+      startTime: 10,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clips = useProjectStore.getState().timeline.tracks[0].clips;
+    store.selectClip(clips[0].id);
+    store.selectClip(clips[1].id, true);
+    store.groupSelected();
+
+    const groupId = useProjectStore.getState().timeline.tracks[0].clips[0].groupId;
+    expect(groupId).toBeDefined();
+    store.ungroup(groupId as string);
+
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].groupId).toBeUndefined();
+    expect(useProjectStore.getState().timeline.tracks[0].clips[1].groupId).toBeUndefined();
+  });
+
+  it("clears groupId when splitting a grouped clip", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 10,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    store.updateClip(clipId, { groupId: "g1" });
+    store.splitClip(clipId, 5);
+
+    const clips = useProjectStore.getState().timeline.tracks[0].clips;
+    expect(clips).toHaveLength(2);
+    expect(clips[0].groupId).toBeUndefined();
+    expect(clips[1].groupId).toBeUndefined();
+  });
 });
