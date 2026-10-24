@@ -115,7 +115,7 @@ async fn chat_with_ai(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(MediaEngine)
+        .manage(MediaEngine::new())
         .manage(ProjectManager::new())
         .manage(OllamaClient::new("http://10.0.0.252:11434".to_string()))
         .invoke_handler(tauri::generate_handler![

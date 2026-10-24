@@ -5,6 +5,7 @@ import { VideoPreview } from "./components/VideoPreview";
 import { TransportControls } from "./components/TransportControls";
 import { SettingsModal } from "./components/SettingsModal";
 import { EffectsPanel } from "./components/EffectsPanel";
+import { RecordingPanel } from "./components/RecordingPanel";
 import { AiChat } from "./components/AiChat";
 import { api } from "./services/api";
 import { projectService } from "./services/projectService";
@@ -24,9 +25,10 @@ import {
   MessageSquare,
   Save,
   FolderOpen,
+  Monitor,
 } from "lucide-react";
 
-type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates";
+type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates" | "record";
 type PreviewTab = "timeline" | "source";
 
 export const App: React.FC = () => {
@@ -214,6 +216,7 @@ export const App: React.FC = () => {
     { id: "filters", label: "Filters", icon: Image },
     { id: "stickers", label: "Stickers", icon: Clapperboard },
     { id: "templates", label: "Templates", icon: Layers },
+    { id: "record", label: "Record", icon: Monitor },
   ];
 
   return (
@@ -312,6 +315,7 @@ export const App: React.FC = () => {
           {activeTopTab === "filters" && <PlaceholderPanel title="Filters" icon={Image} />}
           {activeTopTab === "stickers" && <PlaceholderPanel title="Stickers" icon={Clapperboard} />}
           {activeTopTab === "templates" && <PlaceholderPanel title="Templates" icon={Layers} />}
+          {activeTopTab === "record" && <RecordingPanel />}
         </aside>
 
         {/* Center preview + timeline */}

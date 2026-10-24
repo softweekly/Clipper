@@ -1,11 +1,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
-pub struct MediaEngine;
+pub struct MediaEngine {
+    recording: Mutex<Option<Child>>,
+}
 
 impl MediaEngine {
+    pub fn new() -> Self {
+        Self {
+            recording: Mutex::new(None),
+        }
+    }
     pub fn get_metadata(path: &Path) -> Result<Value, String> {
         let output = Command::new("ffprobe")
             .args([
@@ -272,29 +281,69 @@ impl MediaEngine {
         &self,
         output: &Path,
         crop: Option<crate::project_manager::RecordingArea>,
-        _record_mic: bool,
+        record_mic: bool,
     ) -> Result<(), String> {
-        // Recording is a prototype stub; in a real implementation spawn a persistent ffmpeg process.
-        let mut args: Vec<String> = vec!["-f".to_string(), "gdigrab".to_string()];
+        let mut cmd = Command::new("ffmpeg");
+        cmd.arg("-y")
+            .arg("-f")
+            .arg("gdigrab")
+            .arg("-framerate")
+            .arg("30");
 
         if let Some(area) = crop {
-            args.push("-offset_x".to_string());
-            args.push(area.x.to_string());
-            args.push("-offset_y".to_string());
-            args.push(area.y.to_string());
-            args.push("-video_size".to_string());
-            args.push(format!("{}x{}", area.width, area.height));
+            cmd.arg("-offset_x").arg(area.x.to_string());
+            cmd.arg("-offset_y").arg(area.y.to_string());
+            cmd.arg("-video_size")
+                .arg(format!("{}x{}", area.width, area.height));
+            cmd.arg("-i").arg("desktop");
         } else {
-            args.push("-i".to_string());
-            args.push("desktop".to_string());
+            cmd.arg("-i").arg("desktop");
         }
 
-        println!("Starting recording to {:?} with args {:?}", output, args);
+        if record_mic {
+            cmd.arg("-f")
+                .arg("dshow")
+                .arg("-i")
+                .arg("audio=Microphone");
+        }
+
+        cmd.arg("-c:v")
+            .arg("libx264")
+            .arg("-preset")
+            .arg("fast")
+            .arg("-crf")
+            .arg("18")
+            .arg("-pix_fmt")
+            .arg("yuv420p")
+            .arg(output.to_str().ok_or("Invalid output path")?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to start ffmpeg: {}", e))?;
+
+        let mut guard = self.recording.lock().map_err(|e| e.to_string())?;
+        if guard.is_some() {
+            return Err("Recording already in progress".to_string());
+        }
+        *guard = Some(child);
         Ok(())
     }
 
     pub fn stop_recording(&self) -> Result<(), String> {
-        println!("Stopping recording...");
+        let mut guard = self.recording.lock().map_err(|e| e.to_string())?;
+        let mut child = guard.take().ok_or("No recording in progress")?;
+
+        if let Some(stdin) = child.stdin.as_mut() {
+            let _ = stdin.write_all(b"q\n");
+            let _ = stdin.flush();
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = child.kill();
+        let _ = child.wait();
         Ok(())
     }
 }
