@@ -1,36 +1,45 @@
 import type React from "react";
 import { useProjectStore } from "../store/projectStore";
-import {
-  Undo,
-  Redo,
-  Scissors,
-  Trash2,
-  Crop,
-  Gauge,
-  Mic,
-  Magnet,
-  ZoomIn,
-  ZoomOut,
-  Grid3X3,
-  Type,
-  Music,
-  Image,
-} from "lucide-react";
+import { Scissors, Trash2, Crop, Gauge, Mic, Magnet, Grid3X3, Type, Music, Image, Undo, Redo } from "lucide-react";
 
 export const TimelineToolbar: React.FC = () => {
-  const { undo, redo, canUndo, canRedo } = useProjectStore();
+  const { undo, redo, canUndo, canRedo, splitClip, removeClip, playheadPosition, timeline } = useProjectStore();
+
+  const handleSplit = () => {
+    for (const track of timeline.tracks) {
+      const clip = track.clips.find(
+        (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
+      );
+      if (clip) {
+        splitClip(clip.id, playheadPosition);
+        break;
+      }
+    }
+  };
+
+  const handleDelete = () => {
+    for (const track of timeline.tracks) {
+      const clip = track.clips.find(
+        (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
+      );
+      if (clip) {
+        removeClip(clip.id);
+        break;
+      }
+    }
+  };
 
   const tools = [
-    { icon: Scissors, label: "Split" },
-    { icon: Trash2, label: "Delete" },
-    { icon: Crop, label: "Crop" },
-    { icon: Gauge, label: "Speed" },
-    { icon: Mic, label: "Voiceover" },
-    { icon: Magnet, label: "Snap" },
-    { icon: Grid3X3, label: "Grid" },
-    { icon: Type, label: "Text" },
-    { icon: Music, label: "Audio" },
-    { icon: Image, label: "Media" },
+    { icon: Scissors, label: "Split", action: handleSplit },
+    { icon: Trash2, label: "Delete", action: handleDelete },
+    { icon: Crop, label: "Crop", action: () => {} },
+    { icon: Gauge, label: "Speed", action: () => {} },
+    { icon: Mic, label: "Voiceover", action: () => {} },
+    { icon: Magnet, label: "Snap", action: () => {} },
+    { icon: Grid3X3, label: "Grid", action: () => {} },
+    { icon: Type, label: "Text", action: () => {} },
+    { icon: Music, label: "Audio", action: () => {} },
+    { icon: Image, label: "Media", action: () => {} },
   ];
 
   return (
@@ -57,7 +66,7 @@ export const TimelineToolbar: React.FC = () => {
       {tools.map((tool) => (
         <button
           key={tool.label}
-          onClick={() => {}}
+          onClick={tool.action}
           className="p-1.5 rounded hover:bg-[#2a2a2a] text-[#aaa] hover:text-white transition"
           title={tool.label}
         >

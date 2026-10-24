@@ -20,38 +20,44 @@
 ### 2. The Backend (Engine)
 
 - **Core**: Rust (Tauri commands).
-- **Media Processing**: FFmpeg CLI for metadata, trimming, thumbnail extraction, and export.
-- **Export**: renders each timeline clip segment and concatenates them with consistent resolution/fps.
-- **AI Suite** (planned):
-  - **Speech-to-Text**: OpenAI Whisper integration for automatic captioning.
-  - **Vision**: Mediapipe/ONNX integration for human subject segmentation.
+- **Media Processing**: FFmpeg CLI for metadata, trimming, thumbnail extraction, export, proxy generation, and screen recording.
+- **Export**: renders each timeline clip segment with the best available video encoder (NVENC/AMF/QuickSync fallback to libx264) and concatenates them; optional SRT caption burn-in.
+- **AI Suite**:
+  - **Speech-to-Text**: Whisper integration via a discoverable `whisper-cli` binary with automatic `ggml-tiny.bin` model download.
+  - **Vision**: Segmentation engine with MediaPipe/ONNX model download path and a green-screen chroma-key fallback.
 
 ### 3. The AI Director (MCP Server)
 
-- **Current**: Ollama chat with JSON tool-call parsing for metadata, trim, render, and recording commands.
-- **Planned**: true MCP server exposing `add_asset`, `add_clip`, `generate_captions`, and `export_video`.
+- **Current**: Ollama chat with JSON tool-call parsing plus an exposed `mcp_invoke_tool` command for `add_asset`, `add_clip`, and `export_video`.
+- **Planned**: dedicated MCP server transport.
 
 ## ✅ Key Features Implemented
 
 - [x] Filmora-style UI with global tabs, left source panel, preview, and full-width timeline.
 - [x] Native file dialog import with real absolute paths.
-- [x] Interactive Timeline: drag-and-drop clips, move, trim start/end, playhead scrub.
+- [x] Interactive Timeline: drag-and-drop clips, move, trim start/end, playhead scrub, split, delete.
 - [x] Sync-Preview: playhead drives video seek; video time updates playhead during playback.
 - [x] Transport controls: play/pause, frame step, loop.
-- [x] Export: renders all timeline clips to a single MP4 via FFmpeg.
-- [x] Jest unit tests for project store timeline math and playhead state.
+- [x] Export: renders all timeline clips to a single MP4 via FFmpeg with hardware encoder auto-detection and SRT caption burn-in.
+- [x] Thumbnails: real frame extraction for MediaBin and timeline filmstrips.
+- [x] Effects panel with 8 color/filter controls applied in preview and export.
+- [x] Undo/redo history with keyboard shortcuts.
+- [x] Project save/load with recent projects and 60-second autosave.
+- [x] Screen recording via `ffmpeg gdigrab`.
+- [x] Real Whisper captions with model download.
+- [x] Segmentation / background removal infrastructure with chroma-key fallback.
+- [x] Proxy media generation for high-res sources.
+- [x] MCP tool invocation endpoint.
+- [x] Jest unit tests for project store timeline math, playhead state, undo/redo, and split.
 
 ## 📋 Still in Progress / Planned
 
-- [ ] Real clip thumbnails via FFmpeg frame extraction.
-- [ ] Real audio waveforms.
-- [ ] Effects/filter graph.
-- [ ] Whisper transcription and auto-captions.
-- [ ] MediaPipe/ONNX background removal.
-- [ ] Project save/load and undo/redo.
-- [ ] Proxy media and hardware-accelerated encoding.
-- [ ] Screen/audio recording implementation.
-- [ ] Full MCP server registration.
+- [ ] True MCP server transport (currently command-based tool bridge).
+- [ ] Full ONNX MediaPipe segmentation model integration (URL + inference pipeline).
+- [ ] Audio waveforms from decoded audio data.
+- [ ] Advanced transitions and filter graph editor.
+- [ ] Multi-project management and template library.
+- [ ] Hardware-accelerated preview rendering.
 
 ## 📦 Tech Stack Summary
 

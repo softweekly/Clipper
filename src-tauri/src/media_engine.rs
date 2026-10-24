@@ -93,33 +93,46 @@ impl MediaEngine {
                 scale_pad
             };
 
+            let encoder = Self::select_encoder();
+            let mut args: Vec<String> = vec![
+                "-y".to_string(),
+                "-ss".to_string(),
+                seg.offset.to_string(),
+                "-i".to_string(),
+                Path::new(&seg.path).to_str().ok_or("Invalid input path")?.to_string(),
+                "-t".to_string(),
+                seg.duration.to_string(),
+                "-vf".to_string(),
+                video_filter,
+                "-r".to_string(),
+                fps.to_string(),
+                "-c:v".to_string(),
+                encoder.clone(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+                "-c:a".to_string(),
+                "aac".to_string(),
+                "-b:a".to_string(),
+                "192k".to_string(),
+                segment_output.to_str().ok_or("Invalid output path")?.to_string(),
+            ];
+
+            if encoder == "libx264" {
+                args.extend([
+                    "-preset".to_string(),
+                    "fast".to_string(),
+                    "-crf".to_string(),
+                    "18".to_string(),
+                ]);
+            } else {
+                args.extend([
+                    "-qp".to_string(),
+                    "23".to_string(),
+                ]);
+            }
+
             let output_status = Command::new("ffmpeg")
-                .args([
-                    "-y",
-                    "-ss",
-                    &seg.offset.to_string(),
-                    "-i",
-                    Path::new(&seg.path).to_str().ok_or("Invalid input path")?,
-                    "-t",
-                    &seg.duration.to_string(),
-                    "-vf",
-                    &video_filter,
-                    "-r",
-                    &fps.to_string(),
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "fast",
-                    "-crf",
-                    "18",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    segment_output.to_str().ok_or("Invalid output path")?,
-                ])
+                .args(&args)
                 .output()
                 .map_err(|e| format!("ffmpeg failed: {}", e))?;
 
@@ -129,7 +142,6 @@ impl MediaEngine {
 
             segment_files.push(segment_output);
         }
-
 
         // Build concat demuxer list
         let list_path = temp_dir.join("concat_list.txt");
@@ -162,15 +174,12 @@ impl MediaEngine {
             ));
         }
 
+        let encoder = Self::select_encoder();
         final_args.extend([
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
-            "libx264".to_string(),
-            "-preset".to_string(),
-            "fast".to_string(),
-            "-crf".to_string(),
-            "18".to_string(),
+            encoder.clone(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
             "-c:a".to_string(),
@@ -179,6 +188,20 @@ impl MediaEngine {
             "192k".to_string(),
             output.to_str().ok_or("Invalid output path")?.to_string(),
         ]);
+
+        if encoder == "libx264" {
+            final_args.extend([
+                "-preset".to_string(),
+                "fast".to_string(),
+                "-crf".to_string(),
+                "18".to_string(),
+            ]);
+        } else {
+            final_args.extend([
+                "-qp".to_string(),
+                "23".to_string(),
+            ]);
+        }
 
         // Final concat with re-encode to ensure consistent parameters
         let output_status = Command::new("ffmpeg")
@@ -320,10 +343,7 @@ impl MediaEngine {
         }
 
         if record_mic {
-            cmd.arg("-f")
-                .arg("dshow")
-                .arg("-i")
-                .arg("audio=Microphone");
+            cmd.arg("-f").arg("dshow").arg("-i").arg("audio=Microphone");
         }
 
         cmd.arg("-c:v")
@@ -365,6 +385,69 @@ impl MediaEngine {
         let _ = child.wait();
         Ok(())
     }
+
+    /// Generate a low-resolution proxy file for scrubbing/editing high-res sources.
+    pub fn generate_proxy(input: &Path, output: &Path, target_height: u32) -> Result<(), String> {
+        let output_status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                input.to_str().ok_or("Invalid input path")?,
+                "-vf",
+                &format!("scale=-2:{}", target_height),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "faster",
+                "-crf",
+                "28",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "96k",
+                output.to_str().ok_or("Invalid output path")?,
+            ])
+            .output()
+            .map_err(|e| format!("ffmpeg proxy failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// Detect available hardware video encoders on this system.
+    pub fn detect_hw_encoders() -> Vec<String> {
+        let mut encoders = Vec::new();
+        let candidates = ["h264_nvenc", "h264_amf", "h264_qsv", "libx264"];
+
+        if let Ok(output) = Command::new("ffmpeg").args(["-encoders"]).output() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            for codec in candidates {
+                if stdout.contains(codec) {
+                    encoders.push(codec.to_string());
+                }
+            }
+        }
+
+        // Always ensure software fallback is present.
+        if encoders.is_empty() {
+            encoders.push("libx264".to_string());
+        }
+        encoders
+    }
+
+    /// Select the best available encoder, preferring hardware acceleration.
+    pub fn select_encoder() -> String {
+        let encoders = Self::detect_hw_encoders();
+        encoders
+            .into_iter()
+            .find(|c| c != "libx264")
+            .unwrap_or_else(|| "libx264".to_string())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -377,7 +460,13 @@ pub struct CaptionSegment {
 fn build_srt(captions: &[CaptionSegment]) -> String {
     let mut out = String::new();
     for (i, cap) in captions.iter().enumerate() {
-        out.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, format_time(cap.start), format_time(cap.end), cap.text));
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            format_time(cap.start),
+            format_time(cap.end),
+            cap.text
+        ));
     }
     out
 }

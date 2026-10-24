@@ -5,7 +5,7 @@ import { api } from "../services/api";
 import { getThumbnail } from "../services/thumbnails";
 import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Subtitles } from "lucide-react";
+import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Subtitles, Zap, User } from "lucide-react";
 
 interface MediaBinProps {
   onImport?: (assets: MediaAsset[]) => void;
@@ -14,7 +14,7 @@ interface MediaBinProps {
 export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
-  const [generatingFor, setGeneratingFor] = useState<string | null>(null);
+  const [processingFor, setProcessingFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const addCaptions = useProjectStore((s) => s.addCaptions);
@@ -27,8 +27,37 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
       addCaptions(segments);
     } catch (e) {
       console.error("Caption generation failed", e);
+      alert("Caption generation failed. Make sure a Whisper CLI binary is available.");
     } finally {
       setGeneratingFor(null);
+    }
+  };
+
+  const handleGenerateProxy = async (asset: MediaAsset) => {
+    if (!asset.path) return;
+    setProcessingFor(asset.id);
+    try {
+      const proxyPath = asset.path.replace(/\.([^.]+)$/, "_proxy.$1");
+      await api.generateProxy(asset.path, proxyPath, 540);
+      alert(`Proxy created: ${proxyPath}`);
+    } catch (e) {
+      console.error("Proxy generation failed", e);
+    } finally {
+      setProcessingFor(null);
+    }
+  };
+
+  const handleRemoveBackground = async (asset: MediaAsset) => {
+    if (!asset.path || asset.type !== "video") return;
+    setProcessingFor(asset.id);
+    try {
+      const outputPath = asset.path.replace(/\.([^.]+)$/, "_nogreen.$1");
+      await api.removeBackground(asset.path, outputPath);
+      alert(`Background removed: ${outputPath}`);
+    } catch (e) {
+      console.error("Background removal failed", e);
+    } finally {
+      setProcessingFor(null);
     }
   };
 
@@ -263,17 +292,41 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                     {asset.duration > 0 ? formatDuration(asset.duration) : "--:--"}
                   </div>
                   {asset.type === "video" && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleGenerateCaptions(asset);
-                      }}
-                      disabled={generatingFor === asset.id}
-                      className="absolute bottom-1 right-1 p-1 rounded bg-black/60 hover:bg-blue-600/80 text-white transition disabled:opacity-50"
-                      title="Generate captions"
-                    >
-                      <Subtitles size={10} />
-                    </button>
+                    <div className="absolute bottom-1 right-1 flex gap-1">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleGenerateCaptions(asset);
+                        }}
+                        disabled={generatingFor === asset.id || processingFor === asset.id}
+                        className="p-1 rounded bg-black/60 hover:bg-blue-600/80 text-white transition disabled:opacity-50"
+                        title="Generate captions"
+                      >
+                        <Subtitles size={10} />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleGenerateProxy(asset);
+                        }}
+                        disabled={generatingFor === asset.id || processingFor === asset.id}
+                        className="p-1 rounded bg-black/60 hover:bg-yellow-600/80 text-white transition disabled:opacity-50"
+                        title="Generate proxy"
+                      >
+                        <Zap size={10} />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRemoveBackground(asset);
+                        }}
+                        disabled={generatingFor === asset.id || processingFor === asset.id}
+                        className="p-1 rounded bg-black/60 hover:bg-green-600/80 text-white transition disabled:opacity-50"
+                        title="Remove background"
+                      >
+                        <User size={10} />
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="p-2">

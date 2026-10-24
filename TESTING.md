@@ -26,9 +26,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 
 - **Tool**: Jest + ts-jest + jsdom
 - **What it checks**:
-  - **Timeline Math**: Verifies that adding/moving clips updates the project duration correctly.
+  - **Timeline Math**: Verifies that adding/moving/trimming clips updates the project duration correctly.
+  - **Split Logic**: Verifies that splitting a clip at the playhead creates two clips with correct durations and offsets.
   - **Boundary Checks**: Ensures clips cannot have negative start times or zero duration.
   - **Playhead State**: Confirms functional updates of the playhead position.
+  - **History**: Confirms undo/redo and truncation of redo history on new actions.
 - **How to run**:
 
   ```bash
@@ -56,11 +58,12 @@ This document outlines the testing strategy and verification procedures for **Cl
 
 **Goal:** Verify that the AI Director can successfully communicate with the media engine.
 
-- **Mechanism**: Contract testing within `mcp_commands.rs`.
+- **Mechanism**: Contract testing within `mcp_commands.rs` and `AiChat.tsx`.
 - **What it checks**:
   - **JSON Parsing**: Ensures the AI's tool calls are correctly deserialized.
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
-  - **Semantic Accuracy**: Confirms that `mcp_semantic_cut` correctly identifies keywords in transcripts.
+  - **MCP Bridge**: Confirms that `mcp_invoke_tool` routes `add_asset`, `add_clip`, and `export_video` correctly.
+  - **Whisper**: Confirms `check_whisper_status` and `download_model` commands are registered.
 
 ### 5. End-to-End (E2E) Manual Verification
 
@@ -72,10 +75,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 | :--- | :--- | :--- |
 | **1** | Import a video file | Duration and resolution appear in Media Bin |
 | **2** | Drag clip to Timeline | Clip appears as a block at the correct X position |
-| **3** | Trim clip edge | Clip width changes; project duration updates |
+| **3** | Trim clip edge or click Split | Clip width changes; project duration updates |
 | **4** | Move playhead | `VideoPreview` seeks to the correct frame |
 | **5** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
-| **6** | Click Export | A final `.mp4` is generated via FFmpeg |
+| **6** | Add effects / captions | Preview and export reflect the changes |
+| **7** | Click Export | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 
@@ -83,5 +87,6 @@ This document outlines the testing strategy and verification procedures for **Cl
 | :--- | :--- | :--- |
 | `ffprobe failed` | FFmpeg not in PATH | Install FFmpeg and add `/bin` to system environment variables. |
 | `Ollama API error` | Server not running | Run `ollama serve` or check `OLLAMA_HOST` configuration. |
+| `Whisper binary not found` | `whisper-cli` not in PATH | Install whisper.cpp CLI and add it to PATH, or copy it to the Clipper cache dir. |
 | `Tauri panic` | Port conflict | Ensure no other process is using the Tauri dev port. |
 | `Clip not found` | State mismatch | Restart the app to reset the `ProjectManager` state. |

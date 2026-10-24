@@ -6,9 +6,11 @@ mod ai_engine;
 mod project_manager;
 mod mcp_commands;
 mod ollama_client;
+mod segmentation_engine;
 
 use media_engine::{MediaEngine, RenderSegment, CaptionSegment};
-use ai_engine::AiEngine;
+use ai_engine::{AiEngine, ModelInfo};
+use segmentation_engine::{SegmentationEngine, SegmentationModel};
 use project_manager::{ProjectManager, RecordingArea};
 use ollama_client::OllamaClient;
 use std::path::Path;
@@ -77,6 +79,52 @@ async fn generate_captions(path: String) -> Result<Vec<ai_engine::TranscriptionS
 }
 
 #[command]
+async fn generate_proxy(input_path: String, output_path: String, target_height: u32) -> Result<(), String> {
+    MediaEngine::generate_proxy(Path::new(&input_path), Path::new(&output_path), target_height)
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+async fn detect_hw_encoders() -> Result<Vec<String>, String> {
+    Ok(MediaEngine::detect_hw_encoders())
+}
+
+#[command]
+async fn remove_background(input_path: String, output_path: String) -> Result<(), String> {
+    SegmentationEngine::segment_human(
+        Path::new(&input_path),
+        Path::new(&output_path),
+        Some(SegmentationModel::default()),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[command]
+async fn download_model(name: String) -> Result<String, String> {
+    match name.as_str() {
+        "whisper" => {
+            let path = AiEngine::ensure_model(&ModelInfo::whisper_tiny())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(path.to_string_lossy().to_string())
+        }
+        "segmentation" => {
+            let path = SegmentationEngine::ensure_model(&SegmentationModel::default())
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(path.to_string_lossy().to_string())
+        }
+        _ => Err(format!("Unknown model: {}", name)),
+    }
+}
+
+#[command]
+async fn check_whisper_status() -> Result<bool, String> {
+    Ok(AiEngine::discover_whisper_binary().is_some())
+}
+
+#[command]
 async fn save_project(path: String, data: String) -> Result<(), String> {
     std::fs::write(&path, data).map_err(|e| format!("failed to write project: {}", e))?;
     Ok(())
@@ -122,6 +170,30 @@ async fn chat_with_ai(
         .map_err(|e| e.to_string())
 }
 
+#[command]
+async fn mcp_invoke_tool(tool: String, args: Value) -> Result<Value, String> {
+    match tool.as_str() {
+        "add_asset" => {
+            let path = args["asset_path"].as_str().ok_or("missing asset_path")?;
+            let res = mcp_commands::mcp_add_asset(path.to_string());
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "add_clip" => {
+            let asset_id = args["asset_id"].as_str().ok_or("missing asset_id")?;
+            let start = args["start"].as_f64().unwrap_or(0.0);
+            let duration = args["duration"].as_f64().unwrap_or(5.0);
+            let res = mcp_commands::mcp_add_clip(asset_id.to_string(), start, duration);
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "export_video" => {
+            let path = args["output_path"].as_str().ok_or("missing output_path")?;
+            let res = mcp_commands::mcp_export_video(path.to_string());
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        _ => Err(format!("Unknown MCP tool: {}", tool)),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -134,12 +206,18 @@ fn main() {
             render_sequence,
             export_timeline,
             extract_thumbnails,
+            generate_proxy,
+            detect_hw_encoders,
             save_project,
             load_project,
             generate_captions,
+            remove_background,
+            download_model,
+            check_whisper_status,
             start_recording,
             stop_recording,
-            chat_with_ai
+            chat_with_ai,
+            mcp_invoke_tool
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

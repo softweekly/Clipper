@@ -65,6 +65,30 @@ export const api = {
     return invoke("generate_captions", { path });
   },
 
+  async generateProxy(inputPath: string, outputPath: string, targetHeight: number = 540): Promise<void> {
+    return invoke("generate_proxy", { inputPath, outputPath, targetHeight });
+  },
+
+  async detectHwEncoders(): Promise<string[]> {
+    return invoke("detect_hw_encoders");
+  },
+
+  async removeBackground(inputPath: string, outputPath: string): Promise<void> {
+    return invoke("remove_background", { inputPath, outputPath });
+  },
+
+  async downloadModel(name: string): Promise<string> {
+    return invoke("download_model", { name });
+  },
+
+  async checkWhisperStatus(): Promise<boolean> {
+    return invoke("check_whisper_status");
+  },
+
+  async mcpInvokeTool(tool: string, args: Record<string, unknown>): Promise<unknown> {
+    return invoke("mcp_invoke_tool", { tool, args });
+  },
+
   // Recording API
   async startRecording(outputPath: string, crop: unknown, recordMic: boolean): Promise<void> {
     return invoke("start_recording", { outputPath, crop, recordMic });

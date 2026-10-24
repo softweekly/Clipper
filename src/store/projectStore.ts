@@ -15,6 +15,7 @@ interface ProjectStore extends ProjectState {
   addClipToTrack: (trackId: string, clip: Omit<Clip, "id">) => void;
   moveClip: (clipId: string, newStartTime: number) => void;
   updateClipDuration: (clipId: string, newDuration: number) => void;
+  splitClip: (clipId: string, splitTime: number) => void;
   removeClip: (clipId: string) => void;
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
   loadProject: (state: ProjectState) => void;
@@ -165,6 +166,44 @@ export const useProjectStore = create<ProjectStore>((set) => ({
             : clip,
         ),
       }));
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  splitClip: (clipId, splitTime) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => {
+        const clipIndex = track.clips.findIndex((c) => c.id === clipId);
+        if (clipIndex === -1) return track;
+
+        const clip = track.clips[clipIndex];
+        const localSplit = splitTime - clip.startTime;
+        if (localSplit <= 0 || localSplit >= clip.duration) return track;
+
+        const left: Clip = {
+          ...clip,
+          duration: localSplit,
+        };
+        const right: Clip = {
+          ...clip,
+          id: Math.random().toString(36).substr(2, 9),
+          startTime: clip.startTime + localSplit,
+          duration: clip.duration - localSplit,
+          offset: clip.offset + localSplit,
+        };
+
+        const clips = [...track.clips];
+        clips.splice(clipIndex, 1, left, right);
+        return { ...track, clips };
+      });
+
       const next = {
         ...state,
         timeline: {

@@ -157,6 +157,47 @@ describe("ProjectStore", () => {
     expect(clip.effects[0].params.value).toBe(150);
   });
 
+  it("splits a clip at the playhead", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 2,
+      duration: 8,
+      offset: 1,
+      layer: 0,
+      effects: [],
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    useProjectStore.getState().splitClip(clipId, 5);
+
+    const clips = useProjectStore.getState().timeline.tracks[0].clips;
+    expect(clips).toHaveLength(2);
+    expect(clips[0].startTime).toBe(2);
+    expect(clips[0].duration).toBeCloseTo(3);
+    expect(clips[0].offset).toBe(1);
+    expect(clips[1].startTime).toBe(5);
+    expect(clips[1].duration).toBeCloseTo(5);
+    expect(clips[1].offset).toBe(4);
+  });
+
+  it("does not split outside a clip", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [],
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    useProjectStore.getState().splitClip(clipId, 10);
+
+    expect(useProjectStore.getState().timeline.tracks[0].clips).toHaveLength(1);
+  });
+
   it("supports undo and redo", () => {
     const store = useProjectStore.getState();
     store.addClipToTrack("v1", {

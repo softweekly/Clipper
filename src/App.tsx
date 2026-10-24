@@ -44,6 +44,8 @@ export const App: React.FC = () => {
     ollamaUrl: "http://10.0.0.252:11434",
     model: "llama3",
   });
+  const [recentProjects, setRecentProjects] = useState<string[]>([]);
+  const [showRecent, setShowRecent] = useState(false);
 
   const {
     timeline,
@@ -65,6 +67,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     setCurrentTime(playheadPosition);
   }, [playheadPosition]);
+
+  useEffect(() => {
+    setRecentProjects(projectService.getRecentProjects());
+  }, []);
 
   useEffect(() => {
     if (isPlaying) {
@@ -111,6 +117,26 @@ export const App: React.FC = () => {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [undo, redo, handlePlayPause]);
+
+  // Autosave every 60 seconds when the project has content.
+  useEffect(() => {
+    const hasContent = timeline.tracks.some((t) => t.clips.length > 0) || mediaBin.length > 0;
+    if (!hasContent) return;
+
+    const id = setInterval(() => {
+      const state: ProjectState = {
+        id: "project-1",
+        name,
+        resolution,
+        timeline,
+        mediaBin,
+        captions,
+      };
+      void projectService.autosave(state);
+    }, 60000);
+
+    return () => clearInterval(id);
+  }, [timeline, mediaBin, resolution, name, captions]);
 
   const handleImport = (assets: MediaAsset[]) => {
     for (const asset of assets) {
@@ -197,7 +223,7 @@ export const App: React.FC = () => {
         resolution,
         timeline,
         mediaBin,
-        captions: [],
+        captions,
       };
       await projectService.saveProject(state);
     } catch (e) {
@@ -210,6 +236,19 @@ export const App: React.FC = () => {
       const state = await projectService.loadProject();
       if (state) {
         loadProjectState(state);
+        setRecentProjects(projectService.getRecentProjects());
+      }
+    } catch (e) {
+      alert("Load failed: " + e);
+    }
+  };
+
+  const handleLoadRecent = async (path: string) => {
+    try {
+      const state = await projectService.loadProjectAtPath(path);
+      if (state) {
+        loadProjectState(state);
+        setRecentProjects(projectService.getRecentProjects());
       }
     } catch (e) {
       alert("Load failed: " + e);
@@ -285,6 +324,33 @@ export const App: React.FC = () => {
               <FolderOpen size={12} />
               Open
             </button>
+            {recentProjects.length > 0 && (
+              <div className="relative">
+                <button
+                  onClick={() => setShowRecent(!showRecent)}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-[#aaa] hover:text-white hover:bg-[#222] transition"
+                >
+                  Recent
+                </button>
+                {showRecent && (
+                  <div className="absolute right-0 top-7 w-56 bg-[#1a1a1a] border border-[#333] rounded shadow-lg z-50 py-1">
+                    {recentProjects.map((path) => (
+                      <button
+                        key={path}
+                        onClick={() => {
+                          void handleLoadRecent(path);
+                          setShowRecent(false);
+                        }}
+                        className="w-full text-left px-3 py-1.5 text-[10px] text-[#ccc] hover:bg-[#2a2a2a] truncate"
+                        title={path}
+                      >
+                        {path.split(/[\\/]/).pop() || path}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <button
               onClick={() => setIsSettingsOpen(true)}
               className="p-1 rounded text-[#aaa] hover:text-white hover:bg-[#222] transition"
