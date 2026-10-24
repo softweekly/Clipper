@@ -17,13 +17,14 @@ describe("ProjectStore", () => {
       },
       mediaBin: [],
       captions: [],
+      transitions: [],
       playheadPosition: 0,
       _history: [{ name: "Untitled Project", timeline: { tracks: [
         { id: "v1", type: "video", clips: [] },
         { id: "v2", type: "video", clips: [] },
         { id: "a1", type: "audio", clips: [] },
         { id: "c1", type: "caption", clips: [] },
-      ], duration: 0 }, mediaBin: [], captions: [] }],
+      ], duration: 0 }, mediaBin: [], captions: [], transitions: [] }],
       _historyIndex: 0,
       canUndo: false,
       canRedo: false,
@@ -125,6 +126,7 @@ describe("ProjectStore", () => {
       },
       mediaBin: [],
       captions: [],
+      transitions: [],
     };
 
     useProjectStore.getState().loadProject(project);

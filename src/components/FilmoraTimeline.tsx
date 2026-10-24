@@ -1,10 +1,12 @@
 import type React from "react";
 import { useState, useRef } from "react";
 import { useProjectStore } from "../store/projectStore";
+import type { Transition } from "../types/project";
 import { TrackHeader } from "./TrackHeader";
 import { TimelineToolbar } from "./TimelineToolbar";
 import { ClipFilmstrip } from "./ClipFilmstrip";
 import { AudioWaveform } from "./AudioWaveform";
+import { Wand2, Plus } from "lucide-react";
 
 interface FilmoraTimelineProps {
   onClipSelect: (clipId: string) => void;
@@ -24,6 +26,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     moveClip,
     updateClipDuration,
     captions,
+    transitions,
+    addTransition,
+    removeTransition,
   } = useProjectStore();
 
   const PIXELS_PER_SECOND = 40;
@@ -134,6 +139,45 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     });
   };
 
+  const TRANSITION_TYPES: Transition["type"][] = [
+    "dissolve",
+    "fade_to_black",
+    "fade_from_black",
+    "wipe_right",
+  ];
+
+  const getTransition = (trackId: string, fromClipId: string, toClipId: string) =>
+    transitions.find(
+      (t) => t.trackId === trackId && t.fromClipId === fromClipId && t.toClipId === toClipId,
+    );
+
+  const cycleTransition = (trackId: string, fromClipId: string, toClipId: string) => {
+    const existing = getTransition(trackId, fromClipId, toClipId);
+    if (!existing) {
+      addTransition({
+        trackId,
+        fromClipId,
+        toClipId,
+        type: "dissolve",
+        duration: 0.5,
+      });
+      return;
+    }
+    const idx = TRANSITION_TYPES.indexOf(existing.type);
+    const nextType = TRANSITION_TYPES[(idx + 1) % TRANSITION_TYPES.length];
+    if (nextType === "dissolve" && existing.type === "wipe_right") {
+      removeTransition(existing.id);
+    } else {
+      addTransition({
+        trackId,
+        fromClipId,
+        toClipId,
+        type: nextType,
+        duration: 0.5,
+      });
+    }
+  };
+
   const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -231,6 +275,15 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                 {track.clips.map((clip) => {
                   const asset = mediaBin.find((a) => a.id === clip.assetId);
                   const clipWidth = Math.max(24, clip.duration * PIXELS_PER_SECOND);
+                  const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+                  const sortedIndex = sortedClips.findIndex((c) => c.id === clip.id);
+                  const nextClip = sortedClips[sortedIndex + 1];
+                  const transition = nextClip
+                    ? getTransition(track.id, clip.id, nextClip.id)
+                    : undefined;
+                  const isAdjacent =
+                    nextClip && Math.abs(nextClip.startTime - (clip.startTime + clip.duration)) < 0.02;
+
                   return (
                     <div
                       key={clip.id}
@@ -272,6 +325,24 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                       {/* Trim handles */}
                       <div className="absolute left-0 top-0 bottom-0 w-2 cursor-w-resize bg-white/10 hover:bg-white/25 z-20" />
                       <div className="absolute right-0 top-0 bottom-0 w-2 cursor-e-resize bg-white/10 hover:bg-white/25 z-20" />
+
+                      {/* Transition handle */}
+                      {isAdjacent && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            cycleTransition(track.id, clip.id, nextClip.id);
+                          }}
+                          className={`absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 z-30 p-0.5 rounded-full border border-[#333] shadow-sm transition ${
+                            transition
+                              ? "bg-purple-500 text-white hover:bg-purple-400"
+                              : "bg-[#222] text-[#777] hover:bg-[#333] hover:text-white"
+                          }`}
+                          title={transition ? `${transition.type} ${transition.duration}s` : "Add transition"}
+                        >
+                          {transition ? <Wand2 size={10} /> : <Plus size={10} />}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -292,20 +363,23 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                     </div>
                   ))}
 
-                {/* Audio waveform placeholder */}
+                {/* Audio waveform */}
                 {track.type === "audio" &&
-                  track.clips.map((clip) => (
+                  track.clips.map((clip) => {
+                    const asset = mediaBin.find((a) => a.id === clip.assetId);
+                    return (
                       <div
                         key={`wave-${clip.id}`}
-                        className="absolute top-1/2 -translate-y-1/2 pointer-events-none opacity-70"
+                        className="absolute top-1/2 -translate-y-1/2 pointer-events-none opacity-90"
                         style={{
                           left: clip.startTime * PIXELS_PER_SECOND,
                           width: clip.duration * PIXELS_PER_SECOND,
                         }}
                       >
-                        <AudioWaveform seed={clip.id} />
+                        <AudioWaveform path={asset?.path} width={clip.duration * PIXELS_PER_SECOND} />
                       </div>
-                  ))}
+                    );
+                  })}
               </div>
             ))}
 

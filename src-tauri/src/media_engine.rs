@@ -9,6 +9,12 @@ pub struct MediaEngine {
     recording: Mutex<Option<Child>>,
 }
 
+impl Default for MediaEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MediaEngine {
     pub fn new() -> Self {
         Self {
@@ -83,61 +89,74 @@ impl MediaEngine {
         for (idx, seg) in segments.iter().enumerate() {
             let segment_output = temp_dir.join(format!("seg_{}.mp4", idx));
 
-            let scale_pad = format!(
-                "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-                resolution.0, resolution.1, resolution.0, resolution.1
-            );
-            let video_filter = if let Some(ref f) = seg.filter {
-                format!("{},{}", f, scale_pad)
+            if let Some(ref transition) = seg.transition {
+                Self::render_transition_segment(
+                    transition,
+                    seg.duration,
+                    resolution,
+                    fps,
+                    &segment_output,
+                )?;
             } else {
-                scale_pad
-            };
+                let scale_pad = format!(
+                    "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                    resolution.0, resolution.1, resolution.0, resolution.1
+                );
+                let video_filter = if let Some(ref f) = seg.filter {
+                    format!("{},{}", f, scale_pad)
+                } else {
+                    scale_pad
+                };
 
-            let encoder = Self::select_encoder();
-            let mut args: Vec<String> = vec![
-                "-y".to_string(),
-                "-ss".to_string(),
-                seg.offset.to_string(),
-                "-i".to_string(),
-                Path::new(&seg.path).to_str().ok_or("Invalid input path")?.to_string(),
-                "-t".to_string(),
-                seg.duration.to_string(),
-                "-vf".to_string(),
-                video_filter,
-                "-r".to_string(),
-                fps.to_string(),
-                "-c:v".to_string(),
-                encoder.clone(),
-                "-pix_fmt".to_string(),
-                "yuv420p".to_string(),
-                "-c:a".to_string(),
-                "aac".to_string(),
-                "-b:a".to_string(),
-                "192k".to_string(),
-                segment_output.to_str().ok_or("Invalid output path")?.to_string(),
-            ];
+                let encoder = Self::select_encoder();
+                let mut args: Vec<String> = vec![
+                    "-y".to_string(),
+                    "-ss".to_string(),
+                    seg.offset.to_string(),
+                    "-i".to_string(),
+                    Path::new(&seg.path)
+                        .to_str()
+                        .ok_or("Invalid input path")?
+                        .to_string(),
+                    "-t".to_string(),
+                    seg.duration.to_string(),
+                    "-vf".to_string(),
+                    video_filter,
+                    "-r".to_string(),
+                    fps.to_string(),
+                    "-c:v".to_string(),
+                    encoder.clone(),
+                    "-pix_fmt".to_string(),
+                    "yuv420p".to_string(),
+                    "-c:a".to_string(),
+                    "aac".to_string(),
+                    "-b:a".to_string(),
+                    "192k".to_string(),
+                    segment_output
+                        .to_str()
+                        .ok_or("Invalid output path")?
+                        .to_string(),
+                ];
 
-            if encoder == "libx264" {
-                args.extend([
-                    "-preset".to_string(),
-                    "fast".to_string(),
-                    "-crf".to_string(),
-                    "18".to_string(),
-                ]);
-            } else {
-                args.extend([
-                    "-qp".to_string(),
-                    "23".to_string(),
-                ]);
-            }
+                if encoder == "libx264" {
+                    args.extend([
+                        "-preset".to_string(),
+                        "fast".to_string(),
+                        "-crf".to_string(),
+                        "18".to_string(),
+                    ]);
+                } else {
+                    args.extend(["-qp".to_string(), "23".to_string()]);
+                }
 
-            let output_status = Command::new("ffmpeg")
-                .args(&args)
-                .output()
-                .map_err(|e| format!("ffmpeg failed: {}", e))?;
+                let output_status = Command::new("ffmpeg")
+                    .args(&args)
+                    .output()
+                    .map_err(|e| format!("ffmpeg failed: {}", e))?;
 
-            if !output_status.status.success() {
-                return Err(String::from_utf8_lossy(&output_status.stderr).to_string());
+                if !output_status.status.success() {
+                    return Err(String::from_utf8_lossy(&output_status.stderr).to_string());
+                }
             }
 
             segment_files.push(segment_output);
@@ -197,10 +216,7 @@ impl MediaEngine {
                 "18".to_string(),
             ]);
         } else {
-            final_args.extend([
-                "-qp".to_string(),
-                "23".to_string(),
-            ]);
+            final_args.extend(["-qp".to_string(), "23".to_string()]);
         }
 
         // Final concat with re-encode to ensure consistent parameters
@@ -386,6 +402,167 @@ impl MediaEngine {
         Ok(())
     }
 
+    fn render_transition_segment(
+        transition: &TransitionSegment,
+        duration: f64,
+        resolution: (u32, u32),
+        fps: u32,
+        output: &Path,
+    ) -> Result<(), String> {
+        let scale_pad = format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+            resolution.0, resolution.1, resolution.0, resolution.1
+        );
+
+        // xfade offset is the point in the first input where the transition begins.
+        // We use the last `duration / 2` of the from-segment and the first `duration / 2` of the to-segment.
+        let from_portion = duration / 2.0;
+        let xfade_offset = from_portion;
+
+        let xfade_name = match transition.transition_type.as_str() {
+            "wipe_right" => "wipeleft",
+            "fade_to_black" => "fadeblack",
+            "fade_from_black" => "fadewhite",
+            _ => "fade", // dissolve
+        };
+
+        let video_filter = format!(
+            "[0:v]{scale_pad}[v0];[1:v]{scale_pad}[v1];[v0][v1]xfade=transition={xfade_name}:duration={duration}:offset={xfade_offset}[video]",
+            scale_pad = scale_pad,
+            xfade_name = xfade_name,
+            duration = duration,
+            xfade_offset = xfade_offset
+        );
+
+        let audio_filter = format!(
+            "[0:a][1:a]acrossfade=d={duration}[audio]",
+            duration = duration
+        );
+
+        let encoder = Self::select_encoder();
+        let mut args: Vec<String> = vec![
+            "-y".to_string(),
+            "-ss".to_string(),
+            (transition.from_offset - from_portion).max(0.0).to_string(),
+            "-i".to_string(),
+            Path::new(&transition.from_path)
+                .to_str()
+                .ok_or("Invalid from path")?
+                .to_string(),
+            "-ss".to_string(),
+            transition.to_offset.to_string(),
+            "-i".to_string(),
+            Path::new(&transition.to_path)
+                .to_str()
+                .ok_or("Invalid to path")?
+                .to_string(),
+            "-t".to_string(),
+            (duration + from_portion).to_string(),
+            "-filter_complex".to_string(),
+            format!("{};{}", video_filter, audio_filter),
+            "-map".to_string(),
+            "[video]".to_string(),
+            "-map".to_string(),
+            "[audio]".to_string(),
+            "-r".to_string(),
+            fps.to_string(),
+            "-c:v".to_string(),
+            encoder.clone(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-b:a".to_string(),
+            "192k".to_string(),
+            output.to_str().ok_or("Invalid output path")?.to_string(),
+        ];
+
+        if encoder == "libx264" {
+            args.extend([
+                "-preset".to_string(),
+                "fast".to_string(),
+                "-crf".to_string(),
+                "18".to_string(),
+            ]);
+        } else {
+            args.extend(["-qp".to_string(), "23".to_string()]);
+        }
+
+        let output_status = Command::new("ffmpeg")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("ffmpeg transition failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// Extract a normalized peak-amplitude waveform envelope for an audio/video file.
+    /// Returns `sample_count` values in the range [0.0, 1.0].
+    pub fn extract_waveform(path: &Path, sample_count: usize) -> Result<Vec<f32>, String> {
+        if sample_count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let output = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                path.to_str().ok_or("Invalid input path")?,
+                "-vn",
+                "-ar",
+                "11025",
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "s16le",
+                "-",
+            ])
+            .output()
+            .map_err(|e| format!("ffmpeg waveform failed: {}", e))?;
+
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
+        }
+
+        let samples_16: Vec<i16> = output
+            .stdout
+            .chunks_exact(2)
+            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+
+        if samples_16.is_empty() {
+            return Ok(vec![0.0; sample_count]);
+        }
+
+        let chunk_size = (samples_16.len() / sample_count).max(1);
+        let mut envelope = Vec::with_capacity(sample_count);
+
+        for i in 0..sample_count {
+            let start = i * chunk_size;
+            let end = ((i + 1) * chunk_size).min(samples_16.len());
+            if start >= samples_16.len() {
+                envelope.push(0.0);
+                continue;
+            }
+            let mut peak = 0i32;
+            for sample in &samples_16[start..end] {
+                let abs = sample.abs() as i32;
+                if abs > peak {
+                    peak = abs;
+                }
+            }
+            envelope.push((peak as f32 / i16::MAX as f32).min(1.0));
+        }
+
+        Ok(envelope)
+    }
+
     /// Generate a low-resolution proxy file for scrubbing/editing high-res sources.
     pub fn generate_proxy(input: &Path, output: &Path, target_height: u32) -> Result<(), String> {
         let output_status = Command::new("ffmpeg")
@@ -481,11 +658,21 @@ fn format_time(seconds: f64) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransitionSegment {
+    pub from_path: String,
+    pub from_offset: f64,
+    pub to_path: String,
+    pub to_offset: f64,
+    pub transition_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenderSegment {
     pub path: String,
     pub offset: f64,
     pub duration: f64,
     pub filter: Option<String>,
+    pub transition: Option<TransitionSegment>,
 }
 
 fn uuid() -> String {

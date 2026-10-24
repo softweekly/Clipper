@@ -1,11 +1,12 @@
 import { create } from "zustand";
-import type { ProjectState, Clip, MediaAsset, Effect } from "../types/project";
+import type { ProjectState, Clip, MediaAsset, Effect, Transition } from "../types/project";
 
 interface HistoryEntry {
   name: string;
   timeline: ProjectState["timeline"];
   mediaBin: ProjectState["mediaBin"];
   captions: ProjectState["captions"];
+  transitions: ProjectState["transitions"];
 }
 
 interface ProjectStore extends ProjectState {
@@ -21,6 +22,8 @@ interface ProjectStore extends ProjectState {
   loadProject: (state: ProjectState) => void;
   updateClipEffects: (clipId: string, effect: Effect) => void;
   addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
+  addTransition: (transition: Omit<Transition, "id">) => void;
+  removeTransition: (id: string) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -51,7 +54,9 @@ const cloneHistoryEntry = (state: ProjectState): HistoryEntry => ({
   timeline: safeClone(state.timeline),
   mediaBin: safeClone(state.mediaBin),
   captions: safeClone(state.captions),
+  transitions: safeClone(state.transitions),
 });
+
 
 const initialProjectState: ProjectState = {
   id: "project-1",
@@ -68,6 +73,7 @@ const initialProjectState: ProjectState = {
   },
   mediaBin: [],
   captions: [],
+  transitions: [],
 };
 
 function pushHistory(
@@ -286,6 +292,25 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       return { ...next, ...pushHistory(state, next) };
     }),
 
+  addTransition: (transition) =>
+    set((state) => {
+      const newTransition: Transition = {
+        ...transition,
+        id: Math.random().toString(36).substr(2, 9),
+      };
+      const next = {
+        ...state,
+        transitions: [...state.transitions.filter((t) => t.fromClipId !== transition.fromClipId || t.toClipId !== transition.toClipId), newTransition],
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  removeTransition: (id) =>
+    set((state) => {
+      const next = { ...state, transitions: state.transitions.filter((t) => t.id !== id) };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
   undo: () =>
     set((state) => {
       if (state._historyIndex <= 0) return state;
@@ -296,6 +321,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         timeline: { ...entry.timeline, duration: computeDuration(entry.timeline.tracks) },
         mediaBin: entry.mediaBin,
         captions: entry.captions,
+        transitions: entry.transitions,
         _historyIndex: state._historyIndex - 1,
         canUndo: state._historyIndex - 1 > 0,
         canRedo: true,
@@ -312,6 +338,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         timeline: { ...entry.timeline, duration: computeDuration(entry.timeline.tracks) },
         mediaBin: entry.mediaBin,
         captions: entry.captions,
+        transitions: entry.transitions,
         _historyIndex: state._historyIndex + 1,
         canUndo: true,
         canRedo: state._historyIndex + 1 < state._history.length - 1,

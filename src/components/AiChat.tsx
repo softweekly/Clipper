@@ -1,6 +1,6 @@
 import type React from "react";
 import { useState, useRef, useEffect } from "react";
-import { api } from "../services/api";
+import { api, type RenderSegment } from "../services/api";
 import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { projectService } from "../services/projectService";
@@ -73,7 +73,10 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         if (!selected || Array.isArray(selected)) {
           return { error: "No file selected" };
         }
-        const metadata = await api.fetchMediaMetadata(selected);
+        const metadata = (await api.fetchMediaMetadata(selected)) as {
+          format?: { duration?: number };
+          streams?: Array<{ width?: number; height?: number }>;
+        };
         const ext = selected.split(".").pop()?.toLowerCase() || "";
         const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
           ? "video"
@@ -115,7 +118,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
       }
 
       case "export_timeline": {
-        const segments: api.RenderSegment[] = [];
+        const segments: RenderSegment[] = [];
         for (const track of timeline.tracks) {
           for (const clip of track.clips) {
             const asset = mediaBin.find((a) => a.id === clip.assetId);
@@ -141,13 +144,15 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
       }
 
       case "save_project": {
+        const { captions, transitions } = useProjectStore.getState();
         const state: ProjectState = {
           id: "project-1",
           name: "AI Project",
           resolution,
           timeline,
           mediaBin,
-          captions: [],
+          captions,
+          transitions,
         };
         await projectService.saveProject(state);
         return { saved: true };

@@ -56,14 +56,26 @@ This document outlines the testing strategy and verification procedures for **Cl
 
 ### 4. AI Integration & MCP Tests
 
-**Goal:** Verify that the AI Director can successfully communicate with the media engine.
+**Goal:** Verify that the AI Director and standalone MCP server communicate with the media engine.
 
-- **Mechanism**: Contract testing within `mcp_commands.rs` and `AiChat.tsx`.
+- **Mechanism**: Contract testing within `mcp_commands.rs`, `AiChat.tsx`, and `src/bin/mcp_server.rs`.
 - **What it checks**:
   - **JSON Parsing**: Ensures the AI's tool calls are correctly deserialized.
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
   - **MCP Bridge**: Confirms that `mcp_invoke_tool` routes `add_asset`, `add_clip`, and `export_video` correctly.
+  - **Standalone MCP Server**: Confirms the `mcp_server` binary builds and responds to `initialize`, `tools/list`, and `tools/call` JSON-RPC messages.
   - **Whisper**: Confirms `check_whisper_status` and `download_model` commands are registered.
+- **How to run MCP server**:
+
+  ```bash
+  cd Clipper/src-tauri
+  cargo build --bin mcp_server
+  cargo run --bin mcp_server
+  # Then send JSON-RPC messages via stdin, e.g.:
+  {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+  {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+  {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_media_metadata","arguments":{"path":"/path/to/video.mp4"}}}
+  ```
 
 ### 5. End-to-End (E2E) Manual Verification
 

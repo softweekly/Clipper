@@ -59,6 +59,7 @@ export const App: React.FC = () => {
     undo,
     redo,
     captions,
+    transitions,
   } = useProjectStore();
 
   const playbackRef = useRef<number | null>(null);
@@ -131,6 +132,7 @@ export const App: React.FC = () => {
         timeline,
         mediaBin,
         captions,
+        transitions,
       };
       void projectService.autosave(state);
     }, 60000);
@@ -155,19 +157,7 @@ export const App: React.FC = () => {
 
   const handleExport = async () => {
     try {
-      const segments: api.RenderSegment[] = [];
-      for (const track of timeline.tracks) {
-        for (const clip of track.clips) {
-          const asset = mediaBin.find((a) => a.id === clip.assetId);
-          if (!asset?.path) continue;
-          segments.push({
-            path: asset.path,
-            offset: clip.offset,
-            duration: clip.duration,
-            filter: effectsToFfmpegFilter(clip.effects),
-          });
-        }
-      }
+      const segments = buildRenderSegments(timeline.tracks, mediaBin, transitions, effectsToFfmpegFilter);
 
       if (segments.length === 0) {
         alert("No clips on the timeline to export.");
@@ -179,6 +169,103 @@ export const App: React.FC = () => {
     } catch (e) {
       alert("Export failed: " + e);
     }
+  };
+
+  const buildRenderSegments = (
+    tracks: typeof timeline.tracks,
+    assets: typeof mediaBin,
+    allTransitions: typeof transitions,
+    filterFn: (effects: { id: string; params: Record<string, unknown> }[]) => string | undefined,
+  ): api.RenderSegment[] => {
+    const segments: api.RenderSegment[] = [];
+
+    for (const track of tracks) {
+      const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+      if (sortedClips.length === 0) continue;
+
+      for (let i = 0; i < sortedClips.length; i++) {
+        const clip = sortedClips[i];
+        const asset = assets.find((a) => a.id === clip.assetId);
+        if (!asset?.path) continue;
+
+        const transition = allTransitions.find(
+          (t) => t.trackId === track.id && t.fromClipId === clip.id && t.toClipId === sortedClips[i + 1]?.id,
+        );
+
+        if (transition && i + 1 < sortedClips.length) {
+          const next = sortedClips[i + 1];
+          const nextAsset = assets.find((a) => a.id === next.assetId);
+          if (!nextAsset?.path) {
+            // No valid next asset, render this clip normally.
+            segments.push({
+              path: asset.path,
+              offset: clip.offset,
+              duration: clip.duration,
+              filter: filterFn(clip.effects),
+            });
+            continue;
+          }
+
+          const half = Math.min(
+            transition.duration / 2,
+            clip.duration,
+            next.duration,
+            Math.max(0, asset.duration - clip.offset - clip.duration),
+            next.offset,
+          );
+
+          if (half <= 0.05) {
+            // Too little overlap available, render both clips normally.
+            segments.push({
+              path: asset.path,
+              offset: clip.offset,
+              duration: clip.duration,
+              filter: filterFn(clip.effects),
+            });
+            continue;
+          }
+
+          // First clip minus the transition tail.
+          segments.push({
+            path: asset.path,
+            offset: clip.offset,
+            duration: clip.duration - half,
+            filter: filterFn(clip.effects),
+          });
+
+          // The transition segment.
+          segments.push({
+            path: asset.path,
+            offset: 0,
+            duration: transition.duration,
+            transition: {
+              from_path: asset.path,
+              from_offset: clip.offset + clip.duration - half,
+              to_path: nextAsset.path,
+              to_offset: next.offset,
+              type: transition.type,
+            },
+          });
+
+          // The next clip minus the transition head will be rendered in the next iteration.
+          sortedClips[i + 1] = {
+            ...next,
+            offset: next.offset + half,
+            duration: next.duration - half,
+            startTime: next.startTime + half,
+          };
+        } else {
+          segments.push({
+            path: asset.path,
+            offset: clip.offset,
+            duration: clip.duration,
+            filter: filterFn(clip.effects),
+          });
+        }
+      }
+    }
+
+    return segments;
   };
 
   const effectsToFfmpegFilter = (effects: { id: string; params: Record<string, unknown> }[]): string | undefined => {
@@ -224,6 +311,7 @@ export const App: React.FC = () => {
         timeline,
         mediaBin,
         captions,
+        transitions,
       };
       await projectService.saveProject(state);
     } catch (e) {

@@ -47,6 +47,12 @@ pub struct ProjectState {
     pub current_time: f64,
 }
 
+impl Default for ProjectState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ProjectState {
     pub fn new() -> Self {
         Self {
@@ -59,6 +65,12 @@ impl ProjectState {
 
 pub struct ProjectManager {
     pub state: Arc<Mutex<ProjectState>>,
+}
+
+impl Default for ProjectManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ProjectManager {

@@ -28,8 +28,8 @@
 
 ### 3. The AI Director (MCP Server)
 
-- **Current**: Ollama chat with JSON tool-call parsing plus an exposed `mcp_invoke_tool` command for `add_asset`, `add_clip`, and `export_video`.
-- **Planned**: dedicated MCP server transport.
+- **In-app bridge**: Ollama chat with JSON tool-call parsing plus an exposed `mcp_invoke_tool` Tauri command for `add_asset`, `add_clip`, and `export_video`.
+- **Standalone MCP server**: A stdio-based MCP server binary (`mcp_server`) exposes `tools/list` and `tools/call` for `get_media_metadata`, `add_asset`, `add_clip`, `export_video`, and `generate_captions`. It can be registered with MCP clients such as Claude Desktop.
 
 ## ✅ Key Features Implemented
 
@@ -46,16 +46,15 @@
 - [x] Screen recording via `ffmpeg gdigrab`.
 - [x] Real Whisper captions with model download.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.
-- [x] Proxy media generation for high-res sources.
-- [x] MCP tool invocation endpoint.
+- [x] Audio waveforms: real PCM peak extraction via FFmpeg and canvas rendering on audio tracks.
+- [x] Transitions: dissolve, fade-to-black, fade-from-black, and wipe-right between adjacent clips, rendered with FFmpeg `xfade`/`acrossfade`.
+- [x] Standalone MCP server binary with stdio JSON-RPC transport.
 - [x] Jest unit tests for project store timeline math, playhead state, undo/redo, and split.
 
 ## 📋 Still in Progress / Planned
 
-- [ ] True MCP server transport (currently command-based tool bridge).
 - [ ] Full ONNX MediaPipe segmentation model integration (URL + inference pipeline).
-- [ ] Audio waveforms from decoded audio data.
-- [ ] Advanced transitions and filter graph editor.
+- [ ] Advanced transitions (motion/blur/direction wipes) and a visual transition editor.
 - [ ] Multi-project management and template library.
 - [ ] Hardware-accelerated preview rendering.
 

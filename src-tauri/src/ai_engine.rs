@@ -35,6 +35,12 @@ pub struct AiEngine {
     cancel_flag: Arc<AtomicBool>,
 }
 
+impl Default for AiEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AiEngine {
     pub fn new() -> Self {
         Self {

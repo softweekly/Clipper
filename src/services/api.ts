@@ -5,6 +5,13 @@ export interface RenderSegment {
   offset: number;
   duration: number;
   filter?: string;
+  transition?: {
+    from_path: string;
+    from_offset: number;
+    to_path: string;
+    to_offset: number;
+    type: string;
+  };
 }
 
 export interface TranscriptionSegment {
@@ -40,15 +47,20 @@ export const api = {
     segments: RenderSegment[],
     outputPath: string,
     resolution: { width: number; height: number; fps: number },
-    captions: TranscriptionSegment[] = [],
+    captions: Array<{ startTime: number; endTime: number; text: string }> = [],
   ): Promise<void> {
+    const mappedCaptions = captions.map((c) => ({
+      start: c.startTime,
+      end: c.endTime,
+      text: c.text,
+    }));
     return invoke("export_timeline", {
       segments,
       outputPath,
       width: resolution.width,
       height: resolution.height,
       fps: resolution.fps,
-      captions,
+      captions: mappedCaptions,
     });
   },
 
@@ -63,6 +75,10 @@ export const api = {
 
   async generateCaptions(path: string): Promise<TranscriptionSegment[]> {
     return invoke("generate_captions", { path });
+  },
+
+  async extractWaveform(inputPath: string, sampleCount: number): Promise<number[]> {
+    return invoke("extract_waveform", { inputPath, sampleCount });
   },
 
   async generateProxy(inputPath: string, outputPath: string, targetHeight: number = 540): Promise<void> {

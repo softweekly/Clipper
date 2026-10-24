@@ -9,6 +9,7 @@ export interface ProjectState {
   timeline: Timeline;
   mediaBin: MediaAsset[];
   captions: Caption[];
+  transitions: Transition[];
 }
 
 export interface Timeline {
@@ -30,6 +31,15 @@ export interface Clip {
   offset: number; // Start point within the source asset (seconds)
   layer: number;
   effects: Effect[];
+}
+
+export interface Transition {
+  id: string;
+  trackId: string;
+  fromClipId: string;
+  toClipId: string;
+  type: "dissolve" | "fade_to_black" | "fade_from_black" | "wipe_right";
+  duration: number;
 }
 
 export interface Effect {

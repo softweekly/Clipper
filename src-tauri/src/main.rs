@@ -1,18 +1,12 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod media_engine;
-mod ai_engine;
-mod project_manager;
-mod mcp_commands;
-mod ollama_client;
-mod segmentation_engine;
-
-use media_engine::{MediaEngine, RenderSegment, CaptionSegment};
-use ai_engine::{AiEngine, ModelInfo};
-use segmentation_engine::{SegmentationEngine, SegmentationModel};
-use project_manager::{ProjectManager, RecordingArea};
-use ollama_client::OllamaClient;
+use app::media_engine::{MediaEngine, RenderSegment, CaptionSegment};
+use app::ai_engine::{AiEngine, ModelInfo, TranscriptionSegment};
+use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
+use app::project_manager::{ProjectManager, RecordingArea};
+use app::ollama_client::OllamaClient;
+use app::mcp_commands;
 use std::path::Path;
 use tauri::{command, State};
 use serde_json::Value;
@@ -72,9 +66,15 @@ async fn extract_thumbnails(
 }
 
 #[command]
-async fn generate_captions(path: String) -> Result<Vec<ai_engine::TranscriptionSegment>, String> {
+async fn generate_captions(path: String) -> Result<Vec<TranscriptionSegment>, String> {
     AiEngine::transcribe(Path::new(&path))
         .await
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+async fn extract_waveform(input_path: String, sample_count: usize) -> Result<Vec<f32>, String> {
+    MediaEngine::extract_waveform(Path::new(&input_path), sample_count)
         .map_err(|e| e.to_string())
 }
 
@@ -206,6 +206,7 @@ fn main() {
             render_sequence,
             export_timeline,
             extract_thumbnails,
+            extract_waveform,
             generate_proxy,
             detect_hw_encoders,
             save_project,
