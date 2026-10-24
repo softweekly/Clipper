@@ -6,6 +6,7 @@ import { TransportControls } from "./components/TransportControls";
 import { SettingsModal } from "./components/SettingsModal";
 import { EffectsPanel } from "./components/EffectsPanel";
 import { RecordingPanel } from "./components/RecordingPanel";
+import { TransitionsPanel } from "./components/TransitionsPanel";
 import { AiChat } from "./components/AiChat";
 import { AudioMixer } from "./components/AudioMixer";
 import { ExportDialog } from "./components/ExportDialog";
@@ -576,7 +577,7 @@ export const App: React.FC = () => {
           {activeTopTab === "media" && <MediaBin onImport={handleImport} />}
           {activeTopTab === "audio" && <PlaceholderPanel title="Audio" icon={Music} />}
           {activeTopTab === "titles" && <PlaceholderPanel title="Titles" icon={Type} />}
-          {activeTopTab === "transitions" && <PlaceholderPanel title="Transitions" icon={Wand2} />}
+          {activeTopTab === "transitions" && <TransitionsPanel />}
           {activeTopTab === "effects" && <EffectsPanel selectedClipId={selectedClipId} />}
           {activeTopTab === "filters" && <PlaceholderPanel title="Filters" icon={Image} />}
           {activeTopTab === "stickers" && <PlaceholderPanel title="Stickers" icon={Clapperboard} />}

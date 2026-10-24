@@ -74,6 +74,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Transition-aware export segmentation
 - [x] FFmpeg `xfade` + `acrossfade` rendering
 - [x] **Multi-track transition compositing**: transitions on one video track are rendered as a layer within multi-track composited segments
+- [x] **Advanced transitions UI**: 21 transition types, type/duration editor panel, per-transition duration slider clamped to adjacent clip lengths
 
 ### Export
 
@@ -130,8 +131,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🚧 In Progress / Partially Complete
 
+> **Advanced transitions** — 21 transition types with per-transition duration control is now complete.
 - [ ] **ONNX / MediaPipe human segmentation** — model download path exists; inference is stubbed with a chroma-key fallback
-- [ ] **Advanced transitions** — only 4 basic transitions; no custom duration UI or motion/blur wipes yet
 - [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
 - [ ] **AI Director robustness** — Ollama JSON tool parsing works but is fragile; should move to structured function calling
 
@@ -243,7 +244,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Advanced transitions UI** — Add duration control, preview thumbnails, and more transition types.
-2. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
-3. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
-4. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
+1. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
+2. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
+3. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.

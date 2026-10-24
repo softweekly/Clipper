@@ -27,6 +27,7 @@ interface ProjectStore extends ProjectState {
   updateClipVolume: (clipId: string, volume: number) => void;
   addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
   addTransition: (transition: Omit<Transition, "id">) => void;
+  updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
   removeTransition: (id: string) => void;
   undo: () => void;
   redo: () => void;
@@ -350,6 +351,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       const next = {
         ...state,
         transitions: [...state.transitions.filter((t) => t.fromClipId !== transition.fromClipId || t.toClipId !== transition.toClipId), newTransition],
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateTransition: (id, patch) =>
+    set((state) => {
+      const next = {
+        ...state,
+        transitions: state.transitions.map((t) => (t.id === id ? { ...t, ...patch } : t)),
       };
       return { ...next, ...pushHistory(state, next) };
     }),

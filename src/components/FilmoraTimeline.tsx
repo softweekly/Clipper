@@ -28,7 +28,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     captions,
     transitions,
     addTransition,
-    removeTransition,
   } = useProjectStore();
 
   const PIXELS_PER_SECOND = 40;
@@ -147,6 +146,23 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     "fade_to_black",
     "fade_from_black",
     "wipe_right",
+    "wipe_left",
+    "wipe_up",
+    "wipe_down",
+    "slide_left",
+    "slide_right",
+    "slide_up",
+    "slide_down",
+    "zoom_in",
+    "zoom_out",
+    "blur",
+    "pixelate",
+    "circle_open",
+    "circle_close",
+    "diag_tl",
+    "diag_tr",
+    "diag_bl",
+    "diag_br",
   ];
 
   const getTransition = (trackId: string, fromClipId: string, toClipId: string) =>
@@ -168,17 +184,13 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     }
     const idx = TRANSITION_TYPES.indexOf(existing.type);
     const nextType = TRANSITION_TYPES[(idx + 1) % TRANSITION_TYPES.length];
-    if (nextType === "dissolve" && existing.type === "wipe_right") {
-      removeTransition(existing.id);
-    } else {
-      addTransition({
-        trackId,
-        fromClipId,
-        toClipId,
-        type: nextType,
-        duration: 0.5,
-      });
-    }
+    addTransition({
+      trackId,
+      fromClipId,
+      toClipId,
+      type: nextType,
+      duration: existing.duration,
+    });
   };
 
   const formatTime = (seconds: number) => {

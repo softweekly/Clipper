@@ -546,12 +546,7 @@ impl MediaEngine {
 
             if let Some(ref transition) = layer.transition {
                 let to_idx = to_idx.ok_or("Missing transition to input")?;
-                let xfade_name = match transition.transition_type.as_str() {
-                    "wipe_right" => "wipeleft",
-                    "fade_to_black" => "fadeblack",
-                    "fade_from_black" => "fadewhite",
-                    _ => "fade", // dissolve
-                };
+                let xfade_name = Self::xfade_name(&transition.transition_type);
                 // Both inputs are trimmed to the transition interval duration.
                 // The from input contains the outgoing tail, the to input the incoming head.
                 // The xfade offset is the entire from input length so the transition starts at the cut point.
@@ -691,12 +686,7 @@ impl MediaEngine {
         let from_portion = duration / 2.0;
         let xfade_offset = from_portion;
 
-        let xfade_name = match transition.transition_type.as_str() {
-            "wipe_right" => "wipeleft",
-            "fade_to_black" => "fadeblack",
-            "fade_from_black" => "fadewhite",
-            _ => "fade", // dissolve
-        };
+        let xfade_name = Self::xfade_name(&transition.transition_type);
 
         let video_filter = format!(
             "[0:v]{scale_pad}[v0];[1:v]{scale_pad}[v1];[v0][v1]xfade=transition={xfade_name}:duration={duration}:offset={xfade_offset}[video]",
@@ -864,6 +854,33 @@ impl MediaEngine {
             Some("hevc") => "libx265".to_string(),
             Some("prores") => "prores_ks".to_string(),
             _ => Self::select_encoder(),
+        }
+    }
+
+    /// Map a Clipper transition ID to an FFmpeg `xfade` transition name.
+    fn xfade_name(transition_type: &str) -> &str {
+        match transition_type {
+            "wipe_right" => "wipeleft",
+            "wipe_left" => "wiperight",
+            "wipe_up" => "wipedown",
+            "wipe_down" => "wipeup",
+            "slide_left" => "slideleft",
+            "slide_right" => "slideright",
+            "slide_up" => "slideup",
+            "slide_down" => "slidedown",
+            "zoom_in" => "circleopen",
+            "zoom_out" => "circleclose",
+            "blur" => "hblur",
+            "pixelate" => "pixelize",
+            "circle_open" => "circleopen",
+            "circle_close" => "circleclose",
+            "diag_tl" => "diagtl",
+            "diag_tr" => "diagtr",
+            "diag_bl" => "diagbl",
+            "diag_br" => "diagbr",
+            "fade_to_black" => "fadeblack",
+            "fade_from_black" => "fadewhite",
+            _ => "fade", // dissolve and fallback
         }
     }
 

@@ -49,7 +49,28 @@ export interface Transition {
   trackId: string;
   fromClipId: string;
   toClipId: string;
-  type: "dissolve" | "fade_to_black" | "fade_from_black" | "wipe_right";
+  type:
+    | "dissolve"
+    | "fade_to_black"
+    | "fade_from_black"
+    | "wipe_right"
+    | "wipe_left"
+    | "wipe_up"
+    | "wipe_down"
+    | "slide_left"
+    | "slide_right"
+    | "slide_up"
+    | "slide_down"
+    | "zoom_in"
+    | "zoom_out"
+    | "blur"
+    | "pixelate"
+    | "circle_open"
+    | "circle_close"
+    | "diag_tl"
+    | "diag_tr"
+    | "diag_bl"
+    | "diag_br";
   duration: number;
 }
 
