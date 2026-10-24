@@ -1,138 +1,337 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { MediaBin } from "./components/MediaBin";
-import { Timeline } from "./components/Timeline";
+import { FilmoraTimeline } from "./components/FilmoraTimeline";
 import { VideoPreview } from "./components/VideoPreview";
-import { AiChat } from "./components/AiChat";
+import { TransportControls } from "./components/TransportControls";
 import { SettingsModal } from "./components/SettingsModal";
+import { AiChat } from "./components/AiChat";
 import { api } from "./services/api";
+import { useProjectStore } from "./store/projectStore";
+import { MediaAsset } from "./types/project";
+import {
+  Film,
+  Music,
+  Type,
+  Wand2,
+  Sparkles,
+  Image,
+  Clapperboard,
+  Settings,
+  Download,
+  Layers,
+  MessageSquare,
+} from "lucide-react";
 
-interface RecordingPanelProps {
-  isRecording: boolean;
-  setIsRecording: (val: boolean) => void;
-}
+type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates";
+type PreviewTab = "timeline" | "source";
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<"media" | "effects" | "record">("media");
+  const [activeTopTab, setActiveTopTab] = useState<TopTab>("media");
+  const [activePreviewTab, setActivePreviewTab] = useState<PreviewTab>("timeline");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isLooping, setIsLooping] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
   const [aiSettings, setAiSettings] = useState({
     ollamaUrl: "http://10.0.0.252:11434",
     model: "llama3",
   });
 
+  const {
+    timeline,
+    playheadPosition,
+    setPlayheadPosition,
+    addAsset,
+    mediaBin,
+    resolution,
+  } = useProjectStore();
+
+  const playbackRef = useRef<number | null>(null);
+  const lastFrameRef = useRef<number>(0);
+
+  useEffect(() => {
+    setCurrentTime(playheadPosition);
+  }, [playheadPosition]);
+
+  useEffect(() => {
+    if (isPlaying) {
+      lastFrameRef.current = performance.now();
+      const tick = (now: number) => {
+        const delta = (now - lastFrameRef.current) / 1000;
+        lastFrameRef.current = now;
+        setPlayheadPosition((prev) => {
+          const next = prev + delta;
+          if (isLooping && next > timeline.duration) {
+            return 0;
+          }
+          if (next >= timeline.duration) {
+            setIsPlaying(false);
+            return timeline.duration;
+          }
+          return next;
+        });
+        playbackRef.current = requestAnimationFrame(tick);
+      };
+      playbackRef.current = requestAnimationFrame(tick);
+    } else if (playbackRef.current) {
+      cancelAnimationFrame(playbackRef.current);
+      playbackRef.current = null;
+    }
+    return () => {
+      if (playbackRef.current) cancelAnimationFrame(playbackRef.current);
+    };
+  }, [isPlaying, isLooping, timeline.duration, setPlayheadPosition]);
+
+  const handleImport = (assets: MediaAsset[]) => {
+    for (const asset of assets) {
+      addAsset(asset);
+    }
+  };
+
+  const handlePlayPause = () => {
+    setIsPlaying(!isPlaying);
+  };
+
+  const handleStep = (direction: number) => {
+    const frameStep = 1 / 30;
+    setPlayheadPosition(Math.max(0, playheadPosition + direction * frameStep));
+  };
+
+  const handleExport = async () => {
+    try {
+      const segments: api.RenderSegment[] = [];
+      for (const track of timeline.tracks) {
+        for (const clip of track.clips) {
+          const asset = mediaBin.find((a) => a.id === clip.assetId);
+          if (!asset?.path) continue;
+          segments.push({
+            path: asset.path,
+            offset: clip.offset,
+            duration: clip.duration,
+          });
+        }
+      }
+
+      if (segments.length === 0) {
+        alert("No clips on the timeline to export.");
+        return;
+      }
+
+      await api.exportTimeline(segments, "export_output.mp4", resolution);
+      alert("Export completed: export_output.mp4");
+    } catch (e) {
+      alert("Export failed: " + e);
+    }
+  };
+
+  const formatTime = (seconds: number) => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    const frames = Math.floor((seconds % 1) * 30);
+    if (h > 0) {
+      return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
+    }
+    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
+  };
+
+  const topTabs: { id: TopTab; label: string; icon: React.ElementType }[] = [
+    { id: "media", label: "Media", icon: Film },
+    { id: "audio", label: "Audio", icon: Music },
+    { id: "titles", label: "Titles", icon: Type },
+    { id: "transitions", label: "Transitions", icon: Wand2 },
+    { id: "effects", label: "Effects", icon: Sparkles },
+    { id: "filters", label: "Filters", icon: Image },
+    { id: "stickers", label: "Stickers", icon: Clapperboard },
+    { id: "templates", label: "Templates", icon: Layers },
+  ];
+
   return (
-    <div className="h-screen w-screen bg-black text-white flex flex-col overflow-hidden font-sans">
-      {/* Header */}
-      <header className="h-12 bg-gray-900 border-b border-gray-800 flex items-center px-4 justify-between z-10">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 bg-blue-600 rounded-sm rotate-45" />
-            <span className="font-bold text-lg tracking-tight">CLIPPER</span>
+    <div className="h-screen w-screen bg-[#0a0a0a] text-white flex flex-col overflow-hidden font-sans select-none">
+      {/* Top bar: menu + tabs + actions */}
+      <header className="h-[58px] bg-[#121212] border-b border-[#222] flex flex-col z-20">
+        {/* Menu row */}
+        <div className="h-6 flex items-center px-3 justify-between border-b border-[#1a1a1a]">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <div className="w-5 h-5 bg-gradient-to-br from-[#1a7a4a] to-[#0f4a2a] rounded-sm rotate-45" />
+              <span className="font-bold text-sm tracking-tight text-[#eee]">CLIPPER</span>
+            </div>
+            <nav className="flex items-center gap-3 text-[10px] text-[#999]">
+              <button className="hover:text-white">File</button>
+              <button className="hover:text-white">Edit</button>
+              <button className="hover:text-white">Tools</button>
+              <button className="hover:text-white">View</button>
+              <button className="hover:text-white">Help</button>
+            </nav>
           </div>
-          <div className="h-4 w-px bg-gray-700" />
-          <span className="text-sm text-gray-400 italic">
-            Project: Untitled_Production_01
-          </span>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setIsAiPanelOpen(!isAiPanelOpen)}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                isAiPanelOpen ? "bg-[#1a3a5a] text-blue-300" : "text-[#aaa] hover:text-white hover:bg-[#222]"
+              }`}
+            >
+              <MessageSquare size={12} />
+              AI Director
+            </button>
+            <button
+              onClick={() => setIsSettingsOpen(true)}
+              className="p-1 rounded text-[#aaa] hover:text-white hover:bg-[#222] transition"
+              title="Settings"
+            >
+              <Settings size={14} />
+            </button>
+            <button
+              onClick={handleExport}
+              className="bg-[#00c853] hover:bg-[#00e060] text-black text-xs font-bold px-4 py-1 rounded flex items-center gap-1.5 transition"
+            >
+              <Download size={14} />
+              Export
+            </button>
+          </div>
         </div>
-        
-        <div className="flex items-center gap-3">
-          <button 
-            onClick={() => setIsSettingsOpen(true)}
-            className="text-xs text-gray-400 hover:text-white transition flex items-center gap-1 px-2 py-1 rounded hover:bg-gray-800"
-          >
-            ⚙️ AI Settings
-          </button>
-          <button 
-            onClick={async () => {
-              try {
-                await api.renderSequence([], "export_output.mp4");
-                alert("Export started successfully!");
-              } catch (e) {
-                alert("Export failed: " + e);
-              }
-            }}
-            className="bg-blue-600 hover:bg-blue-700 px-4 py-1 rounded text-sm font-medium transition shadow-lg shadow-blue-900/20"
-          >
-            Export Video
-          </button>
+
+        {/* Resource tabs row */}
+        <div className="h-[34px] flex items-center px-2 gap-1">
+          {topTabs.map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTopTab(tab.id)}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[11px] font-medium transition ${
+                activeTopTab === tab.id
+                  ? "bg-[#1f1f1f] text-white"
+                  : "text-[#999] hover:text-white hover:bg-[#1a1a1a]"
+              }`}
+            >
+              <tab.icon size={13} />
+              {tab.label}
+            </button>
+          ))}
         </div>
       </header>
 
-      {/* Main Work Area */}
+      {/* Main workspace */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar: Tabbed Navigation */}
-        <div className="w-80 border-r border-gray-800 flex flex-col bg-gray-900/50">
-          <div className="flex border-b border-gray-800">
-            {(["media", "effects", "record"] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`flex-1 py-3 text-xs font-bold uppercase tracking-wider transition ${
-                  activeTab === tab 
-                    ? "text-blue-500 border-b-2 border-blue-500 bg-gray-800/50" 
-                    : "text-gray-500 hover:text-gray-300 hover:bg-gray-800/30"
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
+        {/* Left source panel */}
+        <aside
+          className="flex-shrink-0 w-72 bg-[#121212] border-r border-[#222] transition-all duration-200"
+        >
+          {activeTopTab === "media" && <MediaBin onImport={handleImport} />}
+          {activeTopTab === "audio" && <PlaceholderPanel title="Audio" icon={Music} />}
+          {activeTopTab === "titles" && <PlaceholderPanel title="Titles" icon={Type} />}
+          {activeTopTab === "transitions" && <PlaceholderPanel title="Transitions" icon={Wand2} />}
+          {activeTopTab === "effects" && <PlaceholderPanel title="Effects" icon={Sparkles} />}
+          {activeTopTab === "filters" && <PlaceholderPanel title="Filters" icon={Image} />}
+          {activeTopTab === "stickers" && <PlaceholderPanel title="Stickers" icon={Clapperboard} />}
+          {activeTopTab === "templates" && <PlaceholderPanel title="Templates" icon={Layers} />}
+        </aside>
 
-          <div className="flex-1 overflow-hidden relative">
-            {activeTab === "media" && <MediaBin />}
-            {activeTab === "effects" && <EffectsPanel />}
-            {activeTab === "record" && (
-              <RecordingPanel 
-                isRecording={isRecording} 
-                setIsRecording={setIsRecording} 
+        {/* Center preview + timeline */}
+        <div className="flex-1 flex flex-col overflow-hidden bg-[#0a0a0a]">
+          {/* Preview area */}
+          <div className="flex-1 flex flex-col min-h-0">
+            {/* Preview header tabs */}
+            <div className="h-8 bg-[#121212] border-b border-[#222] flex items-center justify-between px-3">
+              <div className="flex items-center h-full">
+                {(["timeline", "source"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setActivePreviewTab(tab)}
+                    className={`h-full px-3 text-[11px] font-medium capitalize transition border-b-2 ${
+                      activePreviewTab === tab
+                        ? "text-white border-[#1a7a4a]"
+                        : "text-[#777] border-transparent hover:text-[#aaa]"
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select className="bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-2 py-0.5 text-[#aaa] focus:outline-none">
+                  <option>Full Quality</option>
+                  <option>1/2</option>
+                  <option>1/4</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Video preview */}
+            <div className="flex-1 relative bg-black">
+              <VideoPreview
+                isPlaying={isPlaying}
+                onTimeUpdate={(time) => {
+                  if (isPlaying) {
+                    setCurrentTime(time);
+                    setPlayheadPosition(time);
+                  }
+                }}
               />
-            )}
-          </div>
-        </div>
 
-        {/* Center: Preview & Timeline */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-black">
-          {/* Preview Window */}
-          <div className="flex-1 relative flex items-center justify-center group bg-grid-pattern">
-            <VideoPreview />
+              {/* Filmora watermark-style overlay for empty state */}
+              <div className="absolute top-3 right-3 text-[10px] text-[#444] font-medium">
+                v0.1.0-alpha
+              </div>
+            </div>
 
-            {/* Playback Controls Overlay */}
-            <div className="absolute bottom-6 flex items-center gap-4 bg-gray-900/90 backdrop-blur-md px-6 py-3 rounded-full border border-gray-700 shadow-2xl">
-              <button className="p-2 hover:text-blue-400 transition text-lg">⏪</button>
-              <button className="p-3 bg-white text-black rounded-full text-xl hover:scale-110 transition active:scale-95">
-                ▶️
-              </button>
-              <button className="p-2 hover:text-blue-400 transition text-lg">⏩</button>
+            {/* Transport bar */}
+            <div className="h-11 bg-[#121212] border-t border-[#222] flex items-center justify-between px-4">
+              <div className="flex items-center gap-3">
+                <TransportControls
+                  isPlaying={isPlaying}
+                  onPlayPause={handlePlayPause}
+                  onStepBack={() => handleStep(-1)}
+                  onStepForward={() => handleStep(1)}
+                  onToggleLoop={() => setIsLooping(!isLooping)}
+                  isLooping={isLooping}
+                />
+              </div>
+
+              <div className="flex items-center gap-4 text-[11px] font-mono text-[#aaa]">
+                <span className="text-white">{formatTime(currentTime)}</span>
+                <span className="text-[#555]">/</span>
+                <span>{formatTime(timeline.duration)}</span>
+              </div>
             </div>
           </div>
 
-          {/* Bottom: Timeline */}
-          <div className="h-2/5 border-t border-gray-800 bg-gray-900/30 backdrop-blur-sm">
-            <Timeline
-              onClipSelect={(id) => console.log("Selected clip:", id)}
+          {/* Timeline area */}
+          <div className="h-[260px] flex-shrink-0 border-t border-[#222]">
+            <FilmoraTimeline
+              onClipSelect={(_id) => {}}
+              onPlayheadDrag={(time) => {
+                setCurrentTime(time);
+              }}
             />
           </div>
         </div>
 
-        {/* Right: AI Director Chat */}
-        <div className="w-96 border-l border-gray-800 bg-gray-900/50">
+        {/* Right AI panel */}
+        <aside
+          className={`flex-shrink-0 bg-[#121212] border-l border-[#222] transition-all duration-200 overflow-hidden ${
+            isAiPanelOpen ? "w-80 opacity-100" : "w-0 opacity-0"
+          }`}
+        >
           <AiChat settings={aiSettings} />
-        </div>
+        </aside>
       </div>
 
       {/* Footer */}
-      <footer className="h-6 bg-gray-900 border-t border-gray-800 flex items-center px-4 justify-between text-[10px] text-gray-500 uppercase tracking-widest">
+      <footer className="h-5 bg-[#0f0f0f] border-t border-[#1a1a1a] flex items-center px-3 justify-between text-[9px] text-[#666]">
         <div className="flex gap-4">
           <span>Ready</span>
           <span>GPU: RTX 4090 (Active)</span>
-          <span>Mem: 4.2GB / 32GB</span>
         </div>
-        <span>v0.1.0-alpha</span>
+        <span>1920x1080 @ 30fps</span>
       </footer>
 
-      <SettingsModal 
-        isOpen={isSettingsOpen} 
-        onClose={() => setIsSettingsOpen(false)} 
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
         settings={aiSettings}
         onSave={(s) => setAiSettings(s)}
       />
@@ -140,120 +339,21 @@ export const App: React.FC = () => {
   );
 };
 
-// Internal Component for Effects
-const EffectsPanel: React.FC = () => {
-  const effects = [
-    { id: "blur", name: "Gaussian Blur", cat: "Correction" },
-    { id: "bright", name: "Brightness/Contrast", cat: "Correction" },
-    { id: "zoom", name: "Ken Burns Zoom", cat: "Animation" },
-    { id: "shake", name: "Camera Shake", cat: "Animation" },
-    { id: "title_1", name: "Modern Lower Third", cat: "Titles" },
-    { id: "title_2", name: "Cinematic Center", cat: "Titles" },
-    { id: "glitch", name: "Digital Glitch", cat: "Stylize" },
-  ];
-
+const PlaceholderPanel: React.FC<{
+  title: string;
+  icon: React.ElementType;
+}> = ({ title, icon: Icon }) => {
   return (
-    <div className="p-4 space-y-6 overflow-y-auto h-full">
-      <div className="space-y-3">
-        <h3 className="text-xs font-bold text-gray-500 uppercase mb-2">Visual Effects</h3>
-        <div className="grid grid-cols-1 gap-2">
-          {effects.map(eff => (
-            <button 
-              key={eff.id} 
-              onClick={() => alert(`Applying ${eff.name} to selected clip...`)}
-              className="text-left p-2 text-sm bg-gray-800 hover:bg-blue-600/30 border border-gray-700 rounded transition group flex justify-between items-center"
-            >
-              <span>{eff.name}</span>
-              <span className="text-[10px] text-gray-500 group-hover:text-blue-400">{eff.cat}</span>
-            </button>
-          ))}
-        </div>
+    <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
+      <div className="p-3 border-b border-[#222]">
+        <h2 className="text-sm font-bold text-[#ddd] flex items-center gap-2">
+          <Icon size={14} />
+          {title}
+        </h2>
       </div>
-    </div>
-  );
-};
-
-// Internal Component for Recording
-const RecordingPanel: React.FC<RecordingPanelProps> = ({ isRecording, setIsRecording }) => {
-  const handleToggleRecording = async () => {
-    if (isRecording) {
-      try {
-        await api.stopRecording();
-        setIsRecording(false);
-        alert("Recording stopped and saved!");
-      } catch (e) {
-        alert("Error stopping recording: " + e);
-      }
-    } else {
-      try {
-        // For now, we use a fixed path for the prototype
-        await api.startRecording("recording_capture.mp4", null, true);
-        setIsRecording(true);
-      } catch (e) {
-        alert("Error starting recording: " + e);
-      }
-    }
-  };
-
-  return (
-    <div className="p-4 space-y-6 overflow-y-auto h-full">
-      <div className="space-y-4">
-        <h3 className="text-xs font-bold text-gray-500 uppercase">Capture Settings</h3>
-        
-        <div className="space-y-3">
-          <div className="flex items-center justify-between p-3 bg-gray-800 rounded border border-gray-700">
-            <div className="flex flex-col">
-              <span className="text-sm font-medium">Screen Capture</span>
-              <span className="text-[10px] text-gray-500">Record entire desktop</span>
-            </div>
-            <input type="checkbox" className="w-4 h-4 accent-blue-600" defaultChecked />
-          </div>
-
-          <div className="flex items-center justify-between p-3 bg-gray-800 rounded border border-gray-700">
-            <div className="flex flex-col">
-              <span className="text-sm font-medium">Microphone</span>
-              <span className="text-[10px] text-gray-500">Input: Default Device</span>
-            </div>
-            <input type="checkbox" className="w-4 h-4 accent-blue-600" defaultChecked />
-          </div>
-
-          <div className="flex items-center justify-between p-3 bg-gray-800 rounded border border-gray-700">
-            <div className="flex flex-col">
-              <span className="text-sm font-medium">System Audio</span>
-              <span className="text-[10px] text-gray-500">Loopback capture</span>
-            </div>
-            <input type="checkbox" className="w-4 h-4 accent-blue-600" />
-          </div>
-        </div>
-
-        <div className="pt-4 space-y-2">
-          <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Capture Area</label>
-          <div className="grid grid-cols-2 gap-2">
-            <button className="p-2 text-xs bg-gray-700 hover:bg-gray-600 rounded">Full Screen</button>
-            <button className="p-2 text-xs bg-gray-700 hover:bg-gray-600 rounded">Custom Region</button>
-          </div>
-        </div>
-
-        <button 
-          onClick={handleToggleRecording}
-          className={`w-full py-3 rounded-lg font-bold transition shadow-lg flex items-center justify-center gap-2 ${
-            isRecording 
-              ? "bg-gray-700 hover:bg-gray-600 text-white" 
-              : "bg-red-600 hover:bg-red-700 text-white shadow-red-900/20"
-          }`}
-        >
-          {isRecording ? (
-            <>
-              <div className="w-3 h-3 bg-white rounded-sm animate-pulse" />
-              STOP RECORDING
-            </>
-          ) : (
-            <>
-              <div className="w-3 h-3 bg-white rounded-full animate-pulse" />
-              START RECORDING
-            </>
-          )}
-        </button>
+      <div className="flex-1 flex flex-col items-center justify-center text-[#555] p-6">
+        <Icon size={32} className="mb-3 opacity-30" />
+        <p className="text-xs text-center">{title} library coming soon</p>
       </div>
     </div>
   );

@@ -1,10 +1,18 @@
 import type React from "react";
-import { useState } from "react";
-import { ProjectState, type MediaAsset } from "../types/project";
-import { fetchMediaMetadata } from "../services/api";
+import { useState, useRef } from "react";
+import { type MediaAsset } from "../types/project";
+import { api } from "../services/api";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen } from "lucide-react";
 
-export const MediaBin: React.FC = () => {
+interface MediaBinProps {
+  onImport?: (assets: MediaAsset[]) => void;
+}
+
+export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [search, setSearch] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileImport = async (
     event: React.ChangeEvent<HTMLInputElement>,
@@ -14,26 +22,91 @@ export const MediaBin: React.FC = () => {
 
     const newAssets: MediaAsset[] = [];
     for (const file of Array.from(files)) {
-      // In a real Tauri app, we'd use the dialog plugin to get absolute paths
       const path = file.name;
       try {
-        const metadata = await fetchMediaMetadata(path);
-        newAssets.push({
+        const metadata = await api.fetchMediaMetadata(path);
+        const type = file.type.startsWith("video")
+          ? "video"
+          : file.type.startsWith("audio")
+          ? "audio"
+          : "image";
+
+        const asset: MediaAsset = {
           id: Math.random().toString(36).substr(2, 9),
           path,
           name: file.name,
           duration: metadata.format?.duration || 0,
-          type: "video",
+          type,
           resolution: {
             width: metadata.streams?.[0]?.width || 0,
             height: metadata.streams?.[0]?.height || 0,
           },
-        });
+        };
+        newAssets.push(asset);
       } catch (e) {
         console.error(`Failed to load ${file.name}`, e);
       }
     }
-    setAssets([...assets, ...newAssets]);
+
+    addAssets(newAssets);
+  };
+
+  const handleTauriImport = async () => {
+    try {
+      const selected = await open({
+        multiple: true,
+        filters: [
+          { name: "Media", extensions: ["mp4", "mov", "avi", "mkv", "mp3", "wav", "aac", "png", "jpg", "jpeg"] },
+          { name: "All files", extensions: ["*"] },
+        ],
+      });
+
+      if (!selected || (Array.isArray(selected) && selected.length === 0)) return;
+
+      const paths = Array.isArray(selected) ? selected : [selected];
+      const newAssets: MediaAsset[] = [];
+
+      for (const path of paths) {
+        try {
+          const metadata = await api.fetchMediaMetadata(path);
+          const ext = path.split(".").pop()?.toLowerCase() || "";
+          const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
+            ? "video"
+            : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
+            ? "audio"
+            : "image";
+
+          const name = path.split(/[\\/]/).pop() || path;
+
+          const asset: MediaAsset = {
+            id: Math.random().toString(36).substr(2, 9),
+            path,
+            name,
+            duration: metadata.format?.duration || 0,
+            type,
+            resolution: {
+              width: metadata.streams?.[0]?.width || 0,
+              height: metadata.streams?.[0]?.height || 0,
+            },
+          };
+          newAssets.push(asset);
+        } catch (e) {
+          console.error(`Failed to load ${path}`, e);
+        }
+      }
+
+      addAssets(newAssets);
+    } catch (e) {
+      console.error("Tauri dialog not available, falling back to file input", e);
+      fileInputRef.current?.click();
+    }
+  };
+
+  const addAssets = (newAssets: MediaAsset[]) => {
+    if (newAssets.length > 0) {
+      setAssets((prev) => [...prev, ...newAssets]);
+      onImport?.(newAssets);
+    }
   };
 
   const handleDragStart = (e: React.DragEvent, assetId: string) => {
@@ -41,39 +114,134 @@ export const MediaBin: React.FC = () => {
     e.dataTransfer.effectAllowed = "copy";
   };
 
+  const filteredAssets = assets.filter((a) =>
+    a.name.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  const getIcon = (type: string) => {
+    switch (type) {
+      case "video":
+        return <Film size={14} className="text-blue-400" />;
+      case "audio":
+        return <Music size={14} className="text-green-400" />;
+      case "image":
+        return <ImageIcon size={14} className="text-purple-400" />;
+      default:
+        return <Film size={14} className="text-blue-400" />;
+    }
+  };
+
   return (
-    <div className="p-4 bg-gray-900 text-white h-full overflow-y-auto">
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-bold">Media Bin</h2>
-        <label className="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded cursor-pointer text-sm transition">
-          Import Media
+    <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
+      {/* Header */}
+      <div className="p-3 border-b border-[#222]">
+        <h2 className="text-sm font-bold text-[#ddd] mb-3">Project Media</h2>
+
+        <div className="flex gap-2 mb-3">
+          <button
+            onClick={handleTauriImport}
+            className="flex-1 bg-[#f0f0f0] hover:bg-white text-black text-xs font-semibold py-1.5 px-3 rounded cursor-pointer flex items-center justify-center gap-1.5 transition"
+          >
+            <Plus size={14} />
+            Import
+          </button>
           <input
+            ref={fileInputRef}
             type="file"
             multiple
+            accept="video/*,audio/*,image/*"
             className="hidden"
             onChange={handleFileImport}
           />
-        </label>
+          <button className="bg-[#cc3333] hover:bg-[#dd4444] text-white text-xs font-semibold py-1.5 px-3 rounded flex items-center gap-1.5 transition"
+          title="Record">
+            <FolderOpen size={14} />
+            Rec
+          </button>
+        </div>
+
+        <div className="relative">
+          <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-[#666]" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search media"
+            className="w-full bg-[#0a0a0a] border border-[#2a2a2a] rounded pl-7 pr-2 py-1.5 text-xs text-white placeholder:text-[#555] focus:outline-none focus:border-[#3a7a9a]"
+          />
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-4">
-        {assets.map((asset) => (
-          <div
-            key={asset.id}
-            draggable
-            onDragStart={(e) => handleDragStart(e, asset.id)}
-            className="bg-gray-800 p-2 rounded border border-gray-700 hover:border-blue-500 transition cursor-grab active:cursor-grabbing"
+
+      {/* Media list */}
+      <div className="flex-1 overflow-y-auto p-3">
+        {assets.length === 0 ? (
+          <button
+            onClick={handleTauriImport}
+            className="flex flex-col items-center justify-center gap-3 p-6 border-2 border-dashed border-[#333] rounded-lg cursor-pointer hover:border-[#1a7a4a] hover:bg-[#1a1a1a] transition w-full"
           >
-            <div className="aspect-video bg-black mb-2 rounded flex items-center justify-center text-xs text-gray-500">
-              {asset.type === "video" ? "🎥 Video" : "🎵 Audio"}
+            <div className="w-10 h-10 rounded-full bg-[#1f1f1f] flex items-center justify-center">
+              <Plus size={20} className="text-[#666]" />
             </div>
-            <div className="text-sm truncate font-medium">{asset.name}</div>
-            <div className="text-xs text-gray-400">
-              {asset.duration.toFixed(2)}s | {asset.resolution?.width}x
-              {asset.resolution?.height}
+            <div className="text-center">
+              <p className="text-xs font-medium text-[#aaa]">Import Media</p>
+              <p className="text-[10px] text-[#666] mt-0.5">Click to browse files</p>
             </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="video/*,audio/*,image/*"
+              className="hidden"
+              onChange={handleFileImport}
+            />
+          </button>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            {filteredAssets.map((asset) => (
+              <div
+                key={asset.id}
+                draggable
+                onDragStart={(e) => handleDragStart(e, asset.id)}
+                className="group bg-[#1a1a1a] rounded border border-[#2a2a2a] hover:border-[#3a7a9a] transition cursor-grab active:cursor-grabbing overflow-hidden"
+              >
+                <div className="aspect-video bg-[#0d0d0d] relative flex items-center justify-center">
+                  {asset.type === "video" && asset.duration > 0 ? (
+                    <div className="absolute inset-0 flex">
+                      {Array.from({ length: 3 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="flex-1 border-r border-[#111] bg-gradient-to-b from-[#1a3a5a] to-[#0f1f2f]"
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[#555]">{getIcon(asset.type)}</div>
+                  )}
+
+                  <div className="absolute top-1 right-1 bg-black/60 text-[9px] text-white px-1 py-0.5 rounded">
+                    {asset.duration > 0 ? formatDuration(asset.duration) : "--:--"}
+                  </div>
+                </div>
+                <div className="p-2">
+                  <p className="text-[10px] font-medium text-[#ccc] truncate">{asset.name}</p>
+                  <p className="text-[9px] text-[#666] mt-0.5">
+                    {asset.resolution?.width > 0
+                      ? `${asset.resolution.width}x${asset.resolution.height}`
+                      : asset.type.toUpperCase()}
+                  </p>
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
     </div>
   );
 };
+
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  const frames = Math.floor((seconds % 1) * 30);
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
+}

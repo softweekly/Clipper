@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export interface RenderSegment {
+  path: string;
+  offset: number;
+  duration: number;
+}
+
 export const api = {
   // AI Director API
   async chatWithAi(model: string, prompt: string): Promise<string> {
@@ -21,6 +27,29 @@ export const api = {
 
   async renderSequence(inputPaths: string[], outputPath: string): Promise<void> {
     return await invoke("render_sequence", { inputPaths, outputPath });
+  },
+
+  async exportTimeline(
+    segments: RenderSegment[],
+    outputPath: string,
+    resolution: { width: number; height: number; fps: number },
+  ): Promise<void> {
+    return await invoke("export_timeline", {
+      segments,
+      outputPath,
+      width: resolution.width,
+      height: resolution.height,
+      fps: resolution.fps,
+    });
+  },
+
+  async extractThumbnails(
+    inputPath: string,
+    outputDir: string,
+    duration: number,
+    count: number,
+  ): Promise<string[]> {
+    return await invoke("extract_thumbnails", { inputPath, outputDir, duration, count });
   },
 
   // Recording API

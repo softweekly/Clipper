@@ -34,3 +34,11 @@ yarn-error.log*
 *.mov
 *.avi
 *.mkv
+
+# Tauri generated schemas
+src-tauri/gen/
+
+# App backup and reference images
+App_backup.txt
+Filmora-15-Trimming.jpg
+

@@ -9,9 +9,14 @@ interface ProjectStore extends ProjectState {
   moveClip: (clipId: string, newStartTime: number) => void;
   updateClipDuration: (clipId: string, newDuration: number) => void;
   removeClip: (clipId: string) => void;
-  setPlayheadPosition: (time: number) => void;
+  setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
   playheadPosition: number;
 }
+
+const computeDuration = (tracks: { clips: { startTime: number; duration: number }[] }[]) => {
+  const allClips = tracks.flatMap((t) => t.clips);
+  return Math.max(0, ...allClips.map((c) => c.startTime + c.duration));
+};
 
 export const useProjectStore = create<ProjectStore>((set) => ({
   id: "project-1",
@@ -26,6 +31,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     duration: 0,
   },
   mediaBin: [],
+  captions: [],
   playheadPosition: 0,
 
   setProjectName: (name) => set({ name }),
@@ -49,15 +55,12 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         return track;
       });
 
-      // Update total timeline duration
-      const allClips = newTracks.flatMap((t) => t.clips);
-      const maxEnd = Math.max(
-        0,
-        ...allClips.map((c) => c.startTime + c.duration),
-      );
-
       return {
-        timeline: { ...state.timeline, tracks: newTracks, duration: maxEnd },
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
       };
     }),
 
@@ -71,7 +74,13 @@ export const useProjectStore = create<ProjectStore>((set) => ({
             : clip,
         ),
       }));
-      return { timeline: { ...state.timeline, tracks: newTracks } };
+      return {
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
+      };
     }),
 
   updateClipDuration: (clipId, newDuration) =>
@@ -84,7 +93,13 @@ export const useProjectStore = create<ProjectStore>((set) => ({
             : clip,
         ),
       }));
-      return { timeline: { ...state.timeline, tracks: newTracks } };
+      return {
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
+      };
     }),
 
   removeClip: (clipId) =>
@@ -93,8 +108,18 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...track,
         clips: track.clips.filter((c) => c.id !== clipId),
       }));
-      return { timeline: { ...state.timeline, tracks: newTracks } };
+      return {
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
+      };
     }),
 
-  setPlayheadPosition: (time) => set({ playheadPosition: time }),
+  setPlayheadPosition: (time) =>
+    set((state) => ({
+      playheadPosition:
+        typeof time === "function" ? time(state.playheadPosition) : time,
+    })),
 }));

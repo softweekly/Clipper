@@ -7,11 +7,11 @@ mod project_manager;
 mod mcp_commands;
 mod ollama_client;
 
-use media_engine::MediaEngine;
+use media_engine::{MediaEngine, RenderSegment};
 use project_manager::{ProjectManager, RecordingArea};
 use ollama_client::OllamaClient;
 use std::path::Path;
-use tauri::{command, State, Manager};
+use tauri::{command, State};
 use serde_json::Value;
 
 #[command]
@@ -32,8 +32,43 @@ async fn trim_media(input_path: String, output_path: String, start: f64, duratio
 }
 
 #[command]
+async fn export_timeline(
+    segments: Vec<RenderSegment>,
+    output_path: String,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Result<(), String> {
+    MediaEngine::render_timeline(
+        &segments,
+        Path::new(&output_path),
+        (width, height),
+        fps,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[command]
+async fn extract_thumbnails(
+    input_path: String,
+    output_dir: String,
+    duration: f64,
+    count: usize,
+) -> Result<Vec<String>, String> {
+    let paths = MediaEngine::extract_filmstrip(
+        Path::new(&input_path),
+        Path::new(&output_dir),
+        duration,
+        count,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
+}
+
+#[command]
 async fn render_sequence(input_paths: Vec<String>, output_path: String) -> Result<(), String> {
-    let paths: Vec<&Path> = input_paths.iter().map(|s| Path::new(s)).collect();
+    let paths: Vec<&Path> = input_paths.iter().map(Path::new).collect();
     MediaEngine::render_sequence(&paths, Path::new(&output_path))
         .map_err(|e| e.to_string())
 }
@@ -68,6 +103,7 @@ async fn chat_with_ai(
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(MediaEngine)
         .manage(ProjectManager::new())
         .manage(OllamaClient::new("http://10.0.0.252:11434".to_string()))
@@ -75,6 +111,8 @@ fn main() {
             get_media_metadata,
             trim_media,
             render_sequence,
+            export_timeline,
+            extract_thumbnails,
             start_recording,
             stop_recording,
             chat_with_ai

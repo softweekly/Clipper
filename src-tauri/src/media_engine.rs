@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,6 +20,11 @@ impl MediaEngine {
             .output()
             .map_err(|e| format!("ffprobe failed: {}", e))?;
 
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("ffprobe error: {}", stderr));
+        }
+
         let stdout = String::from_utf8_lossy(&output.stdout);
         serde_json::from_str(&stdout).map_err(|e| format!("JSON parse error: {}", e))
     }
@@ -26,6 +32,7 @@ impl MediaEngine {
     pub fn trim_clip(input: &Path, output: &Path, start: f64, duration: f64) -> Result<(), String> {
         let output = Command::new("ffmpeg")
             .args([
+                "-y",
                 "-ss",
                 &start.to_string(),
                 "-i",
@@ -46,40 +53,183 @@ impl MediaEngine {
         }
     }
 
-    pub fn render_sequence(inputs: &[&Path], output: &Path) -> Result<(), String> {
-        // Simplified sequence render using filter_complex concat
-        let mut filter_complex = String::new();
-        let mut inputs_args = Vec::new();
-
-        for (i, path) in inputs.iter().enumerate() {
-            inputs_args.push("-i");
-            inputs_args.push(path.to_str().ok_or("Invalid path")?);
-            filter_complex.push_str(&format!("[{0}:v][{0}:a]", i));
+    /// Render a timeline composed of segments with optional offsets (in-point).
+    /// Each segment is rendered to a temp file, then concatenated.
+    pub fn render_timeline(
+        segments: &[RenderSegment],
+        output: &Path,
+        resolution: (u32, u32),
+        fps: u32,
+    ) -> Result<(), String> {
+        if segments.is_empty() {
+            return Err("No segments to render".to_string());
         }
 
-        filter_complex.push_str(&format!("concat=n={}:v=1:a=1[outv][outa]", inputs.len()));
+        let temp_dir = std::env::temp_dir().join(format!("clipper-render-{}", uuid()));
+        std::fs::create_dir_all(&temp_dir).map_err(|e| format!("temp dir: {}", e))?;
 
-        let mut cmd = Command::new("ffmpeg");
-        cmd.args(&inputs_args);
-        cmd.args([
-            "-filter_complex",
-            &filter_complex,
-            "-map",
-            "[outv]",
-            "-map",
-            "[outa]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            output.to_str().ok_or("Invalid output path")?,
-        ]);
+        let mut segment_files: Vec<PathBuf> = Vec::new();
 
-        let output = cmd.output().map_err(|e| format!("ffmpeg failed: {}", e))?;
-        if output.status.success() {
+        for (idx, seg) in segments.iter().enumerate() {
+            let segment_output = temp_dir.join(format!("seg_{}.mp4", idx));
+            MediaEngine::trim_clip(
+                Path::new(&seg.path),
+                &segment_output,
+                seg.offset,
+                seg.duration,
+            )?;
+            segment_files.push(segment_output);
+        }
+
+        // Build concat demuxer list
+        let list_path = temp_dir.join("concat_list.txt");
+        let list_content: String = segment_files
+            .iter()
+            .map(|p| format!("file '{}'\n", p.to_str().unwrap_or("")))
+            .collect();
+        std::fs::write(&list_path, list_content).map_err(|e| format!("concat list: {}", e))?;
+
+        // Final concat with re-encode to ensure consistent parameters
+        let output_status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                list_path.to_str().ok_or("Invalid list path")?,
+                "-vf",
+                &format!(
+                    "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                    resolution.0, resolution.1, resolution.0, resolution.1
+                ),
+                "-r",
+                &fps.to_string(),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                output.to_str().ok_or("Invalid output path")?,
+            ])
+            .output()
+            .map_err(|e| format!("ffmpeg failed: {}", e))?;
+
+        // Best-effort cleanup
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        if output_status.status.success() {
             Ok(())
         } else {
-            Err(String::from_utf8_lossy(&output.stderr).to_string())
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// Extract a single thumbnail/frame from a video at the given time.
+    pub fn extract_thumbnail(input: &Path, output: &Path, time: f64) -> Result<(), String> {
+        let output_status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-ss",
+                &time.to_string(),
+                "-i",
+                input.to_str().ok_or("Invalid input path")?,
+                "-frames:v",
+                "1",
+                "-q:v",
+                "2",
+                output.to_str().ok_or("Invalid output path")?,
+            ])
+            .output()
+            .map_err(|e| format!("ffmpeg failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// Extract a set of thumbnails across the duration of a clip for the timeline filmstrip.
+    pub fn extract_filmstrip(
+        input: &Path,
+        output_dir: &Path,
+        duration: f64,
+        count: usize,
+    ) -> Result<Vec<PathBuf>, String> {
+        std::fs::create_dir_all(output_dir).map_err(|e| format!("output dir: {}", e))?;
+        let mut paths = Vec::new();
+
+        for i in 0..count {
+            let time = if count <= 1 {
+                0.0
+            } else {
+                duration * i as f64 / (count - 1) as f64
+            };
+            let out = output_dir.join(format!("thumb_{}.jpg", i));
+            MediaEngine::extract_thumbnail(input, &out, time)?;
+            paths.push(out);
+        }
+
+        Ok(paths)
+    }
+
+    pub fn render_sequence(inputs: &[&Path], output: &Path) -> Result<(), String> {
+        // Fallback simple concat for direct AI tool calls.
+        if inputs.is_empty() {
+            return Err("No inputs provided".to_string());
+        }
+
+        let temp_dir = std::env::temp_dir().join(format!("clipper-render-{}", uuid()));
+        std::fs::create_dir_all(&temp_dir).map_err(|e| format!("temp dir: {}", e))?;
+
+        let list_path = temp_dir.join("concat_list.txt");
+        let list_content: String = inputs
+            .iter()
+            .map(|p| format!("file '{}'\n", p.to_str().unwrap_or("")))
+            .collect();
+        std::fs::write(&list_path, list_content).map_err(|e| format!("concat list: {}", e))?;
+
+        let output_status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                list_path.to_str().ok_or("Invalid list path")?,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                output.to_str().ok_or("Invalid output path")?,
+            ])
+            .output()
+            .map_err(|e| format!("ffmpeg failed: {}", e))?;
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
         }
     }
 
@@ -87,27 +237,24 @@ impl MediaEngine {
         &self,
         output: &Path,
         crop: Option<crate::project_manager::RecordingArea>,
-        record_mic: bool,
+        _record_mic: bool,
     ) -> Result<(), String> {
-        // In a real implementation, this would spawn a background process
-        // For this prototype, we'll simulate the FFmpeg call structure
-        let mut args = vec!["-f", "gdigrab"];
+        // Recording is a prototype stub; in a real implementation spawn a persistent ffmpeg process.
+        let mut args: Vec<String> = vec!["-f".to_string(), "gdigrab".to_string()];
 
         if let Some(area) = crop {
-            args.push("-offset_x");
-            args.push(&area.x.to_string());
-            args.push("-offset_y");
-            args.push(&area.y.to_string());
-            args.push("-video_size");
-            args.push(&format!("{}x{}", area.width, area.height));
+            args.push("-offset_x".to_string());
+            args.push(area.x.to_string());
+            args.push("-offset_y".to_string());
+            args.push(area.y.to_string());
+            args.push("-video_size".to_string());
+            args.push(format!("{}x{}", area.width, area.height));
         } else {
-            args.push("-i");
-            args.push("desktop");
+            args.push("-i".to_string());
+            args.push("desktop".to_string());
         }
 
-        // Audio handling would go here (dshow etc)
-
-        println!("Starting recording to {:?}", output);
+        println!("Starting recording to {:?} with args {:?}", output, args);
         Ok(())
     }
 
@@ -115,4 +262,20 @@ impl MediaEngine {
         println!("Stopping recording...");
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenderSegment {
+    pub path: String,
+    pub offset: f64,
+    pub duration: f64,
+}
+
+fn uuid() -> String {
+    // Simple random id for temp directories. Not cryptographically secure but fine for temp dirs.
+    let mut bytes = [0u8; 8];
+    for b in &mut bytes {
+        *b = rand::random();
+    }
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }

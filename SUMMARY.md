@@ -2,7 +2,7 @@
 
 ## 🌟 Overview
 
-**Clipper** is a high-performance, open-source Non-Linear Editor (NLE) designed to provide a professional video editing experience. It combines a modern, responsive frontend with a powerful Rust-based media engine, integrating AI-driven automation via the Model Context Protocol (MCP).
+**Clipper** is an early-stage, open-source Non-Linear Editor (NLE) inspired by Wondershare Filmora. It combines a modern React/TypeScript/Tailwind frontend, a Tauri + Rust native backend, and FFmpeg-based media processing. AI-driven automation is planned via the Model Context Protocol (MCP) and a local Ollama server.
 
 ## 🛠️ Technical Architecture
 
@@ -11,38 +11,50 @@
 - **Framework**: React + TypeScript + Tailwind CSS.
 - **Host**: Tauri (for native OS integration and performance).
 - **State Management**: Zustand (centralized store for project state, timeline, and playhead).
-- **Interface**:
-  - **Media Bin**: Asset management with automated metadata extraction.
-  - **Timeline**: Multi-track, interactive workspace supporting spatial drag-and-drop and precision trimming.
-  - **Preview Player**: Frame-accurate synchronization between the timeline and video playback.
+- **Interface** (Filmora 15-inspired layout):
+  - **Top bar**: menu, resource tabs, AI Director toggle, settings, green Export button.
+  - **Media Bin**: native file dialog import, thumbnail grid, search, drag-and-drop.
+  - **Timeline**: full-width multi-track workspace with filmstrip clips, time ruler, playhead, trim handles, and icon toolbar.
+  - **Preview Player**: frame-accurate sync between timeline playhead and video playback.
 
 ### 2. The Backend (Engine)
 
-- **Core**: Rust.
-- **Media Processing**: FFmpeg (via CLI/Wrapper) for decoding, encoding, and trimming.
-- **AI Suite**:
+- **Core**: Rust (Tauri commands).
+- **Media Processing**: FFmpeg CLI for metadata, trimming, thumbnail extraction, and export.
+- **Export**: renders each timeline clip segment and concatenates them with consistent resolution/fps.
+- **AI Suite** (planned):
   - **Speech-to-Text**: OpenAI Whisper integration for automatic captioning.
-  - **Vision**: Mediapipe/ONNX integration for human subject segmentation (background removal).
-- **Project Management**: Thread-safe server-side state management for project persistence.
+  - **Vision**: Mediapipe/ONNX integration for human subject segmentation.
 
 ### 3. The AI Director (MCP Server)
 
-OpenFilmora implements the **Model Context Protocol (MCP)**, transforming the editor into a tool that can be driven by an LLM.
+- **Current**: Ollama chat with JSON tool-call parsing for metadata, trim, render, and recording commands.
+- **Planned**: true MCP server exposing `add_asset`, `add_clip`, `generate_captions`, and `export_video`.
 
-- **Agentic Tools**: Exposed commands for `add_asset`, `add_clip`, `generate_captions`, and `export_video`.
-- **Workflow**: Enables a "Prompt-to-Video" pipeline where an AI agent can assemble a full project and render the final output autonomously.
+## ✅ Key Features Implemented
 
-## 🚀 Key Features Implemented
+- [x] Filmora-style UI with global tabs, left source panel, preview, and full-width timeline.
+- [x] Native file dialog import with real absolute paths.
+- [x] Interactive Timeline: drag-and-drop clips, move, trim start/end, playhead scrub.
+- [x] Sync-Preview: playhead drives video seek; video time updates playhead during playback.
+- [x] Transport controls: play/pause, frame step, loop.
+- [x] Export: renders all timeline clips to a single MP4 via FFmpeg.
+- [x] Jest unit tests for project store timeline math and playhead state.
 
-- [x] **Professional Media Bin**: Automatic resolution and duration detection.
-- [x] **Interactive Timeline**: Drag-and-drop clips, trim start/end, and slide repositioning.
-- [x] **Sync-Preview**: Bi-directional synchronization between playhead and video frames.
-- [x] **AI Captions**: Automated transcription and timeline alignment.
-- [x] **AI Background Removal**: Mask-based human segmentation.
-- [x] **Hardware Export**: High-speed rendering via FFmpeg.
+## 📋 Still in Progress / Planned
+
+- [ ] Real clip thumbnails via FFmpeg frame extraction.
+- [ ] Real audio waveforms.
+- [ ] Effects/filter graph.
+- [ ] Whisper transcription and auto-captions.
+- [ ] MediaPipe/ONNX background removal.
+- [ ] Project save/load and undo/redo.
+- [ ] Proxy media and hardware-accelerated encoding.
+- [ ] Screen/audio recording implementation.
+- [ ] Full MCP server registration.
 
 ## 📦 Tech Stack Summary
 
 - **Languages**: TypeScript, Rust.
-- **Tooling**: Tauri, FFmpeg, ONNX Runtime, Zustand, React.
-- **Protocol**: MCP (Model Context Protocol).
+- **Tooling**: Tauri, FFmpeg, Zustand, React, Tailwind CSS, Jest.
+- **Protocol**: MCP (planned).

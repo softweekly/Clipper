@@ -20,23 +20,39 @@ This document outlines the testing strategy and verification procedures for **Cl
   ./Clipper/scripts/smoke_test.sh
   ```
 
-### 2. Core Logic Unit Tests
+### 2. Frontend Unit Tests
 
 **Goal:** Ensure the mathematical and structural integrity of the project state.
 
-- **Tool**: Rust's built-in test runner (`cargo test`).
+- **Tool**: Jest + ts-jest + jsdom
 - **What it checks**:
   - **Timeline Math**: Verifies that adding/moving clips updates the project duration correctly.
   - **Boundary Checks**: Ensures clips cannot have negative start times or zero duration.
-  - **State Persistence**: Confirms that assets are correctly registered in the `ProjectManager`.
+  - **Playhead State**: Confirms functional updates of the playhead position.
+- **How to run**:
+
+  ```bash
+  cd Clipper
+  npm test
+  ```
+
+### 3. Rust Backend Tests
+
+**Goal:** Ensure the Rust backend compiles and passes basic checks.
+
+- **Tool**: `cargo test` / `cargo clippy`
+- **What it checks**:
+  - FFI command registration compiles correctly.
+  - No critical clippy errors.
 - **How to run**:
 
   ```bash
   cd Clipper/src-tauri
   cargo test
+  cargo clippy --all-targets --all-features
   ```
 
-### 3. AI Integration & MCP Tests
+### 4. AI Integration & MCP Tests
 
 **Goal:** Verify that the AI Director can successfully communicate with the media engine.
 
@@ -46,7 +62,7 @@ This document outlines the testing strategy and verification procedures for **Cl
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
   - **Semantic Accuracy**: Confirms that `mcp_semantic_cut` correctly identifies keywords in transcripts.
 
-### 4. End-to-End (E2E) Manual Verification
+### 5. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 

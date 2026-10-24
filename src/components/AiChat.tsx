@@ -32,8 +32,48 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
     setIsLoading(true);
 
     try {
-      // Call the new backend command via our api service
-      const response = await api.chatWithAi(settings.model, input);
+      let response = await api.chatWithAi(settings.model, input);
+      
+      // Check for tool calls in the response
+      const jsonMatch = response.match(/```json\n([\s\S]*?)\n```/);
+      if (jsonMatch && jsonMatch[1]) {
+        try {
+          const toolCall = JSON.parse(jsonMatch[1]);
+          const { tool, args } = toolCall;
+          
+          console.log(`AI Director calling tool: ${tool}`, args);
+          
+          let result;
+          switch (tool) {
+            case "get_media_metadata":
+              result = await api.getMetadata(args.path);
+              break;
+            case "trim_media":
+              result = await api.trimMedia(args.input_path, args.output_path, args.start, args.duration);
+              break;
+            case "render_sequence":
+              result = await api.renderSequence(args.input_paths, args.output_path);
+              break;
+            case "start_recording":
+              result = await api.startRecording(args.output_path, args.crop, args.record_mic);
+              break;
+            case "stop_recording":
+              result = await api.stopRecording();
+              break;
+            default:
+              result = `Unknown tool: ${tool}`;
+          }
+          
+          // Feed the result back to the AI for a final confirmation
+          const followUpPrompt = `Tool ${tool} returned: ${JSON.stringify(result)}. Now confirm the action to the user.`;
+          const finalResponse = await api.chatWithAi(settings.model, followUpPrompt);
+          response = `${response}\n\n${finalResponse}`;
+        } catch (e) {
+          console.error("Tool execution failed", e);
+          response += `\n\n(Tool execution failed: ${e})`;
+        }
+      }
+
       setMessages((prev) => [...prev, { role: "ai" as const, text: response }]);
     } catch (error) {
       setMessages((prev) => [
