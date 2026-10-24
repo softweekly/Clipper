@@ -1,0 +1,246 @@
+# Clipper Development Progress
+
+> Last updated: after commit `874a014`
+> Project: Clipper — a Filmora 15-inspired AI video editor (NLE)
+> Stack: React + TypeScript + Tailwind CSS, Tauri, Rust, FFmpeg
+
+---
+
+## 🎯 Project Goal
+
+Build a desktop non-linear video editor that closely resembles the look and workflow of Wondershare Filmora 15, with real media import/export, timeline playback, AI-assisted editing, and extensible tool integration via MCP.
+
+---
+
+## ✅ Completed Features
+
+### UI / UX
+
+- [x] Filmora 15-style layout
+  - Global top bar with menu, resource tabs, AI Director toggle, settings, green Export button
+  - Left **Project Media** panel with native import, search, thumbnail grid
+  - Center preview area with Timeline/Source tabs, large video preview, transport controls
+  - Full-width bottom timeline with icon toolbar, time ruler, red diamond playhead, track headers, filmstrip clips, trim handles
+- [x] Dark theme using Tailwind CSS
+- [x] Drag-and-drop clips between media bin and timeline tracks
+- [x] Transport controls: play/pause, frame step forward/backward, loop toggle
+- [x] Keyboard shortcuts: `Ctrl+Z` undo, `Ctrl+Y` redo, `Space` play/pause
+- [x] Recent projects dropdown in the top bar
+
+### Media Engine
+
+- [x] Native Tauri file dialog import returning absolute file paths
+- [x] `ffprobe`-based metadata extraction (duration, resolution, streams)
+- [x] Real clip thumbnails via FFmpeg frame extraction (`extract_thumbnails` / `extract_filmstrip`)
+- [x] Video preview using Tauri `convertFileSrc` for local file playback
+- [x] Sync preview: playhead drives video seek and video time updates playhead
+
+### Timeline Editing
+
+- [x] Multi-track timeline model (video, audio, caption tracks)
+- [x] Add, move, and trim clips
+- [x] Split clip at playhead
+- [x] Delete clip under playhead
+- [x] Clip effects applied in preview and export
+- [x] Undo/redo history with bounded stack (max 50 states)
+- [x] Timeline duration auto-recalculation on every edit
+
+### Effects
+
+- [x] Effects panel with 8 color/filter controls
+  - blur, brightness, contrast, saturation, hue, grayscale, sepia, invert
+- [x] CSS filter preview in `VideoPreview`
+- [x] FFmpeg filter string translation during export
+
+### Audio
+
+- [x] Real audio waveform extraction via FFmpeg PCM decode
+- [x] Canvas-based waveform rendering on audio tracks
+- [x] Waveform caching service
+
+### Captions
+
+- [x] AI caption generation via local Whisper CLI
+- [x] Automatic `ggml-tiny.bin` model download with MD5 verification
+- [x] Caption segments stored in project state
+- [x] Caption track in timeline
+- [x] Caption overlay in video preview
+- [x] SRT burn-in during export via FFmpeg `subtitles` filter
+
+### Transitions
+
+- [x] Transition type model: `dissolve`, `fade_to_black`, `fade_from_black`, `wipe_right`
+- [x] Timeline transition handles between adjacent clips
+- [x] Transition-aware export segmentation
+- [x] FFmpeg `xfade` + `acrossfade` rendering
+
+### Export
+
+- [x] Full timeline export to MP4
+- [x] Per-segment rendering + concat demuxer
+- [x] Consistent resolution, frame rate, and pixel format
+- [x] Hardware encoder auto-detection (NVENC / AMF / QuickSync) with libx264 fallback
+- [x] SRT caption burn-in
+- [x] Transition rendering
+
+### Recording
+
+- [x] Screen recording via `ffmpeg -f gdigrab`
+- [x] Optional microphone capture
+- [x] Graceful stop via stdin `q`
+
+### Project Management
+
+- [x] Project save/load via Tauri dialog
+- [x] `.clipper` project file format (JSON)
+- [x] Recent projects list in localStorage
+- [x] 60-second autosave when project has content
+
+### AI / MCP
+
+- [x] AI Director chat panel using local Ollama
+- [x] Ollama system prompt with project-context tools
+- [x] In-app `mcp_invoke_tool` Tauri command for `add_asset`, `add_clip`, `export_video`
+- [x] Standalone stdio MCP server binary (`mcp_server`)
+  - JSON-RPC transport
+  - Implements `initialize`, `tools/list`, `tools/call`
+  - Tools: `get_media_metadata`, `add_asset`, `add_clip`, `export_video`, `generate_captions`
+
+### Proxy & Performance
+
+- [x] Proxy media generation for high-res sources (540p edit proxies)
+- [x] Hardware encoder detection and selection
+
+### Testing
+
+- [x] Jest + ts-jest + jsdom frontend test suite
+- [x] Tests for timeline math, playhead state, undo/redo, clip splitting
+- [x] `cargo clippy` and `cargo test` passing
+- [x] `npm run build` passing
+- [x] Smoke test script for external dependencies
+
+---
+
+## 🚧 In Progress / Partially Complete
+
+- [ ] **ONNX / MediaPipe human segmentation** — model download path exists; inference is stubbed with a chroma-key fallback
+- [ ] **Advanced transitions** — only 4 basic transitions; no custom duration UI or motion/blur wipes yet
+- [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
+- [ ] **AI Director robustness** — Ollama JSON tool parsing works but is fragile; should move to structured function calling
+
+---
+
+## 📋 Backlog (Not Yet Started)
+
+### Editing
+
+- [ ] Multi-select and bulk operations on clips
+- [ ] Ripple delete / insert edits
+- [ ] Clip grouping and nesting
+- [ ] Keyframe animation for effects and transforms
+- [ ] Speed ramping / time remapping
+- [ ] Magnetic snapping and clip collision detection
+- [ ] Track locking / solo / mute
+
+### Effects & Compositing
+
+- [ ] Full filter graph editor (node-based or stacked filters)
+- [ ] Blend modes and opacity per clip
+- [ ] Motion graphics / titles generator
+- [ ] Sticker / overlay library
+- [ ] Green-screen keyer UI beyond chroma-key fallback
+- [ ] LUT / color grading wheels
+
+### Audio
+
+- [ ] Real audio playback and mixing
+- [ ] Volume keyframes and normalization
+- [ ] Noise reduction and EQ filters
+- [ ] Voiceover recording directly into timeline
+
+### Export & Rendering
+
+- [ ] Export settings dialog (codec, bitrate, resolution presets)
+- [ ] Render queue / batch export
+- [ ] Background render progress with cancel
+- [ ] Hardware-accelerated preview rendering
+- [ ] Proxy-based preview for 4K+ sources
+
+### Project & Assets
+
+- [ ] Asset management: relink missing files, duplicate detection
+- [ ] Project templates and intro/outro libraries
+- [ ] Multi-project dashboard
+- [ ] Cloud / backup integration
+
+### MCP / AI
+
+- [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll
+- [ ] MCP resource support for returning project state
+- [ ] Streaming tool responses and progress
+- [ ] Automatic project state synchronization between app and MCP server
+
+### Quality & DevEx
+
+- [ ] E2E tests with Playwright / Tauri driver
+- [ ] Rust unit tests for media engine functions
+- [ ] CI pipeline for build, test, and clippy
+- [ ] Code signing and installer packaging
+
+---
+
+## 🐛 Known Issues / Limitations
+
+1. **Whisper binary not bundled** — The app downloads the model but requires the user to install `whisper-cli` / `whisper-main` and add it to PATH. UI alerts on failure.
+2. **Background removal fallback** — Uses green-screen chroma key unless a real ONNX MediaPipe model URL is configured.
+3. **Export path is hardcoded** — Currently writes `export_output.mp4` in the working directory; needs a save dialog.
+4. **No real audio playback** — Audio waveforms render, but there is no audible timeline mix yet.
+5. **Preview quality selector is cosmetic** — Full/1/2/1/4 preview scaling is not wired to proxy files.
+6. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
+
+---
+
+## 📊 Test & Build Status
+
+| Command | Status |
+|---|---|
+| `npm run build` | ✅ Passing |
+| `npm test` | ✅ 11 tests passing |
+| `cargo check` | ✅ Passing |
+| `cargo clippy --all-targets --all-features` | ✅ Passing (only pre-existing dead-code warnings) |
+| `cargo test` | ✅ Passing |
+| `cargo build --bin mcp_server` | ✅ Passing |
+
+---
+
+## 🗂️ Key Files
+
+| Area | Path |
+|---|---|
+| UI entry | `src/App.tsx` |
+| Timeline | `src/components/FilmoraTimeline.tsx` |
+| Media bin | `src/components/MediaBin.tsx` |
+| Preview | `src/components/VideoPreview.tsx` |
+| Effects | `src/components/EffectsPanel.tsx` |
+| Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
+| State store | `src/store/projectStore.ts` |
+| API | `src/services/api.ts`, `src/services/projectService.ts` |
+| Rust media engine | `src-tauri/src/media_engine.rs` |
+| Rust AI engine | `src-tauri/src/ai_engine.rs` |
+| Rust segmentation | `src-tauri/src/segmentation_engine.rs` |
+| Rust MCP server | `src-tauri/src/bin/mcp_server.rs` |
+| Tauri main | `src-tauri/src/main.rs` |
+| Types | `src/types/project.ts` |
+| Tests | `tests/projectStore.test.ts`, `tests/mediaEngine.test.ts` |
+| Docs | `SUMMARY.md`, `TESTING.md`, `PROJECT_PLAN.md`, `PROGRESS.md` |
+
+---
+
+## 🏁 Next Recommended Milestones
+
+1. **Export dialog + progress** — Let users choose output path/codecs and show render progress.
+2. **Real audio playback / mixing** — Add an HTML5 audio element driven by the timeline playhead.
+3. **Advanced transitions UI** — Add duration control, preview thumbnails, and more transition types.
+4. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
+5. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
+6. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
