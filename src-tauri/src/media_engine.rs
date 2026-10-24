@@ -72,14 +72,54 @@ impl MediaEngine {
 
         for (idx, seg) in segments.iter().enumerate() {
             let segment_output = temp_dir.join(format!("seg_{}.mp4", idx));
-            MediaEngine::trim_clip(
-                Path::new(&seg.path),
-                &segment_output,
-                seg.offset,
-                seg.duration,
-            )?;
+
+            let scale_pad = format!(
+                "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                resolution.0, resolution.1, resolution.0, resolution.1
+            );
+            let video_filter = if let Some(ref f) = seg.filter {
+                format!("{},{}", f, scale_pad)
+            } else {
+                scale_pad
+            };
+
+            let output_status = Command::new("ffmpeg")
+                .args([
+                    "-y",
+                    "-ss",
+                    &seg.offset.to_string(),
+                    "-i",
+                    Path::new(&seg.path).to_str().ok_or("Invalid input path")?,
+                    "-t",
+                    &seg.duration.to_string(),
+                    "-vf",
+                    &video_filter,
+                    "-r",
+                    &fps.to_string(),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "fast",
+                    "-crf",
+                    "18",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    segment_output.to_str().ok_or("Invalid output path")?,
+                ])
+                .output()
+                .map_err(|e| format!("ffmpeg failed: {}", e))?;
+
+            if !output_status.status.success() {
+                return Err(String::from_utf8_lossy(&output_status.stderr).to_string());
+            }
+
             segment_files.push(segment_output);
         }
+
 
         // Build concat demuxer list
         let list_path = temp_dir.join("concat_list.txt");
@@ -99,11 +139,6 @@ impl MediaEngine {
                 "0",
                 "-i",
                 list_path.to_str().ok_or("Invalid list path")?,
-                "-vf",
-                &format!(
-                    "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-                    resolution.0, resolution.1, resolution.0, resolution.1
-                ),
                 "-r",
                 &fps.to_string(),
                 "-c:v",
@@ -269,6 +304,7 @@ pub struct RenderSegment {
     pub path: String,
     pub offset: f64,
     pub duration: f64,
+    pub filter: Option<String>,
 }
 
 fn uuid() -> String {

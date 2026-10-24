@@ -49,6 +49,35 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
   const videoSrc = getVideoSrc();
 
+  const cssFilter = currentClip
+    ? currentClip.effects
+        .map((effect) => {
+          const value = effect.params.value as number;
+          switch (effect.id) {
+            case "blur":
+              return `blur(${value}px)`;
+            case "brightness":
+              return `brightness(${value}%)`;
+            case "contrast":
+              return `contrast(${value}%)`;
+            case "saturate":
+              return `saturate(${value}%)`;
+            case "hue-rotate":
+              return `hue-rotate(${value}deg)`;
+            case "grayscale":
+              return `grayscale(${value}%)`;
+            case "sepia":
+              return `sepia(${value}%)`;
+            case "invert":
+              return `invert(${value}%)`;
+            default:
+              return "";
+          }
+        })
+        .filter(Boolean)
+        .join(" ")
+    : "";
+
   useEffect(() => {
     if (!videoRef.current || !currentClip) return;
     const relativeTime = playheadPosition - currentClip.startTime + currentClip.offset;
@@ -80,6 +109,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           ref={videoRef}
           src={videoSrc}
           className="max-w-full max-h-full object-contain"
+          style={{ filter: cssFilter }}
           onTimeUpdate={handleTimeUpdate}
           muted
           playsInline

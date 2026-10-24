@@ -4,10 +4,12 @@ import { FilmoraTimeline } from "./components/FilmoraTimeline";
 import { VideoPreview } from "./components/VideoPreview";
 import { TransportControls } from "./components/TransportControls";
 import { SettingsModal } from "./components/SettingsModal";
+import { EffectsPanel } from "./components/EffectsPanel";
 import { AiChat } from "./components/AiChat";
 import { api } from "./services/api";
+import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
-import { MediaAsset } from "./types/project";
+import { MediaAsset, type ProjectState } from "./types/project";
 import {
   Film,
   Music,
@@ -20,6 +22,8 @@ import {
   Download,
   Layers,
   MessageSquare,
+  Save,
+  FolderOpen,
 } from "lucide-react";
 
 type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates";
@@ -33,6 +37,7 @@ export const App: React.FC = () => {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [aiSettings, setAiSettings] = useState({
     ollamaUrl: "http://10.0.0.252:11434",
     model: "llama3",
@@ -45,6 +50,8 @@ export const App: React.FC = () => {
     addAsset,
     mediaBin,
     resolution,
+    name,
+    loadProject: loadProjectState,
   } = useProjectStore();
 
   const playbackRef = useRef<number | null>(null);
@@ -109,6 +116,7 @@ export const App: React.FC = () => {
             path: asset.path,
             offset: clip.offset,
             duration: clip.duration,
+            filter: effectsToFfmpegFilter(clip.effects),
           });
         }
       }
@@ -122,6 +130,67 @@ export const App: React.FC = () => {
       alert("Export completed: export_output.mp4");
     } catch (e) {
       alert("Export failed: " + e);
+    }
+  };
+
+  const effectsToFfmpegFilter = (effects: { id: string; params: Record<string, unknown> }[]): string | undefined => {
+    const parts: string[] = [];
+    for (const effect of effects) {
+      const value = effect.params.value as number;
+      switch (effect.id) {
+        case "blur":
+          parts.push(`boxblur=${value}:${value}`);
+          break;
+        case "brightness":
+          parts.push(`eq=brightness=${(value - 100) / 100}`);
+          break;
+        case "contrast":
+          parts.push(`eq=contrast=${value / 100}`);
+          break;
+        case "saturate":
+          parts.push(`eq=saturation=${value / 100}`);
+          break;
+        case "hue-rotate":
+          parts.push(`hue=h=${value * 3.14159 / 180}`);
+          break;
+        case "grayscale":
+          if (value > 0) parts.push(`colorchannelmixer=.3:.4:.3:0:.3:.4:.3:0:.3:.4:.3`);
+          break;
+        case "sepia":
+          if (value > 0) parts.push(`colorchannelmixer=.39:.769:.189:0:.349:.686:.168:0:.272:.534:.131`);
+          break;
+        case "invert":
+          if (value > 0) parts.push(`negate`);
+          break;
+      }
+    }
+    return parts.length > 0 ? parts.join(",") : undefined;
+  };
+
+  const handleSave = async () => {
+    try {
+      const state: ProjectState = {
+        id: "project-1",
+        name,
+        resolution,
+        timeline,
+        mediaBin,
+        captions: [],
+      };
+      await projectService.saveProject(state);
+    } catch (e) {
+      alert("Save failed: " + e);
+    }
+  };
+
+  const handleLoad = async () => {
+    try {
+      const state = await projectService.loadProject();
+      if (state) {
+        loadProjectState(state);
+      }
+    } catch (e) {
+      alert("Load failed: " + e);
     }
   };
 
@@ -178,6 +247,22 @@ export const App: React.FC = () => {
               AI Director
             </button>
             <button
+              onClick={handleSave}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-[#aaa] hover:text-white hover:bg-[#222] transition"
+              title="Save Project"
+            >
+              <Save size={12} />
+              Save
+            </button>
+            <button
+              onClick={handleLoad}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-[#aaa] hover:text-white hover:bg-[#222] transition"
+              title="Load Project"
+            >
+              <FolderOpen size={12} />
+              Open
+            </button>
+            <button
               onClick={() => setIsSettingsOpen(true)}
               className="p-1 rounded text-[#aaa] hover:text-white hover:bg-[#222] transition"
               title="Settings"
@@ -223,7 +308,7 @@ export const App: React.FC = () => {
           {activeTopTab === "audio" && <PlaceholderPanel title="Audio" icon={Music} />}
           {activeTopTab === "titles" && <PlaceholderPanel title="Titles" icon={Type} />}
           {activeTopTab === "transitions" && <PlaceholderPanel title="Transitions" icon={Wand2} />}
-          {activeTopTab === "effects" && <PlaceholderPanel title="Effects" icon={Sparkles} />}
+          {activeTopTab === "effects" && <EffectsPanel selectedClipId={selectedClipId} />}
           {activeTopTab === "filters" && <PlaceholderPanel title="Filters" icon={Image} />}
           {activeTopTab === "stickers" && <PlaceholderPanel title="Stickers" icon={Clapperboard} />}
           {activeTopTab === "templates" && <PlaceholderPanel title="Templates" icon={Layers} />}
@@ -302,7 +387,7 @@ export const App: React.FC = () => {
           {/* Timeline area */}
           <div className="h-[260px] flex-shrink-0 border-t border-[#222]">
             <FilmoraTimeline
-              onClipSelect={(_id) => {}}
+              onClipSelect={(id) => setSelectedClipId(id)}
               onPlayheadDrag={(time) => {
                 setCurrentTime(time);
               }}

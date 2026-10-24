@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ProjectState, Clip, MediaAsset } from "../types/project";
+import type { ProjectState, Clip, MediaAsset, Effect } from "../types/project";
 
 interface ProjectStore extends ProjectState {
   // Actions
@@ -10,6 +10,8 @@ interface ProjectStore extends ProjectState {
   updateClipDuration: (clipId: string, newDuration: number) => void;
   removeClip: (clipId: string) => void;
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
+  loadProject: (state: ProjectState) => void;
+  updateClipEffects: (clipId: string, effect: Effect) => void;
   playheadPosition: number;
 }
 
@@ -122,4 +124,31 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       playheadPosition:
         typeof time === "function" ? time(state.playheadPosition) : time,
     })),
+
+  loadProject: (state) =>
+    set({
+      id: state.id,
+      name: state.name,
+      resolution: state.resolution,
+      timeline: {
+        ...state.timeline,
+        duration: computeDuration(state.timeline.tracks),
+      },
+      mediaBin: state.mediaBin,
+      captions: state.captions || [],
+      playheadPosition: 0,
+    }),
+
+  updateClipEffects: (clipId, effect) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const others = clip.effects.filter((e) => e.id !== effect.id);
+          return { ...clip, effects: [...others, effect] };
+        }),
+      }));
+      return { timeline: { ...state.timeline, tracks: newTracks } };
+    }),
 }));

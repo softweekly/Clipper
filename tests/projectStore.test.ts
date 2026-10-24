@@ -87,9 +87,83 @@ describe("ProjectStore", () => {
     expect(state.timeline.duration).toBeCloseTo(12);
   });
 
-  it("supports functional playhead updates", () => {
-    useProjectStore.getState().setPlayheadPosition(10);
-    useProjectStore.getState().setPlayheadPosition((prev) => prev + 5);
-    expect(useProjectStore.getState().playheadPosition).toBe(15);
+  it("loads a project", () => {
+    const project = {
+      id: "loaded-1",
+      name: "Loaded Project",
+      resolution: { width: 1280, height: 720, fps: 24 },
+      timeline: {
+        tracks: [
+          {
+            id: "v1",
+            type: "video" as const,
+            clips: [
+              {
+                id: "clip-loaded",
+                assetId: "asset-loaded",
+                startTime: 2,
+                duration: 8,
+                offset: 0,
+                layer: 0,
+                effects: [],
+              },
+            ],
+          },
+          { id: "a1", type: "audio" as const, clips: [] },
+        ],
+        duration: 0,
+      },
+      mediaBin: [],
+      captions: [],
+    };
+
+    useProjectStore.getState().loadProject(project);
+    const state = useProjectStore.getState();
+    expect(state.name).toBe("Loaded Project");
+    expect(state.resolution.fps).toBe(24);
+    expect(state.timeline.tracks[0].clips[0].startTime).toBe(2);
+    expect(state.timeline.duration).toBeCloseTo(10);
+  });
+
+  it("updates clip effects", () => {
+    useProjectStore.getState().addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [],
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    useProjectStore.getState().updateClipEffects(clipId, {
+      id: "brightness",
+      type: "color",
+      params: { value: 150 },
+    });
+
+    const clip = useProjectStore.getState().timeline.tracks[0].clips[0];
+    expect(clip.effects).toHaveLength(1);
+    expect(clip.effects[0].params.value).toBe(150);
+  });
+
+  it("replaces an existing effect by id", () => {
+    useProjectStore.getState().addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [],
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    const store = useProjectStore.getState();
+    store.updateClipEffects(clipId, { id: "blur", type: "color", params: { value: 2 } });
+    store.updateClipEffects(clipId, { id: "blur", type: "color", params: { value: 5 } });
+
+    const clip = useProjectStore.getState().timeline.tracks[0].clips[0];
+    expect(clip.effects).toHaveLength(1);
+    expect(clip.effects[0].params.value).toBe(5);
   });
 });

@@ -67,6 +67,17 @@ async fn extract_thumbnails(
 }
 
 #[command]
+async fn save_project(path: String, data: String) -> Result<(), String> {
+    std::fs::write(&path, data).map_err(|e| format!("failed to write project: {}", e))?;
+    Ok(())
+}
+
+#[command]
+async fn load_project(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("failed to read project: {}", e))
+}
+
+#[command]
 async fn render_sequence(input_paths: Vec<String>, output_path: String) -> Result<(), String> {
     let paths: Vec<&Path> = input_paths.iter().map(Path::new).collect();
     MediaEngine::render_sequence(&paths, Path::new(&output_path))
@@ -113,6 +124,8 @@ fn main() {
             render_sequence,
             export_timeline,
             extract_thumbnails,
+            save_project,
+            load_project,
             start_recording,
             stop_recording,
             chat_with_ai

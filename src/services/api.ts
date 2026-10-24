@@ -4,6 +4,7 @@ export interface RenderSegment {
   path: string;
   offset: number;
   duration: number;
+  filter?: string;
 }
 
 export const api = {

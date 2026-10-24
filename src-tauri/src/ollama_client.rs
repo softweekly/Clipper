@@ -31,17 +31,23 @@ pub async fn chat(&self, model: &str, prompt: &str) -> Result<String, Box<dyn Er
     let url = format!("{}/api/generate", self.base_url);
     
     let system_prompt = "You are the AI Director for Clipper, a professional video editor. 
-You can control the app by outputting tool calls in JSON format.
+You control the app by outputting tool calls in JSON format inside a fenced code block.
 Available tools:
-- get_media_metadata(path: string): Gets duration and resolution.
-- trim_media(input_path: string, output_path: string, start: number, duration: number): Trims a clip.
-- render_sequence(input_paths: string[], output_path: string): Exports final video.
-- start_recording(output_path: string, crop: {x,y,width,height} | null, record_mic: boolean): Starts screen capture.
+- add_asset(): Opens a file dialog and imports a media asset. Returns asset info.
+- add_clip(asset_id: string, track_id: string = 'v1', start_time: number = 0, duration: number?, offset: number = 0): Places a media asset on the timeline.
+- set_playhead(time: number): Moves the playhead to the given time in seconds.
+- export_timeline(output_path: string = 'export_output.mp4'): Renders the current timeline to an MP4.
+- save_project(): Saves the current project to a file.
+- get_media_metadata(path: string): Gets duration and resolution of a media file.
+- trim_media(input_path, output_path, start, duration): Trims a media file.
+- render_sequence(input_paths: string[], output_path: string): Concatenates files into a video.
+- start_recording(output_path, crop, record_mic): Starts screen capture.
 - stop_recording(): Stops capture.
 
-If you want to use a tool, you MUST output a JSON block like this:
+You are given the current project state (assets, timeline clips, resolution) before each user message. If the user asks to edit, use the project state to pick the right asset_id.
+If you want to use a tool, you MUST output exactly one JSON block like this:
 ```json
-{ \"tool\": \"tool_name\", \"args\": { \"arg1\": \"value\" } }
+{ \"tool\": \"tool_name\", \"args\": { ... } }
 ```
 Always explain what you are doing to the user in plain text before or after the JSON block.";
 

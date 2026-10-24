@@ -1,8 +1,10 @@
 import type React from "react";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { TrackHeader } from "./TrackHeader";
 import { TimelineToolbar } from "./TimelineToolbar";
+import { ClipFilmstrip } from "./ClipFilmstrip";
+import { AudioWaveform } from "./AudioWaveform";
 
 interface FilmoraTimelineProps {
   onClipSelect: (clipId: string) => void;
@@ -227,10 +229,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
               >
                 {track.clips.map((clip) => {
                   const asset = mediaBin.find((a) => a.id === clip.assetId);
-                  const thumbCount = Math.max(
-                    1,
-                    Math.floor((clip.duration * PIXELS_PER_SECOND) / 24),
-                  );
+                  const clipWidth = Math.max(24, clip.duration * PIXELS_PER_SECOND);
                   return (
                     <div
                       key={clip.id}
@@ -241,18 +240,26 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                       className="absolute top-1.5 h-[calc(100%-12px)] rounded-md overflow-hidden border border-[#2a5a8a] bg-gradient-to-b from-[#1a4a7a] to-[#0f2f4f] cursor-move group shadow-sm hover:border-[#4a9aff]"
                       style={{
                         left: clip.startTime * PIXELS_PER_SECOND,
-                        width: Math.max(24, clip.duration * PIXELS_PER_SECOND),
+                        width: clipWidth,
                       }}
                     >
                       {/* Filmstrip thumbnails */}
-                      <div className="absolute inset-0 flex opacity-40 pointer-events-none">
-                        {Array.from({ length: thumbCount }).map((_, idx) => (
-                          <div
-                            key={idx}
-                            className="flex-shrink-0 w-6 h-full border-r border-[#0f2f4f]/50 bg-[#163a60]"
-                          />
-                        ))}
-                      </div>
+                      {asset?.path && asset.type === "video" ? (
+                        <ClipFilmstrip
+                          path={asset.path}
+                          duration={clip.duration}
+                          width={clipWidth}
+                        />
+                      ) : (
+                        <div className="absolute inset-0 flex opacity-40 pointer-events-none">
+                          {Array.from({ length: Math.max(1, Math.floor(clipWidth / 24)) }).map((_, idx) => (
+                            <div
+                              key={idx}
+                              className="flex-shrink-0 w-6 h-full border-r border-[#0f2f4f]/50 bg-[#163a60]"
+                            />
+                          ))}
+                        </div>
+                      )}
 
                       {/* Clip label */}
                       <div className="absolute inset-0 flex items-center px-2 z-10">
@@ -271,16 +278,16 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                 {/* Audio waveform placeholder */}
                 {track.type === "audio" &&
                   track.clips.map((clip) => (
-                    <div
-                      key={`wave-${clip.id}`}
-                      className="absolute top-1/2 -translate-y-1/2 pointer-events-none opacity-60"
-                      style={{
-                        left: clip.startTime * PIXELS_PER_SECOND,
-                        width: clip.duration * PIXELS_PER_SECOND,
-                      }}
-                    >
-                      <AudioWaveform />
-                    </div>
+                      <div
+                        key={`wave-${clip.id}`}
+                        className="absolute top-1/2 -translate-y-1/2 pointer-events-none opacity-70"
+                        style={{
+                          left: clip.startTime * PIXELS_PER_SECOND,
+                          width: clip.duration * PIXELS_PER_SECOND,
+                        }}
+                      >
+                        <AudioWaveform seed={clip.id} />
+                      </div>
                   ))}
               </div>
             ))}
@@ -299,40 +306,3 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   );
 };
 
-const AudioWaveform: React.FC = () => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const width = canvas.offsetWidth || 120;
-    const height = 36;
-    canvas.width = width;
-    canvas.height = height;
-
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "rgba(100, 200, 255, 0.7)";
-
-    const barWidth = 2;
-    const gap = 1;
-    const bars = Math.floor(width / (barWidth + gap));
-    const center = height / 2;
-
-    for (let i = 0; i < bars; i++) {
-      const amplitude = 4 + Math.random() * 12;
-      const x = i * (barWidth + gap);
-      ctx.fillRect(x, center - amplitude / 2, barWidth, amplitude);
-    }
-  }, []);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className="w-full h-9"
-      style={{ minWidth: "100%" }}
-    />
-  );
-};

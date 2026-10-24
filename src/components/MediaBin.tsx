@@ -1,7 +1,8 @@
 import type React from "react";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { type MediaAsset } from "../types/project";
 import { api } from "../services/api";
+import { getThumbnail } from "../services/thumbnails";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen } from "lucide-react";
 
@@ -11,9 +12,25 @@ interface MediaBinProps {
 
 export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    let cancelled = false;
+    for (const asset of assets) {
+      if (asset.type === "video" && asset.path) {
+        getThumbnail(asset.path, 0).then((url) => {
+          if (!cancelled && url) {
+            setThumbnails((prev) => ({ ...prev, [asset.id]: url }));
+          }
+        });
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [assets]);
   const handleFileImport = async (
     event: React.ChangeEvent<HTMLInputElement>,
   ) => {
@@ -206,14 +223,22 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
               >
                 <div className="aspect-video bg-[#0d0d0d] relative flex items-center justify-center">
                   {asset.type === "video" && asset.duration > 0 ? (
-                    <div className="absolute inset-0 flex">
-                      {Array.from({ length: 3 }).map((_, i) => (
-                        <div
-                          key={i}
-                          className="flex-1 border-r border-[#111] bg-gradient-to-b from-[#1a3a5a] to-[#0f1f2f]"
-                        />
-                      ))}
-                    </div>
+                    thumbnails[asset.id] ? (
+                      <img
+                        src={thumbnails[asset.id]}
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="absolute inset-0 flex animate-pulse">
+                        {Array.from({ length: 3 }).map((_, i) => (
+                          <div
+                            key={i}
+                            className="flex-1 border-r border-[#111] bg-gradient-to-b from-[#1a3a5a] to-[#0f1f2f]"
+                          />
+                        ))}
+                      </div>
+                    )
                   ) : (
                     <div className="text-[#555]">{getIcon(asset.type)}</div>
                   )}

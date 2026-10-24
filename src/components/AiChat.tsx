@@ -1,6 +1,10 @@
 import type React from "react";
 import { useState, useRef, useEffect } from "react";
 import { api } from "../services/api";
+import { useProjectStore } from "../store/projectStore";
+import { open } from "@tauri-apps/plugin-dialog";
+import { projectService } from "../services/projectService";
+import type { ProjectState, MediaAsset } from "../types/project";
 
 interface AiChatProps {
   settings: {
@@ -17,11 +21,164 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const {
+    mediaBin,
+    timeline,
+    resolution,
+    addAsset,
+    addClipToTrack,
+    setPlayheadPosition,
+  } = useProjectStore();
+
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
+
+  const buildContext = () => {
+    const assets = mediaBin.map((a) => ({
+      id: a.id,
+      name: a.name,
+      type: a.type,
+      duration: a.duration,
+      resolution: a.resolution,
+    }));
+    const clips = timeline.tracks.flatMap((t) =>
+      t.clips.map((c) => ({
+        id: c.id,
+        track: t.id,
+        assetId: c.assetId,
+        startTime: c.startTime,
+        duration: c.duration,
+        offset: c.offset,
+      })),
+    );
+    return JSON.stringify({ assets, clips, resolution, duration: timeline.duration });
+  };
+
+  const executeTool = async (tool: string, args: Record<string, unknown>) => {
+    switch (tool) {
+      case "get_media_metadata":
+        return await api.getMetadata(args.path as string);
+
+      case "add_asset": {
+        const selected = await open({
+          multiple: false,
+          filters: [
+            { name: "Media", extensions: ["mp4", "mov", "avi", "mkv", "mp3", "wav", "aac", "png", "jpg", "jpeg"] },
+            { name: "All files", extensions: ["*"] },
+          ],
+        });
+        if (!selected || Array.isArray(selected)) {
+          return { error: "No file selected" };
+        }
+        const metadata = await api.fetchMediaMetadata(selected);
+        const ext = selected.split(".").pop()?.toLowerCase() || "";
+        const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
+          ? "video"
+          : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
+          ? "audio"
+          : "image";
+        const asset: MediaAsset = {
+          id: Math.random().toString(36).substr(2, 9),
+          path: selected,
+          name: selected.split(/[\\/]/).pop() || selected,
+          duration: metadata.format?.duration || 0,
+          type,
+          resolution: {
+            width: metadata.streams?.[0]?.width || 0,
+            height: metadata.streams?.[0]?.height || 0,
+          },
+        };
+        addAsset(asset);
+        return { assetId: asset.id, name: asset.name };
+      }
+
+      case "add_clip": {
+        const asset = mediaBin.find((a) => a.id === (args.asset_id as string));
+        if (!asset) return { error: "Asset not found" };
+        addClipToTrack(args.track_id as string || "v1", {
+          assetId: asset.id,
+          startTime: (args.start_time as number) || 0,
+          duration: (args.duration as number) || asset.duration,
+          offset: (args.offset as number) || 0,
+          layer: 0,
+          effects: [],
+        });
+        return { added: true };
+      }
+
+      case "set_playhead": {
+        setPlayheadPosition((args.time as number) || 0);
+        return { time: args.time };
+      }
+
+      case "export_timeline": {
+        const segments: api.RenderSegment[] = [];
+        for (const track of timeline.tracks) {
+          for (const clip of track.clips) {
+            const asset = mediaBin.find((a) => a.id === clip.assetId);
+            if (!asset?.path) continue;
+            segments.push({
+              path: asset.path,
+              offset: clip.offset,
+              duration: clip.duration,
+            });
+          }
+        }
+        if (segments.length === 0) {
+          return { error: "No clips to export" };
+        }
+        await api.exportTimeline(
+          segments,
+          (args.output_path as string) || "export_output.mp4",
+          resolution,
+        );
+        return { output: args.output_path || "export_output.mp4" };
+      }
+
+      case "save_project": {
+        const state: ProjectState = {
+          id: "project-1",
+          name: "AI Project",
+          resolution,
+          timeline,
+          mediaBin,
+          captions: [],
+        };
+        await projectService.saveProject(state);
+        return { saved: true };
+      }
+
+      case "trim_media":
+        return await api.trimMedia(
+          args.input_path as string,
+          args.output_path as string,
+          args.start as number,
+          args.duration as number,
+        );
+
+      case "render_sequence":
+        return await api.renderSequence(
+          args.input_paths as string[],
+          args.output_path as string,
+        );
+
+      case "start_recording":
+        return await api.startRecording(
+          args.output_path as string,
+          args.crop || null,
+          !!args.record_mic,
+        );
+
+      case "stop_recording":
+        return await api.stopRecording();
+
+      default:
+        return { error: `Unknown tool: ${tool}` };
+    }
+  };
 
   const handleSend = async () => {
     if (!input.trim()) return;
@@ -32,44 +189,20 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
     setIsLoading(true);
 
     try {
-      let response = await api.chatWithAi(settings.model, input);
-      
-      // Check for tool calls in the response
+      const context = buildContext();
+      const promptWithContext = `${input}\n\nCurrent project state: ${context}`;
+      let response = await api.chatWithAi(settings.model, promptWithContext);
+
       const jsonMatch = response.match(/```json\n([\s\S]*?)\n```/);
-      if (jsonMatch && jsonMatch[1]) {
+      if (jsonMatch?.[1]) {
         try {
           const toolCall = JSON.parse(jsonMatch[1]);
           const { tool, args } = toolCall;
-          
-          console.log(`AI Director calling tool: ${tool}`, args);
-          
-          let result;
-          switch (tool) {
-            case "get_media_metadata":
-              result = await api.getMetadata(args.path);
-              break;
-            case "trim_media":
-              result = await api.trimMedia(args.input_path, args.output_path, args.start, args.duration);
-              break;
-            case "render_sequence":
-              result = await api.renderSequence(args.input_paths, args.output_path);
-              break;
-            case "start_recording":
-              result = await api.startRecording(args.output_path, args.crop, args.record_mic);
-              break;
-            case "stop_recording":
-              result = await api.stopRecording();
-              break;
-            default:
-              result = `Unknown tool: ${tool}`;
-          }
-          
-          // Feed the result back to the AI for a final confirmation
-          const followUpPrompt = `Tool ${tool} returned: ${JSON.stringify(result)}. Now confirm the action to the user.`;
+          const result = await executeTool(tool, args);
+          const followUpPrompt = `Tool ${tool} returned: ${JSON.stringify(result)}. Confirm the action briefly to the user.`;
           const finalResponse = await api.chatWithAi(settings.model, followUpPrompt);
           response = `${response}\n\n${finalResponse}`;
         } catch (e) {
-          console.error("Tool execution failed", e);
           response += `\n\n(Tool execution failed: ${e})`;
         }
       }
@@ -86,21 +219,21 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-gray-900 border-l border-gray-800 w-full">
-      <div className="p-4 border-b border-gray-800 font-bold text-sm uppercase text-gray-400 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-[#121212] border-l border-[#222] w-full">
+      <div className="p-4 border-b border-[#222] font-bold text-sm uppercase text-[#aaa] flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
           AI Director
         </div>
-        <span className="text-[10px] text-gray-600 font-mono">{settings.model}</span>
+        <span className="text-[10px] text-[#666] font-mono">{settings.model}</span>
       </div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
         {messages.length === 0 && (
           <div className="text-center py-10 space-y-2">
             <div className="text-3xl opacity-20">🤖</div>
-            <p className="text-xs text-gray-500">
-              Ready to direct. Try: "Trim the first 5 seconds of the clip" or "Add a cinematic zoom to the scene."
+            <p className="text-xs text-[#666]">
+              Ready to direct. Try: "Import a video and place it on the timeline at 5s" or "Export the project."
             </p>
           </div>
         )}
@@ -113,7 +246,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
               className={`max-w-[85%] p-3 rounded-xl text-sm shadow-sm ${
                 msg.role === "user"
                   ? "bg-blue-600 text-white rounded-tr-none"
-                  : "bg-gray-800 text-gray-300 rounded-tl-none border border-gray-700"
+                  : "bg-[#1a1a1a] text-[#ccc] rounded-tl-none border border-[#2a2a2a]"
               }`}
             >
               {msg.text}
@@ -122,19 +255,19 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         ))}
         {isLoading && (
           <div className="flex justify-start">
-            <div className="bg-gray-800 text-gray-500 p-3 rounded-xl text-xs animate-pulse border border-gray-700 rounded-tl-none">
+            <div className="bg-[#1a1a1a] text-[#888] p-3 rounded-xl text-xs animate-pulse border border-[#2a2a2a] rounded-tl-none">
               AI Director is thinking...
             </div>
           </div>
         )}
       </div>
 
-      <div className="p-4 border-t border-gray-800 flex gap-2 bg-gray-900/80 backdrop-blur-sm">
+      <div className="p-4 border-t border-[#222] flex gap-2 bg-[#121212]/80 backdrop-blur-sm">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleSend()}
-          className="flex-1 bg-black border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+          className="flex-1 bg-[#0a0a0a] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
           placeholder="Command the director..."
         />
         <button
