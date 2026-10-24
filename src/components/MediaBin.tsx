@@ -61,7 +61,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
     if (!asset.path || asset.type !== "video") return;
     setProcessingFor(asset.id);
     try {
-      const outputPath = asset.path.replace(/\.([^.]+)$/, "_nogreen.$1");
+      const outputPath = asset.path.replace(/\.([^.]+)$/, "_nogreen.webm");
       await api.removeBackground(asset.path, outputPath);
       alert(`Background removed: ${outputPath}`);
     } catch (e) {

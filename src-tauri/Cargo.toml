@@ -26,6 +26,9 @@ rand = "0.8"
 dirs = "5.0"
 md5 = "0.7"
 hex = "0.4"
+image = "0.25"
+ndarray = "0.16"
+tract-onnx = "0.21"
 
 [features]
 custom-protocol = [ "tauri/custom-protocol" ]

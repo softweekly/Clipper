@@ -132,7 +132,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ## 🚧 In Progress / Partially Complete
 
 > **Advanced transitions** — 21 transition types with per-transition duration control is now complete.
-- [ ] **ONNX / MediaPipe human segmentation** — model download path exists; inference is stubbed with a chroma-key fallback
+> **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails.
 - [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
 - [ ] **AI Director robustness** — Ollama JSON tool parsing works but is fragile; should move to structured function calling
 
@@ -244,6 +244,5 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
-2. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
-3. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
+1. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
+2. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
