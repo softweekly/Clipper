@@ -113,17 +113,19 @@ This document outlines the testing strategy and verification procedures for **Cl
 | :--- | :--- | :--- |
 | **1** | Import a video file | Duration and resolution appear in Media Bin |
 | **2** | Drag clip to Timeline | Clip appears as a block at the correct X position |
-| **3** | Trim clip edge or click Split | Clip width changes; project duration updates |
-| **4** | Move playhead | `VideoPreview` seeks to the correct frame |
-| **5** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
-| **6** | Add effects / captions | Preview and export reflect the changes |
-| **7** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
-| **8** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
-| **9** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
-| **10** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
-| **11** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **12** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **13** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **3** | Drag clip near another clip boundary or playhead | Clip snaps and a green indicator line appears |
+| **4** | Trim clip edge near a snap target | Edge snaps to the target time |
+| **5** | Trim clip edge or click Split | Clip width changes; project duration updates |
+| **6** | Move playhead | `VideoPreview` seeks to the correct frame |
+| **7** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
+| **8** | Add effects / captions | Preview and export reflect the changes |
+| **9** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
+| **10** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
+| **11** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
+| **12** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **13** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **14** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **15** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

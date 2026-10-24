@@ -42,9 +42,43 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     initialDuration: number;
   } | null>(null);
 
+  const [snapLine, setSnapLine] = useState<number | null>(null);
+
   const duration = Math.max(timeline.duration, 120);
 
+  const SNAP_THRESHOLD_SECONDS = 0.25;
+
+  const collectSnapTargets = (excludeClipId?: string) => {
+    const targets = new Set<number>([0, playheadPosition]);
+    for (const track of timeline.tracks) {
+      for (const clip of track.clips) {
+        if (clip.id === excludeClipId) continue;
+        targets.add(clip.startTime);
+        targets.add(Math.round((clip.startTime + clip.duration) * 1000) / 1000);
+      }
+    }
+    return Array.from(targets);
+  };
+
+  const snapTime = (time: number, excludeClipId?: string): { time: number; line: number | null } => {
+    const targets = collectSnapTargets(excludeClipId);
+    let bestDelta = Infinity;
+    let snapTarget: number | null = null;
+    for (const target of targets) {
+      const delta = target - time;
+      if (Math.abs(delta) < SNAP_THRESHOLD_SECONDS && Math.abs(delta) < Math.abs(bestDelta)) {
+        bestDelta = delta;
+        snapTarget = target;
+      }
+    }
+    if (snapTarget !== null) {
+      return { time: Math.max(0, time + bestDelta), line: snapTarget };
+    }
+    return { time: Math.max(0, time), line: null };
+  };
+
   const handleRulerClick = (e: React.MouseEvent) => {
+    if (draggingClip) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left - TRACK_HEADER_WIDTH;
     const time = Math.max(0, x / PIXELS_PER_SECOND);
@@ -92,28 +126,37 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     const deltaTime = deltaX / PIXELS_PER_SECOND;
 
     if (draggingClip.type === "move") {
-      moveClip(draggingClip.id, draggingClip.initialStartTime + deltaTime);
+      const rawTime = draggingClip.initialStartTime + deltaTime;
+      const { time: snappedTime, line } = snapTime(rawTime, draggingClip.id);
+      setSnapLine(line);
+      moveClip(draggingClip.id, snappedTime);
     } else if (draggingClip.type === "trim-start") {
-      const newStartTime = Math.max(
+      const rawStart = Math.max(
         0,
         draggingClip.initialStartTime + deltaTime,
       );
-      const durationDiff = draggingClip.initialStartTime - newStartTime;
+      const { time: snappedStart, line } = snapTime(rawStart, draggingClip.id);
+      setSnapLine(line);
+      const durationDiff = draggingClip.initialStartTime - snappedStart;
       updateClipDuration(
         draggingClip.id,
         Math.max(0.1, draggingClip.initialDuration + durationDiff),
       );
-      moveClip(draggingClip.id, newStartTime);
+      moveClip(draggingClip.id, snappedStart);
     } else if (draggingClip.type === "trim-end") {
+      const rawEnd = draggingClip.initialStartTime + draggingClip.initialDuration + deltaTime;
+      const { time: snappedEnd, line } = snapTime(rawEnd, draggingClip.id);
+      setSnapLine(line);
       updateClipDuration(
         draggingClip.id,
-        Math.max(0.1, draggingClip.initialDuration + deltaTime),
+        Math.max(0.1, snappedEnd - draggingClip.initialStartTime),
       );
     }
   };
 
   const handleMouseUp = () => {
     setDraggingClip(null);
+    setSnapLine(null);
   };
 
   const handleDrop = (e: React.DragEvent, trackId: string) => {
@@ -126,7 +169,8 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
 
     const rect = trackAreaRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const startTime = Math.max(0, x / PIXELS_PER_SECOND);
+    const rawStartTime = Math.max(0, x / PIXELS_PER_SECOND);
+    const { time: startTime } = snapTime(rawStartTime);
 
     addClipToTrack(trackId, {
       assetId: asset.id,
@@ -136,8 +180,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       layer: 0,
       effects: [],
       opacity: 1,
-  volume: 1,
-  transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      volume: 1,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
     });
   };
 
@@ -279,6 +324,16 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                 style={{ left: i * 5 * PIXELS_PER_SECOND }}
               />
             ))}
+
+            {/* Magnetic snap indicator */}
+            {snapLine !== null && (
+              <div
+                className="absolute top-0 bottom-0 z-30 pointer-events-none"
+                style={{ left: snapLine * PIXELS_PER_SECOND }}
+              >
+                <div className="w-px h-full bg-[#1a7a4a]" />
+              </div>
+            )}
 
             {timeline.tracks.map((track) => (
               <div

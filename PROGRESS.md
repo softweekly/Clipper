@@ -151,7 +151,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [ ] Clip grouping and nesting
 - [ ] Keyframe animation for effects and transforms
 - [ ] Speed ramping / time remapping
-- [ ] Magnetic snapping and clip collision detection
+- [x] **Magnetic snapping**: clips and trim edges snap to playhead, clip boundaries, and timeline zero with a visual indicator
 - [ ] Track locking / solo / mute
 
 ### Effects & Compositing
@@ -258,6 +258,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Speed ramping, magnetic snapping, clip grouping**.
-2. **CI pipeline** — automate build, test, and clippy.
-3. **Batch export presets**.
+1. **Clip grouping and nesting**.
+2. **Speed ramping / time remapping**.
+3. **CI pipeline** — automate build, test, and clippy.
+4. **Batch export presets**.
