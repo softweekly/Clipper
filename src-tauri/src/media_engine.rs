@@ -69,6 +69,7 @@ impl MediaEngine {
         output: &Path,
         resolution: (u32, u32),
         fps: u32,
+        captions: &[CaptionSegment],
     ) -> Result<(), String> {
         if segments.is_empty() {
             return Err("No segments to render".to_string());
@@ -138,32 +139,50 @@ impl MediaEngine {
             .collect();
         std::fs::write(&list_path, list_content).map_err(|e| format!("concat list: {}", e))?;
 
+        // Generate SRT if captions exist
+        let mut final_args: Vec<String> = vec![
+            "-y".to_string(),
+            "-f".to_string(),
+            "concat".to_string(),
+            "-safe".to_string(),
+            "0".to_string(),
+            "-i".to_string(),
+            list_path.to_str().ok_or("Invalid list path")?.to_string(),
+        ];
+
+        let srt_path = temp_dir.join("captions.srt");
+        let has_captions = !captions.is_empty();
+        if has_captions {
+            let srt = build_srt(captions);
+            std::fs::write(&srt_path, srt).map_err(|e| format!("srt write: {}", e))?;
+            final_args.push("-vf".to_string());
+            final_args.push(format!(
+                "subtitles={}",
+                srt_path.to_str().ok_or("Invalid srt path")?
+            ));
+        }
+
+        final_args.extend([
+            "-r".to_string(),
+            fps.to_string(),
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-preset".to_string(),
+            "fast".to_string(),
+            "-crf".to_string(),
+            "18".to_string(),
+            "-pix_fmt".to_string(),
+            "yuv420p".to_string(),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-b:a".to_string(),
+            "192k".to_string(),
+            output.to_str().ok_or("Invalid output path")?.to_string(),
+        ]);
+
         // Final concat with re-encode to ensure consistent parameters
         let output_status = Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                list_path.to_str().ok_or("Invalid list path")?,
-                "-r",
-                &fps.to_string(),
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "18",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                output.to_str().ok_or("Invalid output path")?,
-            ])
+            .args(&final_args)
             .output()
             .map_err(|e| format!("ffmpeg failed: {}", e))?;
 
@@ -346,6 +365,30 @@ impl MediaEngine {
         let _ = child.wait();
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptionSegment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+fn build_srt(captions: &[CaptionSegment]) -> String {
+    let mut out = String::new();
+    for (i, cap) in captions.iter().enumerate() {
+        out.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, format_time(cap.start), format_time(cap.end), cap.text));
+    }
+    out
+}
+
+fn format_time(seconds: f64) -> String {
+    let total_ms = (seconds * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let s = (total_ms / 1000) % 60;
+    let m = (total_ms / 60_000) % 60;
+    let h = total_ms / 3_600_000;
+    format!("{:02}:{:02}:{:02},{:03}", h, m, s, ms)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

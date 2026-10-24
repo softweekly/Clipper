@@ -130,10 +130,12 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         if (segments.length === 0) {
           return { error: "No clips to export" };
         }
+        const { captions } = useProjectStore.getState();
         await api.exportTimeline(
           segments,
           (args.output_path as string) || "export_output.mp4",
           resolution,
+          captions,
         );
         return { output: args.output_path || "export_output.mp4" };
       }

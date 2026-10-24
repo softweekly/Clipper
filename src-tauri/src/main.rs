@@ -7,7 +7,8 @@ mod project_manager;
 mod mcp_commands;
 mod ollama_client;
 
-use media_engine::{MediaEngine, RenderSegment};
+use media_engine::{MediaEngine, RenderSegment, CaptionSegment};
+use ai_engine::AiEngine;
 use project_manager::{ProjectManager, RecordingArea};
 use ollama_client::OllamaClient;
 use std::path::Path;
@@ -38,12 +39,14 @@ async fn export_timeline(
     width: u32,
     height: u32,
     fps: u32,
+    captions: Vec<CaptionSegment>,
 ) -> Result<(), String> {
     MediaEngine::render_timeline(
         &segments,
         Path::new(&output_path),
         (width, height),
         fps,
+        &captions,
     )
     .map_err(|e| e.to_string())
 }
@@ -64,6 +67,13 @@ async fn extract_thumbnails(
     .map_err(|e| e.to_string())?;
 
     Ok(paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
+}
+
+#[command]
+async fn generate_captions(path: String) -> Result<Vec<ai_engine::TranscriptionSegment>, String> {
+    AiEngine::transcribe(Path::new(&path))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -126,6 +136,7 @@ fn main() {
             extract_thumbnails,
             save_project,
             load_project,
+            generate_captions,
             start_recording,
             stop_recording,
             chat_with_ai

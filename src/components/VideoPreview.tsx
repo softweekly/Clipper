@@ -12,7 +12,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   onTimeUpdate,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const { timeline, playheadPosition, mediaBin } = useProjectStore();
+  const { timeline, playheadPosition, mediaBin, captions } = useProjectStore();
 
   const getCurrentClip = () => {
     for (const track of timeline.tracks) {
@@ -46,6 +46,10 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
     return currentAsset.path;
   };
+
+  const currentCaption = captions.find(
+    (c) => playheadPosition >= c.startTime && playheadPosition <= c.endTime,
+  );
 
   const videoSrc = getVideoSrc();
 
@@ -105,15 +109,22 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
       {currentAsset && videoSrc ? (
-        <video
-          ref={videoRef}
-          src={videoSrc}
-          className="max-w-full max-h-full object-contain"
-          style={{ filter: cssFilter }}
-          onTimeUpdate={handleTimeUpdate}
-          muted
-          playsInline
-        />
+        <>
+          <video
+            ref={videoRef}
+            src={videoSrc}
+            className="max-w-full max-h-full object-contain"
+            style={{ filter: cssFilter }}
+            onTimeUpdate={handleTimeUpdate}
+            muted
+            playsInline
+          />
+          {currentCaption && (
+            <div className="absolute bottom-12 left-1/2 -translate-x-1/2 bg-black/70 text-white px-4 py-1.5 rounded text-sm font-medium max-w-[80%] text-center">
+              {currentCaption.text}
+            </div>
+          )}
+        </>
       ) : (
         <div className="text-[#555] text-sm flex flex-col items-center gap-3">
           <div className="w-16 h-16 rounded-full border-2 border-dashed border-[#444] flex items-center justify-center">

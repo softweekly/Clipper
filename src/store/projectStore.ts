@@ -19,6 +19,7 @@ interface ProjectStore extends ProjectState {
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
   loadProject: (state: ProjectState) => void;
   updateClipEffects: (clipId: string, effect: Effect) => void;
+  addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -60,6 +61,7 @@ const initialProjectState: ProjectState = {
       { id: "v1", type: "video", clips: [] },
       { id: "v2", type: "video", clips: [] },
       { id: "a1", type: "audio", clips: [] },
+      { id: "c1", type: "caption", clips: [] },
     ],
     duration: 0,
   },
@@ -229,6 +231,19 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...state,
         timeline: { ...state.timeline, tracks: newTracks },
       };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  addCaptions: (segments) =>
+    set((state) => {
+      const newCaptions = segments.map((seg, idx) => ({
+        id: `cap-${Date.now()}-${idx}`,
+        startTime: seg.start,
+        endTime: seg.end,
+        text: seg.text,
+        style: {},
+      }));
+      const next = { ...state, captions: [...state.captions, ...newCaptions] };
       return { ...next, ...pushHistory(state, next) };
     }),
 

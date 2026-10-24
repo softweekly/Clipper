@@ -3,8 +3,9 @@ import { useState, useRef, useEffect } from "react";
 import { type MediaAsset } from "../types/project";
 import { api } from "../services/api";
 import { getThumbnail } from "../services/thumbnails";
+import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen } from "lucide-react";
+import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Subtitles } from "lucide-react";
 
 interface MediaBinProps {
   onImport?: (assets: MediaAsset[]) => void;
@@ -13,8 +14,23 @@ interface MediaBinProps {
 export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
+  const [generatingFor, setGeneratingFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const addCaptions = useProjectStore((s) => s.addCaptions);
+
+  const handleGenerateCaptions = async (asset: MediaAsset) => {
+    if (!asset.path || asset.type !== "video") return;
+    setGeneratingFor(asset.id);
+    try {
+      const segments = await api.generateCaptions(asset.path);
+      addCaptions(segments);
+    } catch (e) {
+      console.error("Caption generation failed", e);
+    } finally {
+      setGeneratingFor(null);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -246,6 +262,19 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                   <div className="absolute top-1 right-1 bg-black/60 text-[9px] text-white px-1 py-0.5 rounded">
                     {asset.duration > 0 ? formatDuration(asset.duration) : "--:--"}
                   </div>
+                  {asset.type === "video" && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleGenerateCaptions(asset);
+                      }}
+                      disabled={generatingFor === asset.id}
+                      className="absolute bottom-1 right-1 p-1 rounded bg-black/60 hover:bg-blue-600/80 text-white transition disabled:opacity-50"
+                      title="Generate captions"
+                    >
+                      <Subtitles size={10} />
+                    </button>
+                  )}
                 </div>
                 <div className="p-2">
                   <p className="text-[10px] font-medium text-[#ccc] truncate">{asset.name}</p>

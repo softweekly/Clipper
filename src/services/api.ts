@@ -7,40 +7,48 @@ export interface RenderSegment {
   filter?: string;
 }
 
+export interface TranscriptionSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
 export const api = {
   // AI Director API
   async chatWithAi(model: string, prompt: string): Promise<string> {
-    return await invoke("chat_with_ai", { model, prompt });
+    return invoke("chat_with_ai", { model, prompt });
   },
 
   // Media Operations
-  async getMetadata(path: string): Promise<any> {
-    return await invoke("get_media_metadata", { path });
+  async getMetadata(path: string): Promise<unknown> {
+    return invoke("get_media_metadata", { path });
   },
 
-  async fetchMediaMetadata(path: string): Promise<any> {
-    return await this.getMetadata(path);
+  async fetchMediaMetadata(path: string): Promise<unknown> {
+    return api.getMetadata(path);
   },
 
   async trimMedia(inputPath: string, outputPath: string, start: number, duration: number): Promise<void> {
-    return await invoke("trim_media", { inputPath, outputPath, start, duration });
+    return invoke("trim_media", { inputPath, outputPath, start, duration });
   },
 
   async renderSequence(inputPaths: string[], outputPath: string): Promise<void> {
-    return await invoke("render_sequence", { inputPaths, outputPath });
+    return invoke("render_sequence", { inputPaths, outputPath });
   },
 
   async exportTimeline(
     segments: RenderSegment[],
     outputPath: string,
     resolution: { width: number; height: number; fps: number },
+    captions: TranscriptionSegment[] = [],
   ): Promise<void> {
-    return await invoke("export_timeline", {
+    return invoke("export_timeline", {
       segments,
       outputPath,
       width: resolution.width,
       height: resolution.height,
       fps: resolution.fps,
+      captions,
     });
   },
 
@@ -50,15 +58,19 @@ export const api = {
     duration: number,
     count: number,
   ): Promise<string[]> {
-    return await invoke("extract_thumbnails", { inputPath, outputDir, duration, count });
+    return invoke("extract_thumbnails", { inputPath, outputDir, duration, count });
+  },
+
+  async generateCaptions(path: string): Promise<TranscriptionSegment[]> {
+    return invoke("generate_captions", { path });
   },
 
   // Recording API
-  async startRecording(outputPath: string, crop: any, recordMic: boolean): Promise<void> {
-    return await invoke("start_recording", { outputPath, crop, recordMic });
+  async startRecording(outputPath: string, crop: unknown, recordMic: boolean): Promise<void> {
+    return invoke("start_recording", { outputPath, crop, recordMic });
   },
 
   async stopRecording(): Promise<void> {
-    return await invoke("stop_recording");
+    return invoke("stop_recording");
   },
 };

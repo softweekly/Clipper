@@ -56,6 +56,7 @@ export const App: React.FC = () => {
     loadProject: loadProjectState,
     undo,
     redo,
+    captions,
   } = useProjectStore();
 
   const playbackRef = useRef<number | null>(null);
@@ -147,7 +148,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      await api.exportTimeline(segments, "export_output.mp4", resolution);
+      await api.exportTimeline(segments, "export_output.mp4", resolution, captions);
       alert("Export completed: export_output.mp4");
     } catch (e) {
       alert("Export failed: " + e);

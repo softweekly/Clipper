@@ -23,6 +23,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     mediaBin,
     moveClip,
     updateClipDuration,
+    captions,
   } = useProjectStore();
 
   const PIXELS_PER_SECOND = 40;
@@ -274,6 +275,22 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                     </div>
                   );
                 })}
+
+                {/* Caption segments */}
+                {track.type === "caption" &&
+                  captions.map((caption) => (
+                    <div
+                      key={caption.id}
+                      className="absolute top-2 h-[calc(100%-16px)] rounded bg-yellow-500/20 border border-yellow-500/50 flex items-center px-2 overflow-hidden"
+                      style={{
+                        left: caption.startTime * PIXELS_PER_SECOND,
+                        width: Math.max(24, (caption.endTime - caption.startTime) * PIXELS_PER_SECOND),
+                      }}
+                      title={caption.text}
+                    >
+                      <span className="text-[9px] text-yellow-200 truncate">{caption.text}</span>
+                    </div>
+                  ))}
 
                 {/* Audio waveform placeholder */}
                 {track.type === "audio" &&
