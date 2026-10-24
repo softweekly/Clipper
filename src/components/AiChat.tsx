@@ -107,7 +107,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
           duration: (args.duration as number) || asset.duration,
           offset: (args.offset as number) || 0,
           layer: 0,
-          effects: [], opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+          effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
         });
         return { added: true };
       }

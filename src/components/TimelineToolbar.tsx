@@ -1,6 +1,6 @@
 import type React from "react";
 import { useProjectStore } from "../store/projectStore";
-import { Scissors, Trash2, Crop, Gauge, Mic, Magnet, Grid3X3, Type, Music, Image, Undo, Redo } from "lucide-react";
+import { Scissors, Trash2, Crop, Gauge, Mic, Magnet, Grid3X3, Type, Music, Image, Undo, Redo, ZoomIn, ZoomOut } from "lucide-react";
 
 export const TimelineToolbar: React.FC = () => {
   const { undo, redo, canUndo, canRedo, splitClip, removeClip, playheadPosition, timeline } = useProjectStore();

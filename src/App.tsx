@@ -7,6 +7,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { EffectsPanel } from "./components/EffectsPanel";
 import { RecordingPanel } from "./components/RecordingPanel";
 import { AiChat } from "./components/AiChat";
+import { AudioMixer } from "./components/AudioMixer";
 import { api } from "./services/api";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
@@ -213,6 +214,7 @@ export const App: React.FC = () => {
   const buildMultiTrackSegments = (
     videoTracks: (typeof timeline.tracks)[number][],
     assets: typeof mediaBin,
+    allTransitions: typeof transitions,
     filterFn: (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]) => string | undefined,
   ): api.RenderSegment[] => {
     const allClips = videoTracks.flatMap((track) =>
@@ -220,11 +222,21 @@ export const App: React.FC = () => {
     );
     if (allClips.length === 0) return [];
 
-    // Collect unique time boundaries.
+    // Collect all time boundaries including transition cut points.
     const boundaries = new Set<number>();
     for (const clip of allClips) {
       boundaries.add(clip.startTime);
       boundaries.add(clip.startTime + clip.duration);
+    }
+    for (const t of allTransitions) {
+      const fromClip = allClips.find((c) => c.id === t.fromClipId);
+      const toClip = allClips.find((c) => c.id === t.toClipId);
+      if (!fromClip || !toClip) continue;
+      const half = Math.min(t.duration / 2, fromClip.duration, toClip.duration);
+      if (half <= 0.05) continue;
+      const cut = fromClip.startTime + fromClip.duration;
+      boundaries.add(Math.max(0, cut - half));
+      boundaries.add(cut + half);
     }
     const sorted = Array.from(boundaries).sort((a, b) => a - b);
 
@@ -232,32 +244,74 @@ export const App: React.FC = () => {
     for (let i = 0; i < sorted.length - 1; i++) {
       const start = sorted[i];
       const end = sorted[i + 1];
-      const duration = end - start;
-      if (duration < 0.001) continue;
+      const intervalDuration = end - start;
+      if (intervalDuration < 0.001) continue;
 
       const layers: api.RenderLayer[] = [];
       for (const track of videoTracks) {
-        // Find a clip that covers the interval start.
-        const clip = track.clips.find(
+        const clipAtStart = track.clips.find(
           (c) => start >= c.startTime && start < c.startTime + c.duration,
         );
-        if (!clip) continue;
-        const asset = assets.find((a) => a.id === clip.assetId);
-        if (!asset?.path) continue;
 
-        layers.push({
-          path: asset.path,
-          offset: clip.offset + (start - clip.startTime),
-          duration,
-          opacity: clip.opacity,
-          transform: clip.transform,
-          blendMode: getBlendMode(clip.effects),
-          filter: filterFn(clip.effects),
-        });
+        if (clipAtStart) {
+          const asset = assets.find((a) => a.id === clipAtStart.assetId);
+          if (!asset?.path) continue;
+
+          const clipEnd = clipAtStart.startTime + clipAtStart.duration;
+          const nextOnTrack = track.clips.find(
+            (c) => Math.abs(c.startTime - clipEnd) < 0.02,
+          );
+          const activeTransition = nextOnTrack
+            ? allTransitions.find(
+                (t) => t.trackId === track.id && t.fromClipId === clipAtStart.id && t.toClipId === nextOnTrack.id,
+              )
+            : undefined;
+
+          if (activeTransition && start + intervalDuration > clipEnd - activeTransition.duration / 2) {
+            const half = Math.min(
+              activeTransition.duration / 2,
+              clipAtStart.duration,
+              nextOnTrack.duration,
+            );
+            if (half > 0.05) {
+              const nextAsset = assets.find((a) => a.id === nextOnTrack.assetId);
+              if (nextAsset?.path) {
+                layers.push({
+                  path: asset.path,
+                  offset: clipAtStart.offset + clipAtStart.duration - half,
+                  duration: intervalDuration,
+                  opacity: clipAtStart.opacity,
+                  volume: clipAtStart.volume,
+                  transform: clipAtStart.transform,
+                  blendMode: getBlendMode(clipAtStart.effects),
+                  filter: filterFn(clipAtStart.effects),
+                  transition: {
+                    toPath: nextAsset.path,
+                    toOffset: nextOnTrack.offset,
+                    type: activeTransition.type,
+                    duration: activeTransition.duration,
+                  },
+                });
+                continue;
+              }
+            }
+          }
+
+          layers.push({
+            path: asset.path,
+            offset: clipAtStart.offset + (start - clipAtStart.startTime),
+            duration: intervalDuration,
+            opacity: clipAtStart.opacity,
+            volume: clipAtStart.volume,
+            transform: clipAtStart.transform,
+            blendMode: getBlendMode(clipAtStart.effects),
+            filter: filterFn(clipAtStart.effects),
+          });
+        }
       }
 
       if (layers.length > 0) {
-        segments.push({ duration, layers });
+        segments.push({ duration: intervalDuration, layers });
       }
     }
 
@@ -299,32 +353,38 @@ export const App: React.FC = () => {
   const effectsToFfmpegFilter = (effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[]): string | undefined => {
     const parts: string[] = [];
     for (const effect of effects) {
-      const value = effect.params.value as number;
+      if (effect.enabled === false) continue;
+      const value = effect.params.value as number | string;
       switch (effect.id) {
         case "blur":
           parts.push(`boxblur=${value}:${value}`);
           break;
         case "brightness":
-          parts.push(`eq=brightness=${(value - 100) / 100}`);
+          parts.push(`eq=brightness=${((value as number) - 100) / 100}`);
           break;
         case "contrast":
-          parts.push(`eq=contrast=${value / 100}`);
+          parts.push(`eq=contrast=${(value as number) / 100}`);
           break;
         case "saturate":
-          parts.push(`eq=saturation=${value / 100}`);
+          parts.push(`eq=saturation=${(value as number) / 100}`);
           break;
         case "hue-rotate":
-          parts.push(`hue=h=${value * 3.14159 / 180}`);
+          parts.push(`hue=h=${(value as number) * 3.14159 / 180}`);
           break;
         case "grayscale":
-          if (value > 0) parts.push(`colorchannelmixer=.3:.4:.3:0:.3:.4:.3:0:.3:.4:.3`);
+          if ((value as number) > 0) parts.push(`colorchannelmixer=.3:.4:.3:0:.3:.4:.3:0:.3:.4:.3`);
           break;
         case "sepia":
-          if (value > 0) parts.push(`colorchannelmixer=.39:.769:.189:0:.349:.686:.168:0:.272:.534:.131`);
+          if ((value as number) > 0) parts.push(`colorchannelmixer=.39:.769:.189:0:.349:.686:.168:0:.272:.534:.131`);
           break;
         case "invert":
-          if (value > 0) parts.push(`negate`);
+          if ((value as number) > 0) parts.push(`negate`);
           break;
+        case "lut": {
+          const path = (value as string).replace(/'/g, "'\\''");
+          if (path) parts.push(`lut3d=file='${path}'`);
+          break;
+        }
       }
     }
     return parts.length > 0 ? parts.join(",") : undefined;
@@ -615,6 +675,8 @@ export const App: React.FC = () => {
           <AiChat settings={aiSettings} />
         </aside>
       </div>
+
+      <AudioMixer isPlaying={isPlaying} playheadPosition={playheadPosition} />
 
       {/* Footer */}
       <footer className="h-5 bg-[#0f0f0f] border-t border-[#1a1a1a] flex items-center px-3 justify-between text-[9px] text-[#666]">

@@ -1,6 +1,4 @@
-# Clipper Development Progress
-
-> Last updated: after commit `874a014`
+> Last updated: after multi-track transitions, audio mixing, and LUT export
 > Project: Clipper — a Filmora 15-inspired AI video editor (NLE)
 > Stack: React + TypeScript + Tailwind CSS, Tauri, Rust, FFmpeg
 
@@ -49,14 +47,16 @@ Build a desktop non-linear video editor that closely resembles the look and work
   - blur, brightness, contrast, saturation, hue, grayscale, sepia, invert
 - [x] CSS filter preview in `VideoPreview`
 - [x] FFmpeg filter string translation during export
-- [x] **Opacity, blend mode, and transform controls** (X, Y, scale, rotation)
-- [x] **LUT file path input** for future 3D LUT export
+- [x] **Opacity, blend mode, transform controls** (X, Y, scale, rotation)
+- [x] **LUT file path input** applied in FFmpeg export via `lut3d`
 
 ### Audio
 
 - [x] Real audio waveform extraction via FFmpeg PCM decode
 - [x] Canvas-based waveform rendering on audio tracks
 - [x] Waveform caching service
+- [x] **Real-time audio playback and mixing** using Web Audio API for all active audio/video clips
+- [x] **Per-clip volume control** with UI slider
 
 ### Captions
 
@@ -73,6 +73,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Timeline transition handles between adjacent clips
 - [x] Transition-aware export segmentation
 - [x] FFmpeg `xfade` + `acrossfade` rendering
+- [x] **Multi-track transition compositing**: transitions on one video track are rendered as a layer within multi-track composited segments
 
 ### Export
 
@@ -83,6 +84,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Hardware encoder auto-detection (NVENC / AMF / QuickSync) with libx264 fallback
 - [x] SRT caption burn-in
 - [x] Transition rendering
+- [x] **3D LUT color grading export** via `lut3d`
 
 ### Recording
 
@@ -148,7 +150,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### Effects & Compositing
 
 - [ ] Full filter graph editor (node-based or stacked filters)
-- [ ] Blend modes and opacity per clip
 - [ ] Motion graphics / titles generator
 - [ ] Sticker / overlay library
 - [ ] Green-screen keyer UI beyond chroma-key fallback
@@ -156,7 +157,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Audio
 
-- [ ] Real audio playback and mixing
 - [ ] Volume keyframes and normalization
 - [ ] Noise reduction and EQ filters
 - [ ] Voiceover recording directly into timeline
@@ -196,9 +196,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 1. **Whisper binary not bundled** — The app downloads the model but requires the user to install `whisper-cli` / `whisper-main` and add it to PATH. UI alerts on failure.
 2. **Background removal fallback** — Uses green-screen chroma key unless a real ONNX MediaPipe model URL is configured.
 3. **Export path is hardcoded** — Currently writes `export_output.mp4` in the working directory; needs a save dialog.
-4. **No real audio playback** — Audio waveforms render, but there is no audible timeline mix yet.
-5. **Multi-track transitions** — When multiple video tracks overlap a transition interval, the transition is not yet composited with the other layers.
-6. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
+4. **Audio playback duplication** — Audio mixing creates separate hidden media elements, duplicating decode for video clips. Acceptable for basic mixing but not optimal for 4K+ sources.
+5. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
 
 ---
 
@@ -209,7 +208,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npm run build` | ✅ Passing |
 | `npm test` | ✅ 11 tests passing |
 | `cargo check` | ✅ Passing |
-| `cargo clippy --all-targets --all-features` | ✅ Passing (only pre-existing dead-code warnings) |
+| `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test` | ✅ Passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
@@ -224,6 +223,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Media bin | `src/components/MediaBin.tsx` |
 | Preview | `src/components/VideoPreview.tsx` |
 | Effects | `src/components/EffectsPanel.tsx` |
+| Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
 | State store | `src/store/projectStore.ts` |
 | API | `src/services/api.ts`, `src/services/projectService.ts` |
@@ -241,8 +241,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ## 🏁 Next Recommended Milestones
 
 1. **Export dialog + progress** — Let users choose output path/codecs and show render progress.
-2. **Real audio playback / mixing** — Add an HTML5 audio element driven by the timeline playhead.
-3. **Advanced transitions UI** — Add duration control, preview thumbnails, and more transition types.
-4. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
-5. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
-6. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.
+2. **Advanced transitions UI** — Add duration control, preview thumbnails, and more transition types.
+3. **Full segmentation model integration** — Provide a real MediaPipe/ONNX model URL and per-frame alpha matte pipeline.
+4. **MCP state sync** — Bridge the standalone MCP server to the running Tauri app via a local socket or shared state.
+5. **E2E test harness** — Add Tauri driver or Playwright tests for the import-to-export golden path.

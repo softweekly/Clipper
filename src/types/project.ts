@@ -32,6 +32,7 @@ export interface Clip {
   layer: number;
   effects: Effect[];
   opacity: number; // 0.0 - 1.0
+  volume: number; // 0.0 - 1.0
   transform: Transform;
 }
 

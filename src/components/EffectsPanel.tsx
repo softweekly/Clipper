@@ -36,6 +36,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
     updateClipEffects,
     updateClipOpacity,
     updateClipTransform,
+    updateClipVolume,
   } = useProjectStore();
 
   const selectedClip = selectedClipId
@@ -86,6 +87,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
 
   const transform = selectedClip?.transform ?? { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 };
   const opacity = selectedClip?.opacity ?? 1;
+  const volume = selectedClip?.volume ?? 1;
   const blendMode = (selectedClip?.effects.find((e) => e.id === "blend-mode")?.params.value as string) || "normal";
   const lutPath = (selectedClip?.effects.find((e) => e.id === "lut")?.params.value as string) || "";
 
@@ -122,6 +124,23 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
               className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
             />
             <span className="text-[10px] font-mono text-[#888] w-12 text-right">{Math.round(opacity * 100)}%</span>
+          </div>
+        </div>
+
+        {/* Volume */}
+        <div className="space-y-1">
+          <label className="text-[11px] font-medium text-[#aaa]">Volume</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={volume}
+              onChange={(e) => updateClipVolume(selectedClipId, parseFloat(e.target.value))}
+              className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
+            />
+            <span className="text-[10px] font-mono text-[#888] w-12 text-right">{Math.round(volume * 100)}%</span>
           </div>
         </div>
 

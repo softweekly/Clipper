@@ -5,6 +5,7 @@ export interface RenderLayer {
   offset: number;
   duration: number;
   opacity?: number;
+  volume?: number;
   transform?: {
     x: number;
     y: number;
@@ -14,6 +15,12 @@ export interface RenderLayer {
   };
   blendMode?: string;
   filter?: string;
+  transition?: {
+    toPath: string;
+    toOffset: number;
+    type: string;
+    duration: number;
+  };
 }
 
 export interface RenderSegment {

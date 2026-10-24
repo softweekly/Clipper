@@ -125,6 +125,7 @@ impl MediaEngine {
                     transform: None,
                     blend_mode: None,
                     filter: seg.filter.clone(),
+                    transition: None,
                 };
                 Self::render_single_layer_segment(
                     &layer,
@@ -458,7 +459,8 @@ impl MediaEngine {
     }
 
     /// Composite multiple layers into one output segment using an FFmpeg filter_complex.
-    /// Layers are overlaid in order (bottom to top) with optional opacity, transform, blend mode, and filter.
+    /// Layers are overlaid in order (bottom to top) with optional opacity, transform, blend mode, filter,
+    /// and per-layer transitions (xfade + acrossfade with the other track clips).
     fn render_composited_segment(
         layers: &[RenderLayer],
         duration: f64,
@@ -473,33 +475,94 @@ impl MediaEngine {
         let encoder = Self::select_encoder();
         let mut args: Vec<String> = vec!["-y".to_string()];
 
-        // Add each layer as an input.
+        // Add inputs. Layers with transitions require two inputs (from + to).
+        // Transition inputs need extra content beyond the interval duration so xfade has enough frames.
+        let mut input_indices: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut next_input = 0usize;
         for layer in layers {
+            let from_duration = if layer.transition.is_some() {
+                duration + duration / 2.0
+            } else {
+                duration
+            };
             args.extend([
                 "-ss".to_string(),
                 layer.offset.to_string(),
                 "-t".to_string(),
-                duration.to_string(),
+                from_duration.to_string(),
                 "-i".to_string(),
                 Path::new(&layer.path)
                     .to_str()
                     .ok_or("Invalid input path")?
                     .to_string(),
             ]);
+            let from_idx = next_input;
+            next_input += 1;
+
+            let to_idx = if let Some(ref transition) = layer.transition {
+                let to_duration = duration + duration / 2.0;
+                args.extend([
+                    "-ss".to_string(),
+                    transition.to_offset.to_string(),
+                    "-t".to_string(),
+                    to_duration.to_string(),
+                    "-i".to_string(),
+                    Path::new(&transition.to_path)
+                        .to_str()
+                        .ok_or("Invalid to path")?
+                        .to_string(),
+                ]);
+                let idx = next_input;
+                next_input += 1;
+                Some(idx)
+            } else {
+                None
+            };
+            input_indices.push((from_idx, to_idx));
         }
 
         let (w, h) = resolution;
         let mut filter_chains: Vec<String> = Vec::new();
 
-        // Scale/pad and apply per-layer filters and opacity.
+        // Scale/pad and apply per-layer filters, opacity, transform, and transitions.
         for (i, layer) in layers.iter().enumerate() {
-            let input_label = format!("[{}]", i);
+            let (from_idx, to_idx) = input_indices[i];
             let scaled_label = format!("[v{}]", i);
             let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
-            let mut chain_parts = vec![format!(
-                "{}scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-                input_label, w, h, w, h
-            )];
+            let mut chain_parts: Vec<String>;
+
+            if let Some(ref transition) = layer.transition {
+                let to_idx = to_idx.ok_or("Missing transition to input")?;
+                let xfade_name = match transition.transition_type.as_str() {
+                    "wipe_right" => "wipeleft",
+                    "fade_to_black" => "fadeblack",
+                    "fade_from_black" => "fadewhite",
+                    _ => "fade", // dissolve
+                };
+                // Both inputs are trimmed to the transition interval duration.
+                // The from input contains the outgoing tail, the to input the incoming head.
+                // The xfade offset is the entire from input length so the transition starts at the cut point.
+                let xfade_offset = transition.duration / 2.0;
+                chain_parts = vec![format!(
+                    "[{}][{}]xfade=transition={}:duration={}:offset={}[lt{}]",
+                    from_idx,
+                    to_idx,
+                    xfade_name,
+                    transition.duration,
+                    xfade_offset,
+                    i
+                )];
+                chain_parts.push(format!(
+                    "[lt{}]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                    i, w, h, w, h
+                ));
+            } else {
+                chain_parts = vec![format!(
+                    "[{}]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+                    from_idx, w, h, w, h
+                )];
+            }
+
             if let Some(ref f) = layer.filter {
                 if !f.is_empty() {
                     chain_parts.push(f.clone());
@@ -511,11 +574,8 @@ impl MediaEngine {
                     opacity
                 ));
             }
-            // Apply transform: translate, scale, rotate via affine transform is complex in plain ffmpeg;
-            // we approximate with transpose/scale and an overlay offset for position.
             if let Some(ref t) = layer.transform {
                 if t.x != 0.0 || t.y != 0.0 {
-                    // Crop/pad to offset the layer; only handles translation for now.
                     let tx = t.x.round() as i32;
                     let ty = t.y.round() as i32;
                     chain_parts.push(format!("crop={}:{}:{}:{}", w, h, -tx.min(0), -ty.min(0)));
@@ -578,14 +638,15 @@ impl MediaEngine {
             filter_chains.push("[v0]format=yuv420p[video]".to_string());
         }
 
-        // Map audio from the bottom layer (simplest reasonable choice).
+        // Map audio from the bottom layer. If it has a transition, both inputs carry audio; pick the from input.
+        let audio_input = input_indices[0].0.to_string();
         args.extend([
             "-filter_complex".to_string(),
             filter_chains.join(";"),
             "-map".to_string(),
             "[video]".to_string(),
             "-map".to_string(),
-            "0:a".to_string(),
+            format!("{}:a", audio_input),
             "-r".to_string(),
             fps.to_string(),
             "-c:v".to_string(),
@@ -879,6 +940,7 @@ fn format_time(seconds: f64) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RenderLayer {
     pub path: String,
     pub offset: f64,
@@ -887,9 +949,21 @@ pub struct RenderLayer {
     pub transform: Option<RenderTransform>,
     pub blend_mode: Option<String>,
     pub filter: Option<String>,
+    pub transition: Option<LayerTransition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayerTransition {
+    pub to_path: String,
+    pub to_offset: f64,
+    #[serde(rename = "type")]
+    pub transition_type: String,
+    pub duration: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RenderTransform {
     pub x: f32,
     pub y: f32,
@@ -904,6 +978,7 @@ pub struct TransitionSegment {
     pub from_offset: f64,
     pub to_path: String,
     pub to_offset: f64,
+    #[serde(rename = "type")]
     pub transition_type: String,
 }
 

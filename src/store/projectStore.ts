@@ -24,6 +24,7 @@ interface ProjectStore extends ProjectState {
   updateClipEffects: (clipId: string, effect: Effect) => void;
   updateClipOpacity: (clipId: string, opacity: number) => void;
   updateClipTransform: (clipId: string, transform: Transform) => void;
+  updateClipVolume: (clipId: string, volume: number) => void;
   addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
   addTransition: (transition: Omit<Transition, "id">) => void;
   removeTransition: (id: string) => void;
@@ -309,6 +310,18 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...track,
         clips: track.clips.map((clip) =>
           clip.id === clipId ? { ...clip, transform: { ...clip.transform, ...transform } } : clip,
+        ),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateClipVolume: (clipId, volume) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, volume: Math.max(0, Math.min(1, volume)) } : clip,
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
