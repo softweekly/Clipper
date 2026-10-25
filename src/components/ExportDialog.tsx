@@ -1,8 +1,15 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import type { RenderSegment } from "../services/api.ts";
 import { useRenderQueueStore } from "../store/renderQueueStore.ts";
-import { X, FileVideo, Settings2, ListPlus } from "lucide-react";
+import {
+  useExportPresetsStore,
+  type ResolutionPreset,
+  type CodecPreset,
+  type BitratePreset,
+  type ExportPreset,
+} from "../store/exportPresetsStore.ts";
+import { X, FileVideo, Settings2, ListPlus, Save, Trash2 } from "lucide-react";
 
 interface ExportDialogProps {
   isOpen: boolean;
@@ -13,16 +20,20 @@ interface ExportDialogProps {
   defaultFilename?: string;
 }
 
-type PresetKey = "source" | "4k" | "1080p" | "720p" | "540p";
-type CodecKey = "auto" | "h264" | "hevc" | "prores";
-type BitrateKey = "auto" | "8M" | "12M" | "20M" | "40M" | "80M";
+type CodecKey = CodecPreset;
+type BitrateKey = BitratePreset;
 
-const PRESETS: Record<PresetKey, { width: number; height: number; label: string }> = {
+const RESOLUTIONS: Record<
+  ResolutionPreset,
+  { width: number; height: number; label: string }
+> = {
   source: { width: 0, height: 0, label: "Source" },
   "4k": { width: 3840, height: 2160, label: "4K (3840×2160)" },
   "1080p": { width: 1920, height: 1080, label: "1080p (1920×1080)" },
   "720p": { width: 1280, height: 720, label: "720p (1280×720)" },
   "540p": { width: 960, height: 540, label: "540p (960×540)" },
+  "1080x1920": { width: 1080, height: 1920, label: "1080×1920" },
+  "720x1280": { width: 720, height: 1280, label: "720×1280" },
 };
 
 const CODECS: Record<CodecKey, { label: string; ffmpeg: string }> = {
@@ -66,30 +77,44 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   defaultFilename = "export.mp4",
 }) => {
   const [outputPath, setOutputPath] = useState<string>("");
-  const [preset, setPreset] = useState<PresetKey>("source");
+  const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>("source");
   const [codec, setCodec] = useState<CodecKey>("auto");
   const [bitrate, setBitrate] = useState<BitrateKey>("auto");
   const [queuedJobId, setQueuedJobId] = useState<string | null>(null);
-  const addJob = useRenderQueueStore((s) => s.addJob);
+  const [presetName, setPresetName] = useState<string>("");
+  const [showSavePreset, setShowSavePreset] = useState(false);
 
-  const effectiveResolution = React.useMemo(() => {
-    if (preset === "source") return resolution;
-    const target = PRESETS[preset];
+  const addJob = useRenderQueueStore((s) => s.addJob);
+  const allPresets = useExportPresetsStore((s) => s.getAllPresets());
+  const addCustomPreset = useExportPresetsStore((s) => s.addCustomPreset);
+  const removeCustomPreset = useExportPresetsStore((s) => s.removeCustomPreset);
+
+  const effectiveResolution = useMemo(() => {
+    if (resolutionPreset === "source") return resolution;
+    const target = RESOLUTIONS[resolutionPreset];
     return {
       ...keepAspectResolution(resolution, target.width, target.height),
       fps: resolution.fps,
     };
-  }, [preset, resolution]);
+  }, [resolutionPreset, resolution]);
 
   useEffect(() => {
     if (!isOpen) {
       setOutputPath("");
-      setPreset("source");
+      setResolutionPreset("source");
       setCodec("auto");
       setBitrate("auto");
       setQueuedJobId(null);
+      setPresetName("");
+      setShowSavePreset(false);
     }
   }, [isOpen]);
+
+  const applyPreset = (preset: ExportPreset) => {
+    setResolutionPreset(preset.resolution);
+    setCodec(preset.codec);
+    setBitrate(preset.bitrate);
+  };
 
   const handleBrowse = async () => {
     try {
@@ -124,11 +149,24 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
     setQueuedJobId(id);
   };
 
+  const handleSavePreset = () => {
+    const name = presetName.trim();
+    if (!name) return;
+    addCustomPreset({
+      name,
+      resolution: resolutionPreset,
+      codec,
+      bitrate,
+    });
+    setPresetName("");
+    setShowSavePreset(false);
+  };
+
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
-      <div className="w-[480px] max-w-[90vw] bg-[#161616] border border-[#2a2a2a] rounded-lg shadow-2xl text-white overflow-hidden">
+      <div className="w-[520px] max-w-[92vw] bg-[#161616] border border-[#2a2a2a] rounded-lg shadow-2xl text-white overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#2a2a2a]">
           <div className="flex items-center gap-2 text-sm font-semibold text-[#ddd]">
             <FileVideo size={16} className="text-[#1a7a4a]" />
@@ -178,15 +216,80 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium text-[#aaa]">Presets</label>
+                  <button
+                    onClick={() => setShowSavePreset((s) => !s)}
+                    className="text-[10px] text-blue-400 hover:text-blue-300 flex items-center gap-1"
+                  >
+                    <Save size={10} />
+                    {showSavePreset ? "Cancel" : "Save current"}
+                  </button>
+                </div>
+
+                {showSavePreset && (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={presetName}
+                      onChange={(e) => setPresetName(e.target.value)}
+                      placeholder="Preset name..."
+                      className="flex-1 bg-[#0f0f0f] border border-[#2a2a2a] rounded px-2 py-1 text-xs text-white placeholder:text-[#555] focus:outline-none"
+                    />
+                    <button
+                      onClick={handleSavePreset}
+                      disabled={!presetName.trim()}
+                      className="bg-[#1a7a4a] hover:bg-[#1f8f59] disabled:bg-[#1a3a2a] disabled:text-[#888] text-white text-xs font-medium px-3 py-1 rounded transition"
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2">
+                  {allPresets.map((preset) => {
+                    const isCustom = preset.custom;
+                    const isActive =
+                      preset.resolution === resolutionPreset &&
+                      preset.codec === codec &&
+                      preset.bitrate === bitrate;
+                    return (
+                      <div key={preset.id} className="relative group">
+                        <button
+                          onClick={() => applyPreset(preset)}
+                          className={`w-full text-left px-2 py-1.5 rounded border text-[10px] transition ${
+                            isActive
+                              ? "bg-[#1a3a2a] border-[#2a4a2a] text-green-400"
+                              : "bg-[#1a1a1a] border-[#333] text-[#aaa] hover:border-[#555]"
+                          }`}
+                        >
+                          {preset.name}
+                        </button>
+                        {isCustom && (
+                          <button
+                            onClick={() => removeCustomPreset(preset.id)}
+                            className="absolute top-0.5 right-0.5 p-0.5 text-[#666] hover:text-red-400 opacity-0 group-hover:opacity-100 transition"
+                            title="Delete preset"
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-[#aaa]">Preset</label>
+                  <label className="text-[11px] font-medium text-[#aaa]">Resolution</label>
                   <select
-                    value={preset}
-                    onChange={(e) => setPreset(e.target.value as PresetKey)}
+                    value={resolutionPreset}
+                    onChange={(e) => setResolutionPreset(e.target.value as ResolutionPreset)}
                     className="w-full bg-[#0f0f0f] border border-[#2a2a2a] rounded px-2 py-1.5 text-xs text-white focus:outline-none"
                   >
-                    {Object.entries(PRESETS).map(([key, p]) => (
+                    {Object.entries(RESOLUTIONS).map(([key, p]) => (
                       <option key={key} value={key}>
                         {p.label}
                       </option>

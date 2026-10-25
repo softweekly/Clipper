@@ -124,7 +124,17 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Fade presets | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("fadeIn")` creates 0 → volume keyframes |
 | Normalize filter | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("normalize")` adds an `audio-normalize` effect to the clip |
 
-### 7. End-to-End (E2E) Manual Verification
+### 9. Export Presets Tests
+
+**Goal:** Verify built-in and custom export presets.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Built-in presets | `npm test -- tests/exportPresetsStore.test.ts` | `getAllPresets()` includes YouTube, Reel, Web, and ProRes presets |
+| Save custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `addCustomPreset` returns the new preset id and it appears in `getAllPresets()` |
+| Remove custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `removeCustomPreset` removes the preset from the list |
+
+### 10. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 
@@ -145,9 +155,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **11** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
 | **12** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
 | **13** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
-| **14** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **15** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **16** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **14** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
+| **15** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
+| **16** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **17** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **18** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 
