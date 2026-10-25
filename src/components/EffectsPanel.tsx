@@ -1,6 +1,7 @@
 import type React from "react";
 import { useProjectStore } from "../store/projectStore";
 import type { Transform } from "../types/project";
+import { KeyframesEditor } from "./KeyframesEditor";
 
 interface EffectsPanelProps {
   selectedClipId: string | null;
@@ -264,6 +265,16 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
             </div>
           </div>
         </div>
+
+        {
+          selectedClip && selectedClipId && (
+            <KeyframesEditor
+              clip={selectedClip}
+              clipId={selectedClipId}
+              playheadPosition={playheadPosition}
+            />
+          )
+        }
 
         {/* Audio filters */}
         <div className="space-y-2 border-t border-[#222] pt-3">

@@ -258,7 +258,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Keyframe animation for effects and transforms**.
+1. [x] **Keyframe animation for effects and transforms** — generic `Keyframe` model, keyframe editor UI for opacity, transform, and color effects; real-time preview interpolation; per-interval FFmpeg export filters for opacity, transform, and effects.
 2. [x] **CI pipeline** — GitHub Actions workflow for frontend build/test, Rust clippy, Rust tests, and MCP server binary build.
 3. [x] **Batch export presets** — built-in presets (YouTube, Reel, Web, ProRes), custom preset save/delete, preset grid in ExportDialog.
 4. [x] **Track locking / solo / mute** — per-track lock (prevents edits), solo/mute (audio preview), visible/hide (video preview).

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Clip, MediaAsset, Effect } from "../types/project";
+import { evaluateKeyframes } from "../utils/keyframes";
 
 interface VideoPreviewProps {
   isPlaying: boolean;
@@ -31,28 +32,37 @@ function getVideoSrc(asset: MediaAsset, quality: "full" | "half" | "quarter" = "
   return path;
 }
 
-function cssFilterFromEffects(effects: Effect[]): string {
+function cssFilterFromEffects(
+  effects: Effect[],
+  keyframes?: Record<string, import("../types/project").Keyframe[]>,
+  localTime?: number,
+): string {
   const enabled = effects.filter((e) => e.enabled !== false && e.id !== "blend-mode");
   return enabled
     .map((effect) => {
       const value = effect.params.value as number;
+      const kf = keyframes?.[`effects.${effect.id}`];
+      const animatedValue =
+        kf && typeof localTime === "number"
+          ? evaluateKeyframes(kf, localTime) ?? value
+          : value;
       switch (effect.id) {
         case "blur":
-          return `blur(${value}px)`;
+          return `blur(${animatedValue}px)`;
         case "brightness":
-          return `brightness(${value}%)`;
+          return `brightness(${animatedValue}%)`;
         case "contrast":
-          return `contrast(${value}%)`;
+          return `contrast(${animatedValue}%)`;
         case "saturate":
-          return `saturate(${value}%)`;
+          return `saturate(${animatedValue}%)`;
         case "hue-rotate":
-          return `hue-rotate(${value}deg)`;
+          return `hue-rotate(${animatedValue}deg)`;
         case "grayscale":
-          return `grayscale(${value}%)`;
+          return `grayscale(${animatedValue}%)`;
         case "sepia":
-          return `sepia(${value}%)`;
+          return `sepia(${animatedValue}%)`;
         case "invert":
-          return `invert(${value}%)`;
+          return `invert(${animatedValue}%)`;
         default:
           return "";
       }
@@ -238,15 +248,28 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           <div className="relative w-full h-full" style={{ visibility: needsCanvas ? "hidden" : "visible" }}>
             {activeLayers.map((layer, index) => {
               const { clip } = layer;
-              const transform = clip.transform ?? {
+              const localTime = Math.max(
+                0,
+                Math.min(clip.duration, playheadPosition - clip.startTime),
+              );
+
+              const keyframes = clip.keyframes ?? {};
+              const baseTransform = clip.transform ?? {
                 x: 0,
                 y: 0,
                 scaleX: 1,
                 scaleY: 1,
                 rotation: 0,
               };
-              const opacity = clip.opacity ?? 1;
-              const filter = cssFilterFromEffects(clip.effects);
+              const transform = {
+                x: evaluateKeyframes(keyframes["transform.x"], localTime) ?? baseTransform.x,
+                y: evaluateKeyframes(keyframes["transform.y"], localTime) ?? baseTransform.y,
+                scaleX: evaluateKeyframes(keyframes["transform.scaleX"], localTime) ?? baseTransform.scaleX,
+                scaleY: evaluateKeyframes(keyframes["transform.scaleY"], localTime) ?? baseTransform.scaleY,
+                rotation: evaluateKeyframes(keyframes["transform.rotation"], localTime) ?? baseTransform.rotation,
+              };
+              const opacity = evaluateKeyframes(keyframes.opacity, localTime) ?? (clip.opacity ?? 1);
+              const filter = cssFilterFromEffects(clip.effects, keyframes, localTime);
               const mixBlendMode = blendModeFromEffects(clip.effects);
 
               return (

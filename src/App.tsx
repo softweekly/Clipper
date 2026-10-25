@@ -357,19 +357,28 @@ export const App: React.FC = () => {
       .map((clip) => {
         const asset = assets.find((a) => a.id === clip.assetId);
         if (!asset?.path) return null;
+        const layerDuration = clip.duration * (clip.speed ?? 1);
+        const kfs = buildClipKeyframes(clip, 0, clip.duration);
         return {
           duration: clip.duration,
           layers: [
             {
               path: asset.path,
               offset: clip.offset,
-              duration: clip.duration * (clip.speed ?? 1),
+              duration: layerDuration,
               opacity: clip.opacity,
+              opacityKeyframes: kfs.opacityKeyframes,
               volume: clip.volume,
               volumeKeyframes: clip.keyframes?.volume,
               audioFilter: getAudioFilter(clip.effects),
               speed: clip.speed,
               transform: clip.transform,
+              transformXKeyframes: kfs.transformXKeyframes,
+              transformYKeyframes: kfs.transformYKeyframes,
+              transformScaleXKeyframes: kfs.transformScaleXKeyframes,
+              transformScaleYKeyframes: kfs.transformScaleYKeyframes,
+              transformRotationKeyframes: kfs.transformRotationKeyframes,
+              effectKeyframes: kfs.effectKeyframes,
               blendMode: getBlendMode(clip.effects),
               filter: filterFn(clip.effects),
             },
@@ -406,12 +415,49 @@ export const App: React.FC = () => {
   ):
     | { time: number; value: number; interpolation: "linear" | "hold" }[]
     | undefined => {
+    return adjustKeyframes(keyframes, clipOffset, layerOffset, duration);
+  };
+
+  const adjustKeyframes = (
+    keyframes:
+      | { time: number; value: number; interpolation: "linear" | "hold" }[]
+      | undefined,
+    clipOffset: number,
+    layerOffset: number,
+    duration: number,
+  ):
+    | { time: number; value: number; interpolation: "linear" | "hold" }[]
+    | undefined => {
     if (!keyframes || keyframes.length === 0) return undefined;
     const offset = layerOffset - clipOffset;
     return keyframes
       .map((kf) => ({ ...kf, time: kf.time - offset }))
       .filter((kf) => kf.time >= -0.001 && kf.time <= duration + 0.001)
       .map((kf) => ({ ...kf, time: Math.max(0, kf.time) }));
+  };
+
+  const buildClipKeyframes = (
+    clip: (typeof timeline.tracks)[number]["clips"][number],
+    layerOffsetInClipTime: number,
+    layerDuration: number,
+  ) => {
+    const keyframes = clip.keyframes ?? {};
+    return {
+      opacityKeyframes: adjustKeyframes(keyframes.opacity, 0, layerOffsetInClipTime, layerDuration),
+      transformXKeyframes: adjustKeyframes(keyframes["transform.x"], 0, layerOffsetInClipTime, layerDuration),
+      transformYKeyframes: adjustKeyframes(keyframes["transform.y"], 0, layerOffsetInClipTime, layerDuration),
+      transformScaleXKeyframes: adjustKeyframes(keyframes["transform.scaleX"], 0, layerOffsetInClipTime, layerDuration),
+      transformScaleYKeyframes: adjustKeyframes(keyframes["transform.scaleY"], 0, layerOffsetInClipTime, layerDuration),
+      transformRotationKeyframes: adjustKeyframes(keyframes["transform.rotation"], 0, layerOffsetInClipTime, layerDuration),
+      effectKeyframes: Object.fromEntries(
+        Object.entries(keyframes)
+          .filter(([k]) => k.startsWith("effects."))
+          .map(([k, v]) => [
+            k.replace("effects.", ""),
+            adjustKeyframes(v, 0, layerOffsetInClipTime, layerDuration),
+          ]),
+      ) as Record<string, { time: number; value: number; interpolation: "linear" | "hold" }[]>,
+    };
   };
 
   const buildMultiTrackSegments = (
@@ -479,11 +525,15 @@ export const App: React.FC = () => {
             if (half > 0.05) {
               const nextAsset = assets.find((a) => a.id === nextOnTrack.assetId);
               if (nextAsset?.path) {
+                const layerOffsetInClipTime = clipAtStart.duration - half;
+                const layerDuration = intervalDuration * (clipAtStart.speed ?? 1);
+                const kfs = buildClipKeyframes(clipAtStart, layerOffsetInClipTime, intervalDuration);
                 layers.push({
                   path: asset.path,
-                  offset: clipAtStart.offset + (clipAtStart.duration - half) * (clipAtStart.speed ?? 1),
-                  duration: intervalDuration * (clipAtStart.speed ?? 1),
+                  offset: clipAtStart.offset + layerOffsetInClipTime * (clipAtStart.speed ?? 1),
+                  duration: layerDuration,
                   opacity: clipAtStart.opacity,
+                  opacityKeyframes: kfs.opacityKeyframes,
                   volume: clipAtStart.volume,
                   volumeKeyframes: adjustVolumeKeyframes(
                     clipAtStart.keyframes?.volume,
@@ -494,6 +544,12 @@ export const App: React.FC = () => {
                   audioFilter: getAudioFilter(clipAtStart.effects),
                   speed: clipAtStart.speed,
                   transform: clipAtStart.transform,
+                  transformXKeyframes: kfs.transformXKeyframes,
+                  transformYKeyframes: kfs.transformYKeyframes,
+                  transformScaleXKeyframes: kfs.transformScaleXKeyframes,
+                  transformScaleYKeyframes: kfs.transformScaleYKeyframes,
+                  transformRotationKeyframes: kfs.transformRotationKeyframes,
+                  effectKeyframes: kfs.effectKeyframes,
                   blendMode: getBlendMode(clipAtStart.effects),
                   filter: filterFn(clipAtStart.effects),
                   transition: {
@@ -508,21 +564,31 @@ export const App: React.FC = () => {
             }
           }
 
+          const layerOffsetInClipTime = start - clipAtStart.startTime;
+          const layerDuration = intervalDuration * (clipAtStart.speed ?? 1);
+          const kfs = buildClipKeyframes(clipAtStart, layerOffsetInClipTime, intervalDuration);
           layers.push({
             path: asset.path,
-            offset: clipAtStart.offset + (start - clipAtStart.startTime) * (clipAtStart.speed ?? 1),
-            duration: intervalDuration * (clipAtStart.speed ?? 1),
+            offset: clipAtStart.offset + layerOffsetInClipTime * (clipAtStart.speed ?? 1),
+            duration: layerDuration,
             opacity: clipAtStart.opacity,
+            opacityKeyframes: kfs.opacityKeyframes,
             volume: clipAtStart.volume,
             volumeKeyframes: adjustVolumeKeyframes(
               clipAtStart.keyframes?.volume,
               0,
-              start - clipAtStart.startTime,
+              layerOffsetInClipTime,
               intervalDuration,
             ),
             audioFilter: getAudioFilter(clipAtStart.effects),
             speed: clipAtStart.speed,
             transform: clipAtStart.transform,
+            transformXKeyframes: kfs.transformXKeyframes,
+            transformYKeyframes: kfs.transformYKeyframes,
+            transformScaleXKeyframes: kfs.transformScaleXKeyframes,
+            transformScaleYKeyframes: kfs.transformScaleYKeyframes,
+            transformRotationKeyframes: kfs.transformRotationKeyframes,
+            effectKeyframes: kfs.effectKeyframes,
             blendMode: getBlendMode(clipAtStart.effects),
             filter: filterFn(clipAtStart.effects),
           });
@@ -560,6 +626,13 @@ export const App: React.FC = () => {
       if (Math.abs((a[i].opacity ?? 1) - (b[i].opacity ?? 1)) > 0.01) return false;
       if (Math.abs((a[i].volume ?? 1) - (b[i].volume ?? 1)) > 0.01) return false;
       if (JSON.stringify(a[i].volumeKeyframes ?? []) !== JSON.stringify(b[i].volumeKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].opacityKeyframes ?? []) !== JSON.stringify(b[i].opacityKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].transformXKeyframes ?? []) !== JSON.stringify(b[i].transformXKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].transformYKeyframes ?? []) !== JSON.stringify(b[i].transformYKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].transformScaleXKeyframes ?? []) !== JSON.stringify(b[i].transformScaleXKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].transformScaleYKeyframes ?? []) !== JSON.stringify(b[i].transformScaleYKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].transformRotationKeyframes ?? []) !== JSON.stringify(b[i].transformRotationKeyframes ?? [])) return false;
+      if (JSON.stringify(a[i].effectKeyframes ?? {}) !== JSON.stringify(b[i].effectKeyframes ?? {})) return false;
       if (Math.abs((a[i].speed ?? 1) - (b[i].speed ?? 1)) > 0.001) return false;
       if ((a[i].blendMode ?? "normal") !== (b[i].blendMode ?? "normal")) return false;
       if (a[i].filter !== b[i].filter) return false;

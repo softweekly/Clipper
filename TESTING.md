@@ -134,6 +134,15 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Save custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `addCustomPreset` returns the new preset id and it appears in `getAllPresets()` |
 | Remove custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `removeCustomPreset` removes the preset from the list |
 
+### 10. Keyframe Animation Tests
+
+**Goal:** Verify keyframe evaluation, preview, and export.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Keyframe interpolation | `npm test -- tests/keyframes.test.ts` | `evaluateKeyframes` clamps to first/last keyframe, linearly interpolates, and honors hold interpolation |
+| Opacity keyframe export | `cargo test --all-targets` | `export_opacity_keyframes` renders a non-empty video with animated alpha |
+
 ### 10. Track Lock / Solo / Mute Tests
 
 **Goal:** Verify per-track state controls.
@@ -169,9 +178,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **16** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
 | **17** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
 | **18** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
-| **19** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **20** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **21** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **19** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
+| **20** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
+| **21** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **22** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **23** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

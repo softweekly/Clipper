@@ -1,13 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+export interface Keyframe {
+  time: number;
+  value: number;
+  interpolation: "linear" | "hold";
+}
+
 export interface RenderLayer {
   path: string;
   offset: number;
   duration: number;
   opacity?: number;
+  opacityKeyframes?: Keyframe[];
   volume?: number;
-  volumeKeyframes?: Array<{ time: number; value: number; interpolation: "linear" | "hold" }>;
+  volumeKeyframes?: Keyframe[];
   audioFilter?: string;
   speed?: number;
   transform?: {
@@ -17,6 +24,12 @@ export interface RenderLayer {
     scaleY: number;
     rotation: number;
   };
+  transformXKeyframes?: Keyframe[];
+  transformYKeyframes?: Keyframe[];
+  transformScaleXKeyframes?: Keyframe[];
+  transformScaleYKeyframes?: Keyframe[];
+  transformRotationKeyframes?: Keyframe[];
+  effectKeyframes?: Record<string, Keyframe[]>;
   blendMode?: string;
   filter?: string;
   transition?: {

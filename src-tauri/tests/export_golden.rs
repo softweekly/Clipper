@@ -1,5 +1,5 @@
 use app::media_engine::{
-    CaptionSegment, MediaEngine, RenderLayer, RenderSegment, TransitionSegment,
+    CaptionSegment, Keyframe, MediaEngine, RenderLayer, RenderSegment, TransitionSegment,
 };
 use std::path::Path;
 use std::process::Command;
@@ -104,11 +104,18 @@ fn export_multi_track_layers() -> Result<(), BoxError> {
                 offset: 0.0,
                 duration: 2.0,
                 opacity: None,
+                opacity_keyframes: None,
                 volume: None,
                 volume_keyframes: None,
                 audio_filter: None,
                 speed: None,
                 transform: None,
+                transform_x_keyframes: None,
+                transform_y_keyframes: None,
+                transform_scale_x_keyframes: None,
+                transform_scale_y_keyframes: None,
+                transform_rotation_keyframes: None,
+                effect_keyframes: None,
                 blend_mode: None,
                 filter: None,
                 transition: None,
@@ -118,16 +125,91 @@ fn export_multi_track_layers() -> Result<(), BoxError> {
                 offset: 0.0,
                 duration: 2.0,
                 opacity: Some(0.7),
+                opacity_keyframes: None,
                 volume: None,
                 volume_keyframes: None,
                 audio_filter: None,
                 speed: None,
                 transform: None,
+                transform_x_keyframes: None,
+                transform_y_keyframes: None,
+                transform_scale_x_keyframes: None,
+                transform_scale_y_keyframes: None,
+                transform_rotation_keyframes: None,
+                effect_keyframes: None,
                 blend_mode: None,
                 filter: None,
                 transition: None,
             },
         ]),
+        transition: None,
+    };
+
+    let output = temp_dir.join("output.mp4");
+    MediaEngine::render_timeline(
+        &[segment],
+        &output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+
+    let meta = std::fs::metadata(&output)?;
+    assert!(meta.len() > 1000, "output file should be non-empty");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn export_opacity_keyframes() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-e2e-keyframes-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+
+    let input = temp_dir.join("input.mp4");
+    create_test_video(&input, 2.0, "red")?;
+
+    let segment = RenderSegment {
+        duration: 2.0,
+        path: None,
+        offset: None,
+        filter: None,
+        layers: Some(vec![RenderLayer {
+            path: input.to_string_lossy().to_string(),
+            offset: 0.0,
+            duration: 2.0,
+            opacity: Some(1.0),
+            opacity_keyframes: Some(vec![
+                Keyframe {
+                    time: 0.0,
+                    value: 1.0,
+                    interpolation: "linear".to_string(),
+                },
+                Keyframe {
+                    time: 2.0,
+                    value: 0.0,
+                    interpolation: "linear".to_string(),
+                },
+            ]),
+            volume: None,
+            volume_keyframes: None,
+            audio_filter: None,
+            speed: None,
+            transform: None,
+            transform_x_keyframes: None,
+            transform_y_keyframes: None,
+            transform_scale_x_keyframes: None,
+            transform_scale_y_keyframes: None,
+            transform_rotation_keyframes: None,
+            effect_keyframes: None,
+            blend_mode: None,
+            filter: None,
+            transition: None,
+        }]),
         transition: None,
     };
 

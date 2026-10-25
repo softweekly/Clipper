@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -143,11 +144,18 @@ impl MediaEngine {
                     offset,
                     duration: seg.duration,
                     opacity: None,
+                    opacity_keyframes: None,
                     volume: None,
                     volume_keyframes: None,
                     audio_filter: None,
                     speed: None,
                     transform: None,
+                    transform_x_keyframes: None,
+                    transform_y_keyframes: None,
+                    transform_scale_x_keyframes: None,
+                    transform_scale_y_keyframes: None,
+                    transform_rotation_keyframes: None,
+                    effect_keyframes: None,
                     blend_mode: None,
                     filter: seg.filter.clone(),
                     transition: None,
@@ -442,6 +450,17 @@ impl MediaEngine {
         if opacity < 1.0 - f32::EPSILON {
             filter_parts.push(format!("format=yuva420p,colorchannelmixer=aa={}", opacity));
         }
+        if let Some(ref kfs) = layer.opacity_keyframes {
+            if opacity >= 1.0 - f32::EPSILON {
+                filter_parts.push("format=yuva420p".to_string());
+            }
+            filter_parts.extend(opacity_keyframe_filters(kfs, layer.duration));
+        }
+        if let Some(ref effects) = layer.effect_keyframes {
+            for (effect_id, kfs) in effects {
+                filter_parts.extend(effect_keyframe_filters(effect_id, kfs, layer.duration));
+            }
+        }
         let video_filter = filter_parts.join(",");
 
         let mut audio_parts = vec![Self::atempo_chain(speed)];
@@ -688,21 +707,18 @@ impl MediaEngine {
             if opacity < 1.0 - f32::EPSILON {
                 chain_parts.push(format!("format=yuva420p,colorchannelmixer=aa={}", opacity));
             }
-            if let Some(ref t) = layer.transform {
-                if t.x != 0.0 || t.y != 0.0 {
-                    let tx = t.x.round() as i32;
-                    let ty = t.y.round() as i32;
-                    chain_parts.push(format!("crop={}:{}:{}:{}", w, h, -tx.min(0), -ty.min(0)));
-                    chain_parts.push(format!("pad={}:{}:{}:{}:black", w, h, tx.max(0), ty.max(0)));
+            if let Some(ref kfs) = layer.opacity_keyframes {
+                if opacity >= 1.0 - f32::EPSILON {
+                    chain_parts.push("format=yuva420p".to_string());
                 }
-                if (t.scale_x - 1.0).abs() > 0.001 || (t.scale_y - 1.0).abs() > 0.001 {
-                    chain_parts.push(format!(
-                        "scale=iw*{}:ih*{}:flags=lanczos",
-                        t.scale_x, t.scale_y
-                    ));
-                    chain_parts.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:black", w, h));
+                chain_parts.extend(opacity_keyframe_filters(kfs, layer.duration));
+            }
+            if let Some(ref effects) = layer.effect_keyframes {
+                for (effect_id, kfs) in effects {
+                    chain_parts.extend(effect_keyframe_filters(effect_id, kfs, layer.duration));
                 }
             }
+            chain_parts.extend(transform_keyframe_filters(layer, layer.duration, w, h));
             // For non-transition paths chain_parts already ends with [v{i}]; for transitions append label.
             if layer.transition.is_some() {
                 filter_chains.push(format!("{}{}", chain_parts.join(","), scaled_label));
@@ -1111,16 +1127,31 @@ fn format_time(seconds: f64) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Keyframe {
+    pub time: f64,
+    pub value: f32,
+    pub interpolation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RenderLayer {
     pub path: String,
     pub offset: f64,
     pub duration: f64,
     pub opacity: Option<f32>,
+    pub opacity_keyframes: Option<Vec<Keyframe>>,
     pub volume: Option<f32>,
     pub volume_keyframes: Option<Vec<VolumeKeyframe>>,
     pub audio_filter: Option<String>,
     pub speed: Option<f32>,
     pub transform: Option<RenderTransform>,
+    pub transform_x_keyframes: Option<Vec<Keyframe>>,
+    pub transform_y_keyframes: Option<Vec<Keyframe>>,
+    pub transform_scale_x_keyframes: Option<Vec<Keyframe>>,
+    pub transform_scale_y_keyframes: Option<Vec<Keyframe>>,
+    pub transform_rotation_keyframes: Option<Vec<Keyframe>>,
+    pub effect_keyframes: Option<HashMap<String, Vec<Keyframe>>>,
     pub blend_mode: Option<String>,
     pub filter: Option<String>,
     pub transition: Option<LayerTransition>,
@@ -1132,6 +1163,181 @@ pub struct VolumeKeyframe {
     pub time: f64,
     pub value: f32,
     pub interpolation: String,
+}
+
+fn keyframe_intervals(keyframes: &[Keyframe], duration: f64) -> Vec<(f64, f64)> {
+    if keyframes.is_empty() {
+        return vec![];
+    }
+    let mut times: Vec<f64> = keyframes.iter().map(|k| k.time).collect();
+    times.push(0.0);
+    times.push(duration);
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    times.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    times
+        .windows(2)
+        .map(|w| (w[0].max(0.0), w[1].min(duration)))
+        .filter(|(start, end)| end - start > 0.001)
+        .collect()
+}
+
+fn evaluate_keyframes(keyframes: &[Keyframe], time: f64) -> f32 {
+    if keyframes.is_empty() {
+        return 0.0;
+    }
+    let mut sorted: Vec<&Keyframe> = keyframes.iter().collect();
+    sorted.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+    if time <= sorted[0].time {
+        return sorted[0].value;
+    }
+    if time >= sorted[sorted.len() - 1].time {
+        return sorted[sorted.len() - 1].value;
+    }
+    for i in 0..sorted.len() - 1 {
+        let left = sorted[i];
+        let right = sorted[i + 1];
+        if time >= left.time && time <= right.time {
+            if left.interpolation == "hold" || right.interpolation == "hold" {
+                return left.value;
+            }
+            let t = ((time - left.time) / (right.time - left.time)) as f32;
+            return left.value + (right.value - left.value) * t;
+        }
+    }
+    sorted[sorted.len() - 1].value
+}
+
+fn opacity_keyframe_filters(opacity_keyframes: &[Keyframe], duration: f64) -> Vec<String> {
+    let mut parts = vec![];
+    for (start, end) in keyframe_intervals(opacity_keyframes, duration) {
+        let mid = (start + end) / 2.0;
+        let value = evaluate_keyframes(opacity_keyframes, mid).clamp(0.0, 1.0);
+        parts.push(format!(
+            "colorchannelmixer=aa={}:enable='between(t\\,{:.4}\\,{:.4})'",
+            value, start, end
+        ));
+    }
+    parts
+}
+
+fn effect_keyframe_filters(
+    effect_id: &str,
+    keyframes: &[Keyframe],
+    duration: f64,
+) -> Vec<String> {
+    let mut parts = vec![];
+    for (start, end) in keyframe_intervals(keyframes, duration) {
+        let mid = (start + end) / 2.0;
+        let value = evaluate_keyframes(keyframes, mid);
+        let filter = match effect_id {
+            "blur" => format!("boxblur={}:enable='between(t\\,{:.4}\\,{:.4})'", value, start, end),
+            "brightness" => format!(
+                "eq=brightness={}:enable='between(t\\,{:.4}\\,{:.4})'",
+                value / 100.0,
+                start,
+                end
+            ),
+            "contrast" => format!(
+                "eq=contrast={}:enable='between(t\\,{:.4}\\,{:.4})'",
+                value / 100.0,
+                start,
+                end
+            ),
+            "saturate" => format!(
+                "eq=saturation={}:enable='between(t\\,{:.4}\\,{:.4})'",
+                value / 100.0,
+                start,
+                end
+            ),
+            _ => continue,
+        };
+        parts.push(filter);
+    }
+    parts
+}
+
+fn transform_keyframe_filters(
+    layer: &RenderLayer,
+    duration: f64,
+    w: u32,
+    h: u32,
+) -> Vec<String> {
+    let x_kf = layer.transform_x_keyframes.as_deref();
+    let y_kf = layer.transform_y_keyframes.as_deref();
+    let sx_kf = layer.transform_scale_x_keyframes.as_deref();
+    let sy_kf = layer.transform_scale_y_keyframes.as_deref();
+    let rot_kf = layer.transform_rotation_keyframes.as_deref();
+
+    let mut all_times: Vec<f64> = vec![0.0, duration];
+    for kfs in [x_kf, y_kf, sx_kf, sy_kf, rot_kf].iter().copied().flatten() {
+        for k in kfs {
+            all_times.push(k.time);
+        }
+    }
+    all_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    all_times.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+
+    let mut parts = vec![];
+    for window in all_times.windows(2) {
+        let (start, end) = (window[0], window[1]);
+        if end - start < 0.001 {
+            continue;
+        }
+        let mid = (start + end) / 2.0;
+
+        let base = layer.transform.as_ref();
+        let x = evaluate_keyframes(x_kf.unwrap_or(&[]), mid) + base.map(|t| t.x).unwrap_or(0.0);
+        let y = evaluate_keyframes(y_kf.unwrap_or(&[]), mid) + base.map(|t| t.y).unwrap_or(0.0);
+        let sx = evaluate_keyframes(sx_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_x).unwrap_or(1.0);
+        let sy = evaluate_keyframes(sy_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_y).unwrap_or(1.0);
+        let rotation = evaluate_keyframes(rot_kf.unwrap_or(&[]), mid) + base.map(|t| t.rotation).unwrap_or(0.0);
+
+        if x != 0.0 || y != 0.0 {
+            let tx = x.round() as i32;
+            let ty = y.round() as i32;
+            parts.push(format!(
+                "crop={}:{}:{}:{}:enable='between(t\\,{:.4}\\,{:.4})'",
+                w,
+                h,
+                -tx.min(0),
+                -ty.min(0),
+                start,
+                end
+            ));
+            parts.push(format!(
+                "pad={}:{}:{}:{}:black:enable='between(t\\,{:.4}\\,{:.4})'",
+                w,
+                h,
+                tx.max(0),
+                ty.max(0),
+                start,
+                end
+            ));
+        }
+        if (sx - 1.0).abs() > 0.001 || (sy - 1.0).abs() > 0.001 {
+            parts.push(format!(
+                "scale=iw*{}:ih*{}:flags=lanczos:enable='between(t\\,{:.4}\\,{:.4})'",
+                sx, sy, start, end
+            ));
+            parts.push(format!(
+                "pad={}:{}:(ow-iw)/2:(oh-ih)/2:black:enable='between(t\\,{:.4}\\,{:.4})'",
+                w, h, start, end
+            ));
+        }
+        if rotation.abs() > 0.1 {
+            parts.push(format!(
+                "rotate=PI*{}:ow=ih:oh=ih:enable='between(t\\,{:.4}\\,{:.4})'",
+                rotation / 180.0,
+                start,
+                end
+            ));
+            parts.push(format!(
+                "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black:enable='between(t\\,{:.4}\\,{:.4})'",
+                w, h, w, h, start, end
+            ));
+        }
+    }
+    parts
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
