@@ -1,0 +1,301 @@
+> Last updated: after E2E UI tests and installer packaging.
+> Project: Clipper — a Filmora 15-inspired AI video editor (NLE).
+
+# Getting Started with Clipper
+
+This guide walks you through installing Clipper, verifying that the required dependencies are available, and opening your first project.
+
+---
+
+## Table of Contents
+
+1. [System Requirements](#system-requirements)
+2. [Install from an Installer (Recommended)](#install-from-an-installer-recommended)
+3. [Run from Source](#run-from-source)
+4. [Required Dependencies](#required-dependencies)
+   - [FFmpeg](#ffmpeg)
+   - [Ollama (for AI Director)](#ollama-for-ai-director)
+   - [Whisper (for AI captions)](#whisper-for-ai-captions)
+   - [Rust / Tauri](#rust--tauri)
+5. [Verify Your Environment](#verify-your-environment)
+6. [Open Clipper](#open-clipper)
+7. [Create Your First Project](#create-your-first-project)
+8. [Import Media](#import-media)
+9. [Build and Export](#build-and-export)
+10. [Troubleshooting](#troubleshooting)
+
+---
+
+## System Requirements
+
+| Component | Minimum | Recommended |
+| :--- | :--- | :--- |
+| OS | Windows 10/11, macOS 12+, or Linux (x86_64) | Windows 11, macOS 14+ |
+| CPU | 64-bit dual-core | 6-core or better |
+| RAM | 8 GB | 16 GB or more |
+| GPU | Not required | NVIDIA/AMD/Intel with hardware encoding for faster export |
+| Storage | 2 GB free | 20 GB free for media and exports |
+| Display | 1280×720 | 1920×1080 or higher |
+
+> **Note:** Some AI features run locally using your own hardware. Performance improves significantly with a modern CPU, discrete GPU, and NVMe storage.
+
+---
+
+## Install from an Installer (Recommended)
+
+Prebuilt installers are available from the GitHub Releases page.
+
+### Windows
+
+1. Download the latest `clipper_*_x64-setup.exe` (NSIS installer) or `.msi` from [Releases](../../releases).
+2. Run the installer and follow the prompts.
+3. Launch **Clipper** from the Start menu or desktop shortcut.
+
+> The Windows installer bundles the WebView2 runtime. If WebView2 is missing, the installer will prompt you to install it.
+
+### macOS
+
+1. Download the latest `.dmg` from [Releases](../../releases).
+2. Open the DMG and drag **Clipper** into your **Applications** folder.
+3. If macOS warns that the app is from an unidentified developer, right-click the app and choose **Open**.
+
+### Linux
+
+1. Download the latest `.AppImage` or `.deb` from [Releases](../../releases).
+2. For the AppImage, make it executable and run it:
+
+   ```bash
+   chmod +x clipper_*.AppImage
+   ./clipper_*.AppImage
+   ```
+
+3. For the Debian package:
+
+   ```bash
+   sudo dpkg -i clipper_*.deb
+   sudo apt-get install -f
+   ```
+
+---
+
+## Run from Source
+
+If you prefer to run the latest development version or want to contribute, build from source.
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/your-org/clipper.git
+cd clipper
+```
+
+### 2. Install Node.js dependencies
+
+Clipper uses Node.js 22 and npm. Install the project dependencies:
+
+```bash
+npm install
+```
+
+### 3. Install Rust
+
+Clipper's backend is written in Rust. Install Rust via [rustup](https://rustup.rs/):
+
+```bash
+# Windows
+ winget install Rustlang.Rustup
+
+# macOS/Linux
+ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+ source $HOME/.cargo/env
+```
+
+### 4. Install Playwright browsers (optional, for E2E tests)
+
+```bash
+npm run e2e:install
+```
+
+### 5. Run the development app
+
+```bash
+npm run tauri dev
+```
+
+This starts the Vite dev server and the Tauri app with hot reload enabled.
+
+---
+
+## Required Dependencies
+
+### FFmpeg
+
+Clipper uses **FFmpeg** and **ffprobe** for media import, thumbnail extraction, waveform generation, and export. They must be in your system `PATH`.
+
+#### Windows
+
+1. Download FFmpeg from [ffmpeg.org](https://ffmpeg.org/download.html) or use [gyan.dev](https://www.gyan.dev/ffmpeg/builds/).
+2. Extract the archive and copy the `bin` folder (containing `ffmpeg.exe` and `ffprobe.exe`) to a stable location, e.g. `C:\Program Files\FFmpeg\bin`.
+3. Add that path to your system `PATH` environment variable.
+4. Open a new PowerShell or Command Prompt and verify:
+
+   ```powershell
+   ffmpeg -version
+   ffprobe -version
+   ```
+
+#### macOS
+
+```bash
+brew install ffmpeg
+ffmpeg -version
+```
+
+#### Linux
+
+```bash
+# Debian/Ubuntu
+sudo apt-get update
+sudo apt-get install ffmpeg
+
+# Fedora
+sudo dnf install ffmpeg
+
+# Arch
+sudo pacman -S ffmpeg
+
+ffmpeg -version
+```
+
+### Ollama (for AI Director)
+
+The AI Director chat panel uses a local **Ollama** server.
+
+1. Install Ollama from [ollama.com](https://ollama.com/).
+2. Start the server:
+
+   ```bash
+   ollama serve
+   ```
+
+3. Pull a model (the default in settings is `llama3`):
+
+   ```bash
+   ollama pull llama3
+   ```
+
+4. Verify the server is reachable:
+
+   ```bash
+   curl http://localhost:11434/api/tags
+   ```
+
+> The AI Director can still open and accept typed messages if Ollama is unavailable, but tool execution will not work.
+
+### Whisper (for AI captions)
+
+AI captions use a local **Whisper** CLI binary.
+
+1. Install `whisper.cpp` from [github.com/ggerganov/whisper.cpp](https://github.com/ggerganov/whisper.cpp) and build the `whisper-cli` (or `whisper-main`) binary.
+2. Add the directory containing the binary to your `PATH`.
+3. The first time you generate captions, Clipper will automatically download the `ggml-tiny.bin` model if it is not present.
+
+Verify:
+
+```bash
+whisper-cli --help
+```
+
+### Rust / Tauri
+
+When running from source, the Tauri CLI compiles the Rust backend. Rust 1.70 or newer is required. The `rust-toolchain` action in CI handles this automatically; locally, `rustup` will install the toolchain declared in the project.
+
+---
+
+## Verify Your Environment
+
+Clipper includes a dependency smoke test script:
+
+### Windows (PowerShell)
+
+```powershell
+& .\scripts\smoke_test.ps1
+```
+
+### Linux / macOS (Bash)
+
+```bash
+chmod +x scripts/smoke_test.sh
+./scripts/smoke_test.sh
+```
+
+The script checks that FFmpeg, ffprobe, Ollama, and Rust/Cargo are available. Ollama is optional and will only produce a warning if it is not running.
+
+---
+
+## Open Clipper
+
+### Installed build
+
+Double-click the Clipper shortcut or run `clipper` from the command line.
+
+### From source
+
+```bash
+npm run tauri dev
+```
+
+The app window should open with the Clipper workspace: a top bar, a left media panel, a center preview area, and a bottom timeline.
+
+---
+
+## Create Your First Project
+
+1. Click **File** in the top bar (or use the **Save** button) and choose **Save Project**.
+2. Pick a location and filename. Clipper uses the `.clipper` extension.
+3. The project title in the top bar will update to the saved name.
+
+Projects save the timeline, media references, effects, keyframes, captions, and transitions. Media files themselves are not embedded; keep them in stable locations or use the **File → Relink Missing Media** workflow when moving files.
+
+---
+
+## Import Media
+
+1. Make sure the **Media** tab is selected in the top-left panel.
+2. Click **Import** and browse for video, audio, or image files.
+3. Imported clips appear in the **Project Media** grid.
+4. Drag a clip onto a timeline track (video clips go on video tracks; audio clips on the audio track).
+
+> Clipper imports files via native Tauri dialogs, so it receives real file paths that FFmpeg can use.
+
+---
+
+## Build and Export
+
+1. Arrange clips on the timeline.
+2. Trim, split, add effects, transitions, or captions as needed.
+3. Click the green **Export** button in the top-right corner.
+4. Choose an output path, resolution preset, codec, and bitrate.
+5. Click **Queue Export** to add the job to the background render queue.
+6. The **Queue** panel shows progress. You can continue editing while the export runs.
+7. Open the finished `.mp4` file from the location you selected.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `ffprobe failed` or import produces no metadata | FFmpeg not in `PATH` | Install FFmpeg and restart Clipper |
+| Video preview is blank | Proxy not generated or WebView2 missing | Wait for proxy generation; on Windows, install WebView2 |
+| AI Director says it cannot connect | Ollama not running | Run `ollama serve` and ensure the correct URL/model are in **Settings** |
+| Caption generation fails | `whisper-cli` not found | Build and add whisper.cpp to `PATH` |
+| Export fails immediately | No clips on the timeline | Add at least one clip before exporting |
+| Audio is choppy in preview | Too many overlapping video clips | Mute unused tracks or reduce preview quality in the preview header |
+| Windows SmartScreen warning | Installer is unsigned or self-signed | If you built the installer yourself, this is expected until you purchase a code-signing certificate |
+
+### Still stuck?
+
+- Check `PROGRESS.md` for the current feature set and known limitations.
+- Review `TESTING.md` for verification commands.
+- See `PACKAGING.md` for advanced signing and installer configuration.
