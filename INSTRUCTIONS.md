@@ -42,62 +42,97 @@ npm run tauri dev
 - **Adding Clips**: Drag an asset from the **Media Bin** and drop it onto a track (V1, V2, A1).
 - **Moving Clips**: Click and hold the center of a clip to slide it to a new timestamp.
 - **Trimming**: Grab the **left or right edge** of a clip to adjust its start/end points.
+- **Selection**: Click a clip to select it. Use **Ctrl/Cmd+click** for multi-selection or **Shift+click** for range selection.
+- **Group/Ungroup**: Use the timeline toolbar buttons to group selected clips so they move together.
 - **Navigation**: Click anywhere on the **Time Ruler** to jump the playhead to that position.
+- **Track controls**: Lock a track, mute/solo audio tracks, or hide video tracks from the preview.
+
+### Effects, Transitions, and Keyframes
+
+- Open the **Effects** panel to change clip opacity, transform, volume, speed, color filters, chroma key, and audio normalization/noise reduction.
+- Add **keyframes** to animate opacity, transform, and effects over time.
+- Select two adjacent clips and use the **Transitions** panel to add a dissolve, wipe, slide, zoom, or other transition.
 
 ### Previewing and Exporting
 
 - Use the **Preview Player** to see your edits in real-time.
-- Once satisfied, click **Export** to render the final sequence into a high-quality MP4 file.
+- Choose a preview-quality preset (full/half/quarter) for better performance on high-res sources.
+- Click **Export** to open the render queue dialog, pick a preset, and queue the project for background rendering.
 
 ---
 
-## 🤖 AI Setup & Integration
+## 🤖 AI Director Setup
 
-OpenFilmora features an **AI Director** that can automate your editing process. This is powered by **Ollama**, allowing you to run your AI locally for privacy and speed.
+The **AI Director** is a chat panel that can edit your timeline, generate media, and run exports for you. It supports multiple AI providers.
 
-### 1. Install Ollama
+### 1. Supported Providers
+
+- **Ollama** (default, local) — `http://localhost:11434`
+- **OpenAI-compatible** — OpenAI, Groq, OpenRouter, local vLLM/llama.cpp, etc.
+
+### 2. Provider Configuration
+
+1. Open **Settings** → **AI Director Settings**.
+2. Select the provider:
+   - **Ollama (local)**: enter your Ollama server URL and model name (e.g. `llama3`).
+   - **OpenAI-compatible**: enter the base URL (e.g. `https://api.openai.com/v1`), paste your API key, and enter the model name (e.g. `gpt-4o-mini`).
+3. Click **Save Settings**.
+
+API keys are stored in your operating system's credential manager.
+
+### 3. Install Ollama (if using Ollama)
 
 1. Download and install Ollama from [ollama.com](https://ollama.com).
-2. Open your terminal and pull a capable model (Llama-3 or DeepSeek are recommended for tool use):
+2. Pull a capable model (Llama-3 is recommended for tool use):
 
    ```bash
    ollama pull llama3
    ```
 
-### 2. Server Configuration (For Remote Servers)
+3. Verify the server is reachable:
 
-If you are running Ollama on a separate server (not the same machine as the app), you must ensure Ollama is listening on all network interfaces.
-
-- **On Linux/macOS**: Set the environment variable `OLLAMA_HOST=0.0.0.0` before starting Ollama.
-- **On Windows**: Set `OLLAMA_HOST` in your system environment variables to `0.0.0.0`.
-
-### 3. Connecting the App to your AI
-
-By default, the app looks for Ollama at `http://localhost:11434`. To change this to a local server IP:
-
-1. Open `src-tauri/src/ollama_client.rs`.
-2. Update the `base_url` variable to your server's IP (e.g., `http://10.0.0.252:11434/api/chat`).
-3. Rebuild the app using `npm run tauri build`.
+   ```bash
+   curl http://localhost:11434/api/tags
+   ```
 
 ### 4. Using the AI Director
 
-Once the app is running:
-
 1. Open the **AI Director** panel on the right side of the editor.
-2. Type your request in natural language.
+2. Type requests in natural language.
 3. **Examples**:
    - *"Import the video at 'C:/assets/intro.mp4' and place it at the start of the timeline."*
-   - *"Find the best cuts for a 15-second hype reel and align them to the beat."*
-   - *"Generate captions for the current clip and make them yellow."*
+   - *"Shorten this by one second at the beginning."* (works on the selected clip)
+   - *"Add a zoom here."* (works on the selected clip)
+   - *"Lower the volume."* (works on the selected clip)
+   - *"Generate a 5-second clip of a sunset over the ocean."* (requires fal.ai)
+   - *"Generate captions for the current clip."*
+   - *"Export the project."*
 
-### 5. How the AI "Thinks"
+### 5. How the AI Director Works
 
-The AI Director uses the **Model Context Protocol (MCP)**. It analyzes your current project state (what clips are where) and returns specific tool calls (like `mcp_add_clip`) to modify your project in real-time.
+The Director receives your current project state (assets, clips, selected clip, resolution, settings) and returns a JSON object with `thought`, `response`, and `tool_calls`. The app executes the tools in order. Tools include `add_asset`, `add_clip`, `adjust_selected_clip`, `add_keyframe`, `set_playhead`, `export_timeline`, `save_project`, `generate_video_with_fal`, and more.
+
+---
+
+## 🌐 fal.ai Generation (Optional)
+
+To generate video clips or images directly inside the AI Director:
+
+1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key.
+2. Open **Settings** → **AI Director Settings**.
+3. Enable **fal.ai Generation**, paste your API key, and pick default video and image models.
+4. Set the default duration and choose whether prompts should be AI-rewritten.
+5. In the chat, ask the Director to generate a clip or image.
+
+> **Note:** fal.ai is a paid API. Each generation consumes credits from your account. A confirmation dialog appears before each generation.
 
 ---
 
 ## 🛠️ Developer Notes
 
-- **State Management**: All project data is held in `src/store/projectStore.ts`.
-- **Media Logic**: All FFmpeg and AI logic is located in `src-tauri/src/media_engine.rs` and `src-tauri/src/ai_engine.rs`.
-- **Customization**: To add new AI models, update the `AiEngine` Rust module and register the corresponding MCP command in `main.rs`.
+- **State Management**: `src/store/projectStore.ts`
+- **Media Logic**: `src-tauri/src/media_engine.rs` and `src-tauri/src/ai_engine.rs`
+- **AI Provider Abstraction**: `src-tauri/src/ai_provider.rs`
+- **MCP Server**: `src-tauri/src/bin/mcp_server.rs`
+- **Tests**: `npm test` (frontend), `cargo test --all-targets` (backend)
+- **Build**: `npm run tauri build`
