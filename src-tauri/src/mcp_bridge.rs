@@ -255,6 +255,38 @@ fn tools_list_response() -> Value {
                     "properties": { "path": { "type": "string" } },
                     "required": ["path"]
                 }
+            },
+            {
+                "name": "generate_video_with_fal",
+                "description": "Generate a video clip with fal.ai and add it to the timeline. Requires fal.ai to be enabled and an API key configured.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": { "type": "string" },
+                        "mode": { "type": "string", "enum": ["text_to_video", "image_to_video"] },
+                        "image_asset_id": { "type": "string" },
+                        "image_path": { "type": "string" },
+                        "duration": { "type": "number" },
+                        "aspect_ratio": { "type": "string" },
+                        "model": { "type": "string" },
+                        "enhance_prompt": { "type": "boolean" }
+                    },
+                    "required": ["prompt"]
+                }
+            },
+            {
+                "name": "generate_image_with_fal",
+                "description": "Generate a still image with fal.ai and import it into the media bin. Requires fal.ai to be enabled and an API key configured.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": { "type": "string" },
+                        "aspect_ratio": { "type": "string" },
+                        "model": { "type": "string" },
+                        "enhance_prompt": { "type": "boolean" }
+                    },
+                    "required": ["prompt"]
+                }
             }
         ]
     })

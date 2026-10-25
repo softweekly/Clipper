@@ -9,6 +9,7 @@ interface SettingsModalProps {
     model: string;
     falEnabled?: boolean;
     falModel?: string;
+    falImageModel?: string;
     falEnhancePrompt?: boolean;
     falDefaultDuration?: number;
   };
@@ -17,16 +18,24 @@ interface SettingsModalProps {
     model: string;
     falEnabled: boolean;
     falModel: string;
+    falImageModel: string;
     falEnhancePrompt: boolean;
     falDefaultDuration: number;
   }) => void;
 }
 
-const FAL_MODELS = [
+const FAL_VIDEO_MODELS = [
   { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
   { id: "fal-ai/kling-video/v1/standard", name: "Kling Standard" },
   { id: "fal-ai/minimax/video-01", name: "MiniMax Video-01" },
   { id: "fal-ai/mochi-1", name: "Mochi 1" },
+];
+
+const FAL_IMAGE_MODELS = [
+  { id: "fal-ai/flux/dev", name: "FLUX.1 [dev]" },
+  { id: "fal-ai/flux-pro/v1.1", name: "FLUX Pro" },
+  { id: "fal-ai/flux-realism", name: "FLUX Realism" },
+  { id: "fal-ai/recraft-v3", name: "Recraft v3" },
 ];
 
 const Toggle: React.FC<{ checked: boolean; onChange: () => void }> = ({ checked, onChange }) => (
@@ -49,6 +58,8 @@ interface FalSettingsSectionProps {
   setEnabled: (v: boolean) => void;
   model: string;
   setModel: (v: string) => void;
+  imageModel: string;
+  setImageModel: (v: string) => void;
   enhancePrompt: boolean;
   setEnhancePrompt: (v: boolean) => void;
   duration: number;
@@ -64,6 +75,8 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
   setEnabled,
   model,
   setModel,
+  imageModel,
+  setImageModel,
   enhancePrompt,
   setEnhancePrompt,
   duration,
@@ -76,7 +89,7 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
   return (
     <div className="border-t border-gray-800 pt-4">
       <div className="flex items-center justify-between mb-3">
-        <span className="text-sm font-semibold text-white">fal.ai Video Generation</span>
+        <span className="text-sm font-semibold text-white">fal.ai Generation</span>
         <Toggle checked={enabled} onChange={() => setEnabled(!enabled)} />
       </div>
 
@@ -106,13 +119,28 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Default Model</label>
+            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Default Video Model</label>
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
               className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
             >
-              {FAL_MODELS.map((m) => (
+              {FAL_VIDEO_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Default Image Model</label>
+            <select
+              value={imageModel}
+              onChange={(e) => setImageModel(e.target.value)}
+              className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+            >
+              {FAL_IMAGE_MODELS.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
@@ -148,6 +176,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   const [model, setModel] = useState(settings.model);
   const [falEnabled, setFalEnabled] = useState(settings.falEnabled ?? false);
   const [falModel, setFalModel] = useState(settings.falModel ?? "fal-ai/luma-dream-machine");
+  const [falImageModel, setFalImageModel] = useState(settings.falImageModel ?? "fal-ai/flux/dev");
   const [falEnhancePrompt, setFalEnhancePrompt] = useState(settings.falEnhancePrompt ?? true);
   const [falDefaultDuration, setFalDefaultDuration] = useState(settings.falDefaultDuration ?? 5);
   const [falKey, setFalKey] = useState("");
@@ -159,6 +188,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setModel(settings.model);
     setFalEnabled(settings.falEnabled ?? false);
     setFalModel(settings.falModel ?? "fal-ai/luma-dream-machine");
+    setFalImageModel(settings.falImageModel ?? "fal-ai/flux/dev");
     setFalEnhancePrompt(settings.falEnhancePrompt ?? true);
     setFalDefaultDuration(settings.falDefaultDuration ?? 5);
     setFalKey("");
@@ -178,6 +208,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       model,
       falEnabled,
       falModel,
+      falImageModel,
       falEnhancePrompt,
       falDefaultDuration,
     });
@@ -219,6 +250,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             setEnabled={setFalEnabled}
             model={falModel}
             setModel={setFalModel}
+            imageModel={falImageModel}
+            setImageModel={setFalImageModel}
             enhancePrompt={falEnhancePrompt}
             setEnhancePrompt={setFalEnhancePrompt}
             duration={falDefaultDuration}

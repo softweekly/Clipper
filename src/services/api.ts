@@ -209,11 +209,28 @@ export const api = {
     });
   },
 
-  async enhanceFalPrompt(prompt: string, mode: "text_to_video" | "image_to_video", model: string): Promise<string> {
-    return invoke("enhance_fal_prompt", { prompt, mode, model });
+  async generateFalImage(options: {
+    prompt: string;
+    aspectRatio?: string;
+    seed?: number;
+    enhancePrompt?: boolean;
+    model: string;
+  }): Promise<string> {
+    return invoke("generate_fal_image", {
+      prompt: options.prompt,
+      aspectRatio: options.aspectRatio ?? null,
+      seed: options.seed ?? null,
+      enhancePrompt: options.enhancePrompt ?? false,
+      model: options.model,
+    });
   },
 
-  // Recording API
+  async onFalGenerationStatus(handler: (payload: { status: string; phase: string; kind?: string; path?: string }) => void): Promise<() => void> {
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen("fal-generation-status", (event) => {
+      handler(event.payload as { status: string; phase: string; kind?: string; path?: string });
+    });
+  },
   async startRecording(outputPath: string, crop: unknown, recordMic: boolean): Promise<void> {
     return invoke("start_recording", { outputPath, crop, recordMic });
   },

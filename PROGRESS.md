@@ -190,6 +190,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### MCP / AI
 
 - [x] fal.ai video generation in AI Director — text-to-video and image-to-video generation, user-supplied API key stored in OS credential manager, prompt enhancement toggle, model/duration settings, and auto-import of generated clips to the timeline.
+- [x] fal.ai image generation, generation progress events, cost confirmation before generation, and fal tools exposed through the MCP bridge/standalone server.
 - [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll
 - [ ] MCP resource support for returning project state
 - [ ] Streaming tool responses and progress

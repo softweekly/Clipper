@@ -13,6 +13,7 @@ interface AiChatProps {
     model: string;
     falEnabled?: boolean;
     falModel?: string;
+    falImageModel?: string;
     falEnhancePrompt?: boolean;
     falDefaultDuration?: number;
   };
@@ -63,11 +64,12 @@ function addGeneratedClip(
 
 export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
   const [messages, setMessages] = useState<
-    { role: "user" | "ai"; text: string }[]
+    { role: "user" | "ai" | "status"; text: string }[]
   >([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [useFal, setUseFal] = useState(settings.falEnabled ?? false);
+  const [falStatus, setFalStatus] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -84,10 +86,30 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
   } = useProjectStore();
 
   useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let mounted = true;
+
+    api.onFalGenerationStatus((payload) => {
+      if (!mounted) return;
+      setFalStatus(payload.status);
+      if (payload.phase === "done" || payload.phase === "failed") {
+        setTimeout(() => setFalStatus(null), 5000);
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, falStatus]);
 
   const buildContext = () => {
     const assets = mediaBin.map((a) => ({
@@ -114,7 +136,106 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
       duration: timeline.duration,
       falEnabled: useFal,
       falModel: settings.falModel,
+      falImageModel: settings.falImageModel,
     });
+  };
+
+  const runFalGeneration = async (
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> => {
+    if (tool === "generate_video_with_fal") {
+      const mode =
+        (args.mode as string) === "image_to_video"
+          ? "image_to_video"
+          : "text_to_video";
+      let imagePath: string | undefined;
+      if (mode === "image_to_video") {
+        const imageAssetId = args.image_asset_id as string | undefined;
+        const explicitPath = args.image_path as string | undefined;
+        if (imageAssetId) {
+          const imageAsset = mediaBin.find((a) => a.id === imageAssetId);
+          imagePath = imageAsset?.path;
+        } else {
+          imagePath = explicitPath;
+        }
+        if (!imagePath) {
+          return { error: "image asset or path required for image-to-video" };
+        }
+      }
+
+      const insertAt =
+        (args.start_time as number) ?? Math.max(0, timeline.duration);
+      const duration =
+        (args.duration as number) ?? settings.falDefaultDuration ?? 5;
+      const aspectRatio =
+        (args.aspect_ratio as string) ??
+        `${resolution.width}:${resolution.height}`;
+      const enhancePrompt =
+        typeof args.enhance_prompt === "boolean"
+          ? args.enhance_prompt
+          : (settings.falEnhancePrompt ?? true);
+      const falModel =
+        (args.model as string) ?? settings.falModel ?? "fal-ai/luma-dream-machine";
+
+      setFalStatus("Submitting to fal.ai...");
+      const outputPath = await api.generateFalVideo({
+        prompt: args.prompt as string,
+        mode,
+        duration,
+        aspectRatio,
+        imagePath,
+        enhancePrompt,
+        model: falModel,
+      });
+
+      const asset = await importMediaPath(outputPath);
+      if (!asset) return { error: "Failed to import generated video" };
+      addAsset(asset);
+      addGeneratedClip(addClipToTrack, asset, insertAt);
+      return {
+        path: outputPath,
+        assetId: asset.id,
+        name: asset.name,
+        duration: asset.duration,
+        addedToTimeline: true,
+        mode,
+      };
+    }
+
+    if (tool === "generate_image_with_fal") {
+      const aspectRatio =
+        (args.aspect_ratio as string) ??
+        `${resolution.width}:${resolution.height}`;
+      const enhancePrompt =
+        typeof args.enhance_prompt === "boolean"
+          ? args.enhance_prompt
+          : (settings.falEnhancePrompt ?? true);
+      const imageModel =
+        (args.model as string) ??
+        settings.falImageModel ??
+        "fal-ai/flux/dev";
+
+      setFalStatus("Submitting image request to fal.ai...");
+      const outputPath = await api.generateFalImage({
+        prompt: args.prompt as string,
+        aspectRatio,
+        enhancePrompt,
+        model: imageModel,
+      });
+
+      const asset = await importMediaPath(outputPath);
+      if (!asset) return { error: "Failed to import generated image" };
+      addAsset(asset);
+      return {
+        path: outputPath,
+        assetId: asset.id,
+        name: asset.name,
+        type: asset.type,
+      };
+    }
+
+    return { error: "unknown fal tool" };
   };
 
   const executeTool = async (tool: string, args: Record<string, unknown>) => {
@@ -180,64 +301,25 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         return { assetId: asset.id, name: asset.name, duration: asset.duration };
       }
 
-      case "generate_video_with_fal": {
+      case "generate_video_with_fal":
+      case "generate_image_with_fal": {
         if (!useFal) {
           return { error: "fal.ai generation is disabled" };
         }
-        const mode =
-          (args.mode as string) === "image_to_video"
-            ? "image_to_video"
-            : "text_to_video";
-        let imagePath: string | undefined;
-        if (mode === "image_to_video") {
-          const imageAssetId = args.image_asset_id as string | undefined;
-          const explicitPath = args.image_path as string | undefined;
-          if (imageAssetId) {
-            const imageAsset = mediaBin.find((a) => a.id === imageAssetId);
-            imagePath = imageAsset?.path;
-          } else {
-            imagePath = explicitPath;
-          }
-          if (!imagePath) {
-            return { error: "image asset or path required for image-to-video" };
-          }
+        const isVideo = tool === "generate_video_with_fal";
+        const duration = isVideo
+          ? ((args.duration as number) ?? settings.falDefaultDuration ?? 5)
+          : 0;
+        const estimatedCost = isVideo
+          ? `~$${(duration * 0.25).toFixed(2)} (estimate only)`
+          : "~$0.03–$0.10 (estimate only)";
+        const confirmed = window.confirm(
+          `This will use your fal.ai API key and may incur charges.\nEstimated cost: ${estimatedCost}\n\nDo you want to continue?`,
+        );
+        if (!confirmed) {
+          return { cancelled: true };
         }
-
-        const insertAt =
-          (args.start_time as number) ?? Math.max(0, timeline.duration);
-        const duration =
-          (args.duration as number) ?? settings.falDefaultDuration ?? 5;
-        const aspectRatio =
-          (args.aspect_ratio as string) ??
-          `${resolution.width}:${resolution.height}`;
-        const enhancePrompt =
-          typeof args.enhance_prompt === "boolean"
-            ? args.enhance_prompt
-            : (settings.falEnhancePrompt ?? true);
-        const falModel = (args.model as string) ?? settings.falModel ?? "fal-ai/luma-dream-machine";
-
-        const outputPath = await api.generateFalVideo({
-          prompt: args.prompt as string,
-          mode,
-          duration,
-          aspectRatio,
-          imagePath,
-          enhancePrompt,
-          model: falModel,
-        });
-
-        const asset = await importMediaPath(outputPath);
-        if (!asset) return { error: "Failed to import generated video" };
-        addAsset(asset);
-        addGeneratedClip(addClipToTrack, asset, insertAt);
-        return {
-          path: outputPath,
-          assetId: asset.id,
-          name: asset.name,
-          duration: asset.duration,
-          addedToTimeline: true,
-          mode,
-        };
+        return runFalGeneration(tool, args);
       }
 
       case "add_clip": {
@@ -405,8 +487,9 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
               {settings.falEnabled && (
                 <>
                   {" "}
-                  fal.ai video generation is enabled — try &quot;Generate a
-                  5-second clip of a sunset over the ocean.&quot;
+                  fal.ai generation is enabled — try &quot;Generate a
+                  5-second clip of a sunset over the ocean&quot; or &quot;Create
+                  an image of a futuristic city skyline.&quot;
                 </>
               )}
             </p>
@@ -421,7 +504,9 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
               className={`max-w-[85%] p-3 rounded-xl text-sm shadow-sm ${
                 msg.role === "user"
                   ? "bg-blue-600 text-white rounded-tr-none"
-                  : "bg-[#1a1a1a] text-[#ccc] rounded-tl-none border border-[#2a2a2a]"
+                  : msg.role === "status"
+                    ? "bg-[#2a1a00] text-[#ffaa33] rounded-tl-none border border-[#3a2a00]"
+                    : "bg-[#1a1a1a] text-[#ccc] rounded-tl-none border border-[#2a2a2a]"
               }`}
             >
               {msg.text}
@@ -432,6 +517,14 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
           <div className="flex justify-start">
             <div className="bg-[#1a1a1a] text-[#888] p-3 rounded-xl text-xs animate-pulse border border-[#2a2a2a] rounded-tl-none">
               AI Director is thinking...
+            </div>
+          </div>
+        )}
+        {falStatus && (
+          <div className="flex justify-start">
+            <div className="bg-[#2a1a00] text-[#ffaa33] p-3 rounded-xl text-xs border border-[#3a2a00] rounded-tl-none flex items-center gap-2">
+              <span className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse" />
+              {falStatus}
             </div>
           </div>
         )}

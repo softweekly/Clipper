@@ -4,16 +4,16 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const FAL_QUEUE_BASE: &str = "https://queue.fal.run";
+pub const FAL_QUEUE_BASE: &str = "https://queue.fal.run";
 const CREDENTIAL_SERVICE: &str = "clipper";
 const CREDENTIAL_USER: &str = "fal_api_key";
 
 pub type ProgressCallback = Box<dyn Fn(&str) + Send>;
 
 pub struct FalClient {
-    client: reqwest::Client,
-    api_key: String,
-    model: String,
+    pub client: reqwest::Client,
+    pub api_key: String,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

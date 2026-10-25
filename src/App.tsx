@@ -52,6 +52,7 @@ export const App: React.FC = () => {
     model: "llama3",
     falEnabled: false,
     falModel: "fal-ai/luma-dream-machine",
+    falImageModel: "fal-ai/flux/dev",
     falEnhancePrompt: true,
     falDefaultDuration: 5,
   });

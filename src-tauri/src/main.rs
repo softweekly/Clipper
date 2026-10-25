@@ -286,6 +286,7 @@ struct GenerateFalVideoRequest {
 async fn generate_fal_video(
     request: GenerateFalVideoRequest,
     ollama: State<'_, OllamaClient>,
+    window: Window,
 ) -> Result<String, String> {
     let mode = match request.mode.as_str() {
         "image_to_video" => FalMode::ImageToVideo,
@@ -331,16 +332,198 @@ User prompt: {}",
         enhance_prompt: request.enhance_prompt,
     };
 
-    client
-        .generate_video(
-            &options,
-            &output_path,
-            Some(Box::new(|status: &str| {
-                println!("[fal] {}", status);
-            })),
-        )
+    let window_for_progress = window.clone();
+    let progress = Some(Box::new(move |status: &str| {
+        let _ = window_for_progress.emit(
+            "fal-generation-status",
+            serde_json::json!({
+                "status": status,
+                "phase": "generating",
+            }),
+        );
+    }) as Box<dyn Fn(&str) + Send>);
+
+    let result = client
+        .generate_video(&options, &output_path, progress)
+        .await;
+
+    match result {
+        Ok(path) => {
+            let _ = window.emit(
+                "fal-generation-status",
+                serde_json::json!({
+                    "status": "Generation complete",
+                    "phase": "done",
+                    "path": path.to_string_lossy().to_string(),
+                }),
+            );
+            Ok(path.to_string_lossy().to_string())
+        }
+        Err(e) => {
+            let _ = window.emit(
+                "fal-generation-status",
+                serde_json::json!({
+                    "status": e.to_string(),
+                    "phase": "failed",
+                }),
+            );
+            Err(e.to_string())
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerateFalImageRequest {
+    prompt: String,
+    aspect_ratio: Option<String>,
+    seed: Option<u32>,
+    model: String,
+    enhance_prompt: bool,
+}
+
+#[command]
+async fn generate_fal_image(
+    request: GenerateFalImageRequest,
+    ollama: State<'_, OllamaClient>,
+    window: Window,
+) -> Result<String, String> {
+    let final_prompt = if request.enhance_prompt {
+        let enhancement_prompt = format!(
+            "You are an expert prompt engineer for fal.ai text-to-image generation.
+Rewrite the following user prompt into a single, detailed, high-quality prompt optimized for the {} model.
+Keep lighting, composition, subject, style, and mood in mind. Return ONLY the rewritten prompt, nothing else.
+
+User prompt: {}",
+            request.model, request.prompt
+        );
+        match ollama.chat(&request.model, &enhancement_prompt).await {
+            Ok(enhanced) => enhanced.trim().to_string(),
+            Err(_) => request.prompt,
+        }
+    } else {
+        request.prompt
+    };
+
+    let client = FalClient::from_keyring(request.model.clone()).map_err(|e| e.to_string())?;
+    let output_dir = AiEngine::cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
+    let output_path = output_dir.join(format!("fal_image_{}.png", uuid()));
+
+    let url = format!("{}/{}", app::fal_client::FAL_QUEUE_BASE, request.model);
+    let mut body = serde_json::Map::new();
+    body.insert("prompt".to_string(), serde_json::Value::String(final_prompt));
+    if let Some(ref ar) = request.aspect_ratio {
+        body.insert("aspect_ratio".to_string(), serde_json::Value::String(ar.clone()));
+    }
+    if let Some(seed) = request.seed {
+        body.insert("seed".to_string(), serde_json::Value::from(seed));
+    }
+
+    let window_for_progress = window.clone();
+    let emit = move |status: &str| {
+        let _ = window_for_progress.emit(
+            "fal-generation-status",
+            serde_json::json!({
+                "status": status,
+                "phase": "generating",
+                "kind": "image",
+            }),
+        );
+    };
+
+    emit("Queued on fal.ai");
+
+    let submit_response = client
+        .client
+        .post(&url)
+        .header("Authorization", format!("Key {}", client.api_key))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("fal image submit failed: {}", e))?;
+
+    let submit_status = submit_response.status();
+    if !submit_status.is_success() {
+        let text = submit_response.text().await.unwrap_or_default();
+        return Err(format!("fal image submit returned {}: {}", submit_status, text));
+    }
+
+    let submit: serde_json::Value = submit_response
+        .json()
+        .await
+        .map_err(|e| format!("failed to parse fal image submit response: {}", e))?;
+    let request_id = submit
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .ok_or("fal submit response missing request_id")?;
+
+    let result_url = format!("{}/requests/{}", app::fal_client::FAL_QUEUE_BASE, request_id);
+    let status_url = format!("{}/status", result_url);
+
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let status: serde_json::Value = client
+            .client
+            .get(&status_url)
+            .header("Authorization", format!("Key {}", client.api_key))
+            .send()
+            .await
+            .map_err(|e| format!("fal image status poll failed: {}", e))?
+            .json()
+            .await
+            .map_err(|e| format!("failed to parse fal image status: {}", e))?;
+        let status_str = status.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        emit(&format!("Status: {}", status_str));
+        match status_str {
+            "COMPLETED" => break,
+            "FAILED" => return Err("fal image generation failed".into()),
+            _ => continue,
+        }
+    }
+
+    let result: serde_json::Value = client
+        .client
+        .get(&result_url)
+        .header("Authorization", format!("Key {}", client.api_key))
+        .send()
+        .await
+        .map_err(|e| format!("fal image result fetch failed: {}", e))?
+        .json()
+        .await
+        .map_err(|e| format!("failed to parse fal image result: {}", e))?;
+
+    let image_url = result
+        .get("images")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|img| img.get("url").and_then(|u| u.as_str()))
+        .or_else(|| result.get("image").and_then(|v| v.get("url").and_then(|u| u.as_str())))
+        .ok_or("fal image result did not contain an image URL")?;
+
+    emit("Downloading result");
+    let bytes = client
+        .client
+        .get(image_url)
+        .send()
+        .await
+        .map_err(|e| format!("failed to download fal image result: {}", e))?
+        .bytes()
+        .await
+        .map_err(|e| format!("failed to read fal image result bytes: {}", e))?;
+
+    std::fs::write(&output_path, bytes).map_err(|e| e.to_string())?;
+
+    let _ = window.emit(
+        "fal-generation-status",
+        serde_json::json!({
+            "status": "Image generation complete",
+            "phase": "done",
+            "path": output_path.to_string_lossy().to_string(),
+            "kind": "image",
+        }),
+    );
 
     Ok(output_path.to_string_lossy().to_string())
 }
@@ -453,6 +636,7 @@ fn main() {
             delete_fal_api_key_command,
             list_fal_models,
             generate_fal_video,
+            generate_fal_image,
             enhance_fal_prompt,
             mcp_invoke_tool
         ])
