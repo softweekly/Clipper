@@ -9,7 +9,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "jest"
+    "test": "jest",
+    "e2e": "playwright test --project=mock",
+    "e2e:headed": "playwright test --project=mock --headed",
+    "e2e:tauri": "playwright test --project=tauri-driver",
+    "e2e:install": "playwright install chromium"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
@@ -21,6 +25,7 @@
     "zustand": "^4.5.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.1",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@types/jest": "^30.0.0",

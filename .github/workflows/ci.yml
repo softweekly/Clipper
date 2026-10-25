@@ -1,7 +1,7 @@
 ---
 name: CI
 
-'on':
+"on":
   push:
     branches: [main]
   pull_request:
@@ -17,10 +17,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        # v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        # v4.1.0
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af
         with:
           node-version: 22
           cache: npm
@@ -40,7 +42,8 @@ jobs:
     needs: frontend
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        # v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Install FFmpeg
         run: choco install ffmpeg -y
@@ -66,3 +69,30 @@ jobs:
       - name: Build MCP server binary
         working-directory: src-tauri
         run: cargo build --bin mcp_server
+
+  e2e:
+    name: E2E UI Tests
+    runs-on: windows-latest
+    needs: frontend
+    steps:
+      - name: Checkout
+        # v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Setup Node.js
+        # v4.1.0
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: npm run e2e
+        env:
+          CI: true

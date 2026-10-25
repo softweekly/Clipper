@@ -45,3 +45,9 @@ src-tauri/gen/
 App_backup.txt
 Filmora-15-Trimming.jpg
 
+# Playwright
+/test-results/
+/playwright-report/
+/playwright/.cache/
+/blob-report/
+

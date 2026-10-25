@@ -1,6 +1,6 @@
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use reqwest::Client;
 use std::error::Error;
 
 #[derive(Debug, Serialize, Deserialize)]

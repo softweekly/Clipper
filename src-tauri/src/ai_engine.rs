@@ -25,7 +25,8 @@ impl ModelInfo {
     pub fn whisper_tiny() -> Self {
         Self {
             name: "ggml-tiny.bin".to_string(),
-            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin".to_string(),
+            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+                .to_string(),
             md5: Some("bd319485dd209f3af9c0a9b4e753f3b4".to_string()),
         }
     }
@@ -151,9 +152,10 @@ impl AiEngine {
     pub fn discover_whisper_binary() -> Option<PathBuf> {
         let candidates = ["whisper-cli", "whisper-main", "whisper.exe", "whisper"];
         let cache = Self::cache_dir().ok()?;
-        let search_dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
-            .chain(std::iter::once(cache))
-            .collect();
+        let search_dirs: Vec<PathBuf> =
+            std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
+                .chain(std::iter::once(cache))
+                .collect();
 
         for dir in search_dirs {
             for name in candidates {
@@ -199,15 +201,16 @@ impl AiEngine {
         let cancel = self.cancel_flag.clone();
         let bin = binary.clone();
         let model = model_path.clone();
-        let segments = tokio::task::spawn_blocking(move || -> Result<Vec<TranscriptionSegment>, BoxError> {
-            Self::extract_audio(&input, &wav)?;
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
-            }
-            Self::run_whisper_cli(&bin, &model, &wav, &json, &cancel)
-        })
-        .await
-        .map_err(|e| format!("Whisper task failed: {}", e))?;
+        let segments =
+            tokio::task::spawn_blocking(move || -> Result<Vec<TranscriptionSegment>, BoxError> {
+                Self::extract_audio(&input, &wav)?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                Self::run_whisper_cli(&bin, &model, &wav, &json, &cancel)
+            })
+            .await
+            .map_err(|e| format!("Whisper task failed: {}", e))?;
 
         let _ = std::fs::remove_dir_all(&temp_dir);
         segments

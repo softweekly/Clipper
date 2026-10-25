@@ -152,6 +152,29 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Track state updates | `npm test -- tests/projectStore.test.ts` | `setTrackLocked`, `setTrackVisible`, `setTrackMuted`, `setTrackSolo` update the matching track flags |
 | Defaults on load | `npm test -- tests/projectStore.test.ts` | `loadProject` applies default `visible/locked/muted/solo` to tracks that lack them |
 
+### 12. E2E UI Tests (Playwright)
+
+**Goal:** Exercise the full React UI in a real browser with mocked Tauri APIs.
+
+- **Tool**: Playwright + Chromium
+- **Mode**: Mock Tauri driver — the Vite dev server aliases `@tauri-apps/api/core`, `@tauri-apps/api/event`, and `@tauri-apps/plugin-dialog` to mock implementations so the app can run without the Rust backend.
+- **Tauri driver mode**: Set `TAURI_DRIVER_URL` and run the `tauri-driver` project for full native app automation.
+- **What it checks**:
+  - App launches and renders main regions (media bin, timeline, tracks, ruler).
+  - Media import adds an asset to the media bin.
+  - Track lock/solo/visible buttons toggle their visual states.
+  - Clicking the timeline ruler updates the playhead.
+  - Export button opens the export dialog after a clip is added to the timeline.
+- **How to run**:
+
+  ```bash
+  cd Clipper
+  npm run e2e:install   # one-time browser install
+  npm run e2e           # headless mock-mode suite
+  npm run e2e:headed    # visible browser for debugging
+  npm run e2e:tauri     # when running against tauri-driver
+  ```
+
 ### 11. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.

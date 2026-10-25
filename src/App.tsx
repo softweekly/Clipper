@@ -259,23 +259,6 @@ export const App: React.FC = () => {
     resolution,
   ]);
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && (e.key === "z" || e.key === "Z")) {
-        e.preventDefault();
-        undo();
-      } else if (e.ctrlKey && (e.key === "y" || e.key === "Y")) {
-        e.preventDefault();
-        redo();
-      } else if (e.key === " ") {
-        e.preventDefault();
-        handlePlayPause();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, handlePlayPause]);
-
   // Autosave every 60 seconds when the project has content.
   useEffect(() => {
     const hasContent = timeline.tracks.some((t) => t.clips.length > 0) || mediaBin.length > 0;
@@ -311,6 +294,23 @@ export const App: React.FC = () => {
     const frameStep = 1 / 30;
     setPlayheadPosition(Math.max(0, playheadPosition + direction * frameStep));
   };
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.ctrlKey && (e.key === "z" || e.key === "Z")) {
+        e.preventDefault();
+        undo();
+      } else if (e.ctrlKey && (e.key === "y" || e.key === "Y")) {
+        e.preventDefault();
+        redo();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        handlePlayPause();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [undo, redo, handlePlayPause]);
 
   const handleExport = () => {
     const segments = buildRenderSegments(
@@ -761,7 +761,10 @@ export const App: React.FC = () => {
   ];
 
   return (
-    <div className="h-screen w-screen bg-[#0a0a0a] text-white flex flex-col overflow-hidden font-sans select-none">
+    <div
+      data-testid="app-container"
+      className="h-screen w-screen bg-[#0a0a0a] text-white flex flex-col overflow-hidden font-sans select-none"
+    >
       {/* Top bar: menu + tabs + actions */}
       <header className="h-[58px] bg-[#121212] border-b border-[#222] flex flex-col z-20">
         {/* Menu row */}
@@ -849,6 +852,7 @@ export const App: React.FC = () => {
               <Settings size={14} />
             </button>
             <button
+              data-testid="export-button"
               onClick={handleExport}
               className="bg-[#00c853] hover:bg-[#00e060] text-black text-xs font-bold px-4 py-1 rounded flex items-center gap-1.5 transition"
             >
@@ -881,6 +885,7 @@ export const App: React.FC = () => {
       <div className="flex-1 flex overflow-hidden">
         {/* Left source panel */}
         <aside
+          data-testid="source-panel"
           className="flex-shrink-0 w-72 bg-[#121212] border-r border-[#222] transition-all duration-200"
         >
           {activeTopTab === "media" && <MediaBin onImport={handleImport} />}
@@ -970,7 +975,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Timeline area */}
-          <div className="h-[260px] flex-shrink-0 border-t border-[#222]">
+          <div data-testid="timeline-area" className="h-[260px] flex-shrink-0 border-t border-[#222]">
             <FilmoraTimeline
               onClipSelect={(id) => setSelectedClipId(id)}
               onPlayheadDrag={(time) => {

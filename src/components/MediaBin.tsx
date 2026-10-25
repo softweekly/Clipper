@@ -204,13 +204,14 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
+    <div data-testid="media-bin" className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
       {/* Header */}
       <div className="p-3 border-b border-[#222]">
         <h2 className="text-sm font-bold text-[#ddd] mb-3">Project Media</h2>
 
         <div className="flex gap-2 mb-3">
           <button
+            data-testid="media-import-button"
             onClick={handleTauriImport}
             className="flex-1 bg-[#f0f0f0] hover:bg-white text-black text-xs font-semibold py-1.5 px-3 rounded cursor-pointer flex items-center justify-center gap-1.5 transition"
           >
@@ -248,6 +249,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
       <div className="flex-1 overflow-y-auto p-3">
         {assets.length === 0 ? (
           <button
+            data-testid="media-empty-import"
             onClick={handleTauriImport}
             className="flex flex-col items-center justify-center gap-3 p-6 border-2 border-dashed border-[#333] rounded-lg cursor-pointer hover:border-[#1a7a4a] hover:bg-[#1a1a1a] transition w-full"
           >

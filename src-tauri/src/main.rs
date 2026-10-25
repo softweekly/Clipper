@@ -1,18 +1,18 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
 use app::ai_engine::{AiEngine, ModelInfo, TranscriptionSegment};
-use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
-use app::project_manager::{ProjectManager, RecordingArea};
-use app::ollama_client::OllamaClient;
 use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
+use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
+use app::ollama_client::OllamaClient;
+use app::project_manager::{ProjectManager, RecordingArea};
+use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
+use serde_json::Value;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{command, Emitter, Manager, State, Window};
-use serde_json::Value;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,12 +27,16 @@ struct ExportSettings {
 
 #[command]
 async fn get_media_metadata(path: String) -> Result<Value, String> {
-    MediaEngine::get_metadata(Path::new(&path))
-        .map_err(|e| e.to_string())
+    MediaEngine::get_metadata(Path::new(&path)).map_err(|e| e.to_string())
 }
 
 #[command]
-async fn trim_media(input_path: String, output_path: String, start: f64, duration: f64) -> Result<(), String> {
+async fn trim_media(
+    input_path: String,
+    output_path: String,
+    start: f64,
+    duration: f64,
+) -> Result<(), String> {
     MediaEngine::trim_clip(
         Path::new(&input_path),
         Path::new(&output_path),
@@ -93,7 +97,11 @@ async fn sync_mcp_state(state: String, bridge: State<'_, McpBridge>) -> Result<(
 }
 
 #[command]
-async fn mcp_action_response(id: u64, result: Value, bridge: State<'_, McpBridge>) -> Result<(), String> {
+async fn mcp_action_response(
+    id: u64,
+    result: Value,
+    bridge: State<'_, McpBridge>,
+) -> Result<(), String> {
     bridge.action_response(id, result).await;
     Ok(())
 }
@@ -113,7 +121,10 @@ async fn extract_thumbnails(
     )
     .map_err(|e| e.to_string())?;
 
-    Ok(paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
+    Ok(paths
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect())
 }
 
 #[command]
@@ -125,14 +136,21 @@ async fn generate_captions(path: String) -> Result<Vec<TranscriptionSegment>, St
 
 #[command]
 async fn extract_waveform(input_path: String, sample_count: usize) -> Result<Vec<f32>, String> {
-    MediaEngine::extract_waveform(Path::new(&input_path), sample_count)
-        .map_err(|e| e.to_string())
+    MediaEngine::extract_waveform(Path::new(&input_path), sample_count).map_err(|e| e.to_string())
 }
 
 #[command]
-async fn generate_proxy(input_path: String, output_path: String, target_height: u32) -> Result<(), String> {
-    MediaEngine::generate_proxy(Path::new(&input_path), Path::new(&output_path), target_height)
-        .map_err(|e| e.to_string())
+async fn generate_proxy(
+    input_path: String,
+    output_path: String,
+    target_height: u32,
+) -> Result<(), String> {
+    MediaEngine::generate_proxy(
+        Path::new(&input_path),
+        Path::new(&output_path),
+        target_height,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -189,25 +207,24 @@ async fn load_project(path: String) -> Result<String, String> {
 #[command]
 async fn render_sequence(input_paths: Vec<String>, output_path: String) -> Result<(), String> {
     let paths: Vec<&Path> = input_paths.iter().map(Path::new).collect();
-    MediaEngine::render_sequence(&paths, Path::new(&output_path))
-        .map_err(|e| e.to_string())
+    MediaEngine::render_sequence(&paths, Path::new(&output_path)).map_err(|e| e.to_string())
 }
 
 #[command]
 async fn start_recording(
-    state: State<'_, MediaEngine>, 
-    output_path: String, 
-    crop: Option<RecordingArea>, 
-    record_mic: bool
+    state: State<'_, MediaEngine>,
+    output_path: String,
+    crop: Option<RecordingArea>,
+    record_mic: bool,
 ) -> Result<(), String> {
-    state.start_recording(Path::new(&output_path), crop, record_mic)
+    state
+        .start_recording(Path::new(&output_path), crop, record_mic)
         .map_err(|e| e.to_string())
 }
 
 #[command]
 async fn stop_recording(state: State<'_, MediaEngine>) -> Result<(), String> {
-    state.stop_recording()
-        .map_err(|e| e.to_string())
+    state.stop_recording().map_err(|e| e.to_string())
 }
 
 #[command]

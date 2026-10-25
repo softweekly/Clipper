@@ -165,7 +165,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
+    <div data-testid="export-dialog" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
       <div className="w-[520px] max-w-[92vw] bg-[#161616] border border-[#2a2a2a] rounded-lg shadow-2xl text-white overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#2a2a2a]">
           <div className="flex items-center gap-2 text-sm font-semibold text-[#ddd]">
@@ -173,6 +173,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             Export Video
           </div>
           <button
+            data-testid="export-dialog-close"
             onClick={onClose}
             className="text-[#888] hover:text-white transition"
           >

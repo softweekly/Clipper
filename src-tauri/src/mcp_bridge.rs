@@ -48,10 +48,7 @@ impl McpBridge {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| format!("failed to bind mcp bridge: {}", e))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| e.to_string())?
-            .port();
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
 
         self.write_port(port)?;
 

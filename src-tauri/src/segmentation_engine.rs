@@ -47,7 +47,11 @@ impl SegmentationEngine {
             .build()?;
         let mut response = client.get(&model.url).send().await?;
         if !response.status().is_success() {
-            return Err(format!("Failed to download segmentation model: {}", response.status()).into());
+            return Err(format!(
+                "Failed to download segmentation model: {}",
+                response.status()
+            )
+            .into());
         }
 
         let mut file = std::fs::File::create(&path)?;
@@ -69,13 +73,19 @@ impl SegmentationEngine {
         let model_path = match Self::ensure_model(&model).await {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("Segmentation model download failed: {}. Falling back to chroma key.", e);
+                eprintln!(
+                    "Segmentation model download failed: {}. Falling back to chroma key.",
+                    e
+                );
                 return Self::chroma_key_fallback(input, output);
             }
         };
 
         if let Err(e) = Self::segment_with_onnx(input, output, &model_path).await {
-            eprintln!("ONNX segmentation failed: {}. Falling back to chroma key.", e);
+            eprintln!(
+                "ONNX segmentation failed: {}. Falling back to chroma key.",
+                e
+            );
             return Self::chroma_key_fallback(input, output);
         }
         Ok(())
@@ -100,7 +110,10 @@ impl SegmentationEngine {
                 input.to_str().ok_or("Invalid input path")?,
                 "-pix_fmt",
                 "rgb24",
-                in_dir.join("frame_%06d.png").to_str().ok_or("Invalid temp path")?,
+                in_dir
+                    .join("frame_%06d.png")
+                    .to_str()
+                    .ok_or("Invalid temp path")?,
             ])
             .status()?;
         if !extract_status.success() {
@@ -187,7 +200,9 @@ impl SegmentationEngine {
             let (h_dim, w_dim) = if mask_shape.len() == 4 {
                 if mask_shape[1] == model_h && mask_shape[2] == model_w {
                     (1, 2)
-                } else if (mask_shape[1] == 1 || mask_shape[3] == model_w) && mask_shape[2] == model_h {
+                } else if (mask_shape[1] == 1 || mask_shape[3] == model_w)
+                    && mask_shape[2] == model_h
+                {
                     (2, 3)
                 } else {
                     (mask_shape.len() - 2, mask_shape.len() - 1)
@@ -204,9 +219,7 @@ impl SegmentationEngine {
                     let mut indices = vec![0usize; mask_shape.len()];
                     indices[h_dim] = y;
                     indices[w_dim] = x;
-                    let value = *mask_view
-                        .get(ndarray::IxDyn(&indices))
-                        .unwrap_or(&0.0f32);
+                    let value = *mask_view.get(ndarray::IxDyn(&indices)).unwrap_or(&0.0f32);
                     let alpha = (value.clamp(0.0, 1.0) * 255.0) as u8;
                     mask_img.put_pixel(x as u32, y as u32, image::Luma([alpha]));
                 }
@@ -237,7 +250,10 @@ impl SegmentationEngine {
                 "-framerate",
                 "30",
                 "-i",
-                out_dir.join("frame_%06d.png").to_str().ok_or("Invalid temp path")?,
+                out_dir
+                    .join("frame_%06d.png")
+                    .to_str()
+                    .ok_or("Invalid temp path")?,
                 "-i",
                 input.to_str().ok_or("Invalid input path")?,
                 "-c:v",

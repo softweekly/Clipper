@@ -27,6 +27,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
 
   return (
     <div
+      data-testid={`track-header-${id}`}
       className={`flex items-center px-2 border-b border-[#222] bg-[#121212] ${
         height === 60 ? "h-[60px]" : "h-[72px]"
       }`}
@@ -38,6 +39,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
           </span>
           <div className="flex items-center gap-1">
             <button
+              data-testid={`track-lock-${id}`}
               onClick={() => setTrackLocked(id, !locked)}
               className={`p-0.5 rounded ${
                 locked ? "text-yellow-500" : "text-[#666] hover:text-[#aaa]"
@@ -68,6 +70,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
               </svg>
             </button>
             <button
+              data-testid={`track-solo-${id}`}
               onClick={() => setTrackSolo(id, !solo)}
               className={`p-0.5 rounded text-[10px] font-bold ${
                 solo ? "text-green-400" : "text-[#666] hover:text-[#aaa]"
@@ -77,6 +80,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
               S
             </button>
             <button
+              data-testid={`track-visible-${id}`}
               onClick={() =>
                 isAudio ? setTrackMuted(id, !muted) : setTrackVisible(id, !visible)
               }

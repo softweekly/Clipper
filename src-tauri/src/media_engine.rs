@@ -431,7 +431,9 @@ impl MediaEngine {
         let setpts = if (speed - 1.0).abs() > 0.001 {
             format!(
                 ",setpts=PTS/{}",
-                format!("{:.6}", speed).trim_end_matches('0').trim_end_matches('.')
+                format!("{:.6}", speed)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
             )
         } else {
             "".to_string()
@@ -663,8 +665,11 @@ impl MediaEngine {
 
             let speed = layer.speed.unwrap_or(1.0) as f64;
             let setpts = if (speed - 1.0).abs() > 0.001 {
-                format!(",setpts=PTS/{}",
-                    format!("{:.6}", speed).trim_end_matches('0').trim_end_matches('.')
+                format!(
+                    ",setpts=PTS/{}",
+                    format!("{:.6}", speed)
+                        .trim_end_matches('0')
+                        .trim_end_matches('.')
                 )
             } else {
                 "".to_string()
@@ -1220,17 +1225,16 @@ fn opacity_keyframe_filters(opacity_keyframes: &[Keyframe], duration: f64) -> Ve
     parts
 }
 
-fn effect_keyframe_filters(
-    effect_id: &str,
-    keyframes: &[Keyframe],
-    duration: f64,
-) -> Vec<String> {
+fn effect_keyframe_filters(effect_id: &str, keyframes: &[Keyframe], duration: f64) -> Vec<String> {
     let mut parts = vec![];
     for (start, end) in keyframe_intervals(keyframes, duration) {
         let mid = (start + end) / 2.0;
         let value = evaluate_keyframes(keyframes, mid);
         let filter = match effect_id {
-            "blur" => format!("boxblur={}:enable='between(t\\,{:.4}\\,{:.4})'", value, start, end),
+            "blur" => format!(
+                "boxblur={}:enable='between(t\\,{:.4}\\,{:.4})'",
+                value, start, end
+            ),
             "brightness" => format!(
                 "eq=brightness={}:enable='between(t\\,{:.4}\\,{:.4})'",
                 value / 100.0,
@@ -1256,12 +1260,7 @@ fn effect_keyframe_filters(
     parts
 }
 
-fn transform_keyframe_filters(
-    layer: &RenderLayer,
-    duration: f64,
-    w: u32,
-    h: u32,
-) -> Vec<String> {
+fn transform_keyframe_filters(layer: &RenderLayer, duration: f64, w: u32, h: u32) -> Vec<String> {
     let x_kf = layer.transform_x_keyframes.as_deref();
     let y_kf = layer.transform_y_keyframes.as_deref();
     let sx_kf = layer.transform_scale_x_keyframes.as_deref();
@@ -1288,9 +1287,12 @@ fn transform_keyframe_filters(
         let base = layer.transform.as_ref();
         let x = evaluate_keyframes(x_kf.unwrap_or(&[]), mid) + base.map(|t| t.x).unwrap_or(0.0);
         let y = evaluate_keyframes(y_kf.unwrap_or(&[]), mid) + base.map(|t| t.y).unwrap_or(0.0);
-        let sx = evaluate_keyframes(sx_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_x).unwrap_or(1.0);
-        let sy = evaluate_keyframes(sy_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_y).unwrap_or(1.0);
-        let rotation = evaluate_keyframes(rot_kf.unwrap_or(&[]), mid) + base.map(|t| t.rotation).unwrap_or(0.0);
+        let sx =
+            evaluate_keyframes(sx_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_x).unwrap_or(1.0);
+        let sy =
+            evaluate_keyframes(sy_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_y).unwrap_or(1.0);
+        let rotation = evaluate_keyframes(rot_kf.unwrap_or(&[]), mid)
+            + base.map(|t| t.rotation).unwrap_or(0.0);
 
         if x != 0.0 || y != 0.0 {
             let tx = x.round() as i32;

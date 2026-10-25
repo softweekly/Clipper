@@ -269,6 +269,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
 
   return (
     <div
+      data-testid="filmora-timeline"
       className="flex flex-col h-full bg-[#0f0f0f] text-white select-none"
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
@@ -278,6 +279,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
 
       {/* Ruler */}
       <div
+        data-testid="timeline-ruler"
         className="relative h-7 border-b border-[#2a2a2a] bg-[#121212] cursor-crosshair overflow-hidden"
         onClick={handleRulerClick}
       >
@@ -323,6 +325,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
 
         {/* Tracks area */}
         <div
+          data-testid="tracks-area"
           ref={trackAreaRef}
           className="flex-1 overflow-auto relative bg-[#0d0d0d]"
           onDragOver={(e) => e.preventDefault()}
