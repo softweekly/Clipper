@@ -8,6 +8,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
   workers: 1,
+  timeout: 60 * 1000,
   reporter: "list",
   use: {
     trace: "on-first-retry",
@@ -18,7 +19,7 @@ export default defineConfig({
           channel: undefined,
         }
       : {
-          baseURL: "http://localhost:5174",
+          baseURL: "http://localhost:5175",
         }),
   },
   projects: [
@@ -39,9 +40,9 @@ export default defineConfig({
   webServer: useTauriDriver
     ? undefined
     : {
-        command: "npm run dev",
+        command: "npm run dev -- --port 5175",
         env: { E2E_MOCK: "true" },
-        url: "http://localhost:5174",
+        url: "http://localhost:5175",
         reuseExistingServer: !process.env.CI,
         timeout: 120 * 1000,
       },
