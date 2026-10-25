@@ -18,7 +18,7 @@ export default defineConfig({
           channel: undefined,
         }
       : {
-          baseURL: "http://localhost:5173",
+          baseURL: "http://localhost:5174",
         }),
   },
   projects: [
@@ -41,7 +41,7 @@ export default defineConfig({
     : {
         command: "npm run dev",
         env: { E2E_MOCK: "true" },
-        url: "http://localhost:5173",
+        url: "http://localhost:5174",
         reuseExistingServer: !process.env.CI,
         timeout: 120 * 1000,
       },
