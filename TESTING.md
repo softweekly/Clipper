@@ -104,7 +104,17 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Ungroup | `npm test -- tests/projectStore.test.ts` | `ungroup` removes `groupId` from all clips in the group |
 | Split grouped clip | `npm test -- tests/projectStore.test.ts` | Splitting a grouped clip removes `groupId` from both resulting clips |
 
-### 7. Volume Keyframes & Audio Effects Tests
+### 7. Speed / Time Remapping Tests
+
+**Goal:** Verify per-clip speed control and split behavior.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Update clip speed | `npm test -- tests/projectStore.test.ts` | `updateClipSpeed` stores the new speed and clamps to [0.125, 8] |
+| Speed affects split offset | `npm test -- tests/projectStore.test.ts` | Splitting a 2× sped clip advances the right clip's `offset` by twice the split distance |
+| Speed export | `cargo test --test export_golden` + manual | FFmpeg `setpts`/`atempo` produce the expected output duration |
+
+### 8. Volume Keyframes & Audio Effects Tests
 
 **Goal:** Verify clip volume automation and audio filter state.
 
@@ -128,15 +138,16 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **4** | Trim clip edge near a snap target | Edge snaps to the target time |
 | **5** | Trim clip edge or click Split | Clip width changes; project duration updates |
 | **6** | Move playhead | `VideoPreview` seeks to the correct frame |
-| **7** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
-| **8** | Add effects / captions | Preview and export reflect the changes |
-| **9** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
-| **10** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
-| **11** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
-| **12** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
-| **13** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **14** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **15** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **7** | Change clip speed in EffectsPanel | Video/audio playback rate changes; export duration stays the same while source time is stretched/compressed |
+| **8** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
+| **9** | Add effects / captions | Preview and export reflect the changes |
+| **10** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
+| **11** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
+| **12** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
+| **13** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **14** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **15** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **16** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

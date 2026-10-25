@@ -136,18 +136,23 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     for (const layer of activeLayers) {
       const video = videoRefs.current.get(layer.clip.id);
       if (!video) continue;
-      const relativeTime = playheadPosition - layer.clip.startTime + layer.clip.offset;
+      const speed = layer.clip.speed ?? 1;
+      const relativeTime = layer.clip.offset + (playheadPosition - layer.clip.startTime) * speed;
       if (Math.abs(video.currentTime - relativeTime) > 0.05) {
         video.currentTime = Math.max(0, relativeTime);
       }
     }
   }, [playheadPosition, activeLayers]);
 
-  // Play/pause all active videos.
+  // Play/pause all active videos and keep playback rate in sync.
   useEffect(() => {
     for (const layer of activeLayers) {
       const video = videoRefs.current.get(layer.clip.id);
       if (!video) continue;
+      const speed = layer.clip.speed ?? 1;
+      if (video.playbackRate !== speed) {
+        video.playbackRate = speed;
+      }
       if (isPlaying) {
         video.play().catch(() => {});
       } else {
@@ -213,7 +218,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const handleTimeUpdate = (layer: ActiveLayer) => {
     const video = videoRefs.current.get(layer.clip.id);
     if (!video || !onTimeUpdate) return;
-    const absoluteTime = video.currentTime - layer.clip.offset + layer.clip.startTime;
+    const speed = layer.clip.speed ?? 1;
+    const absoluteTime = layer.clip.startTime + (video.currentTime - layer.clip.offset) / speed;
     onTimeUpdate(absoluteTime);
   };
 

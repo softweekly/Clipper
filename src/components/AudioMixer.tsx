@@ -152,10 +152,17 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         el.load();
       }
 
+      const speed = clip.speed ?? 1;
+      if (el.playbackRate !== speed) {
+        el.playbackRate = speed;
+      }
+
+      const relativeTime = clip.offset + (playheadPosition - clip.startTime) * speed;
+
       const gainNode = gainsRef.current.get(key);
       if (gainNode) {
-        const relativeTime = playheadPosition - clip.startTime + clip.offset;
-        const envelope = evaluateKeyframes(clip.keyframes?.volume, relativeTime);
+        const localTimelineTime = playheadPosition - clip.startTime;
+        const envelope = evaluateKeyframes(clip.keyframes?.volume, localTimelineTime);
         const targetGain = Math.max(0, Math.min(1, clip.volume * envelope));
 
         try {
@@ -169,9 +176,9 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
             const sorted = clip.keyframes.volume
               .slice()
               .sort((a, b) => a.time - b.time)
-              .filter((k) => k.time > relativeTime);
+              .filter((k) => k.time > localTimelineTime);
             for (const kf of sorted.slice(0, 8)) {
-              const when = now + (kf.time - relativeTime);
+              const when = now + (kf.time - localTimelineTime) / speed;
               if (kf.interpolation === "linear") {
                 gainNode.gain.linearRampToValueAtTime(
                   Math.max(0, Math.min(1, clip.volume * kf.value)),
@@ -190,7 +197,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         }
       }
 
-      const relativeTime = playheadPosition - clip.startTime + clip.offset;
       if (Math.abs(el.currentTime - relativeTime) > 0.05) {
         el.currentTime = Math.max(0, relativeTime);
       }

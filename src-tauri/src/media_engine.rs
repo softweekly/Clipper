@@ -146,6 +146,7 @@ impl MediaEngine {
                     volume: None,
                     volume_keyframes: None,
                     audio_filter: None,
+                    speed: None,
                     transform: None,
                     blend_mode: None,
                     filter: seg.filter.clone(),
@@ -410,7 +411,7 @@ impl MediaEngine {
 
     fn render_single_layer_segment(
         layer: &RenderLayer,
-        duration: f64,
+        _duration: f64,
         resolution: (u32, u32),
         fps: u32,
         output: &Path,
@@ -418,9 +419,18 @@ impl MediaEngine {
         quality_args: &[String],
     ) -> Result<(), String> {
         let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+        let speed = layer.speed.unwrap_or(1.0) as f64;
+        let setpts = if (speed - 1.0).abs() > 0.001 {
+            format!(
+                ",setpts=PTS/{}",
+                format!("{:.6}", speed).trim_end_matches('0').trim_end_matches('.')
+            )
+        } else {
+            "".to_string()
+        };
         let scale_pad = format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-            resolution.0, resolution.1, resolution.0, resolution.1
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black{setpts}",
+            resolution.0, resolution.1, resolution.0, resolution.1, setpts = setpts
         );
 
         let mut filter_parts = vec![scale_pad];
@@ -434,10 +444,11 @@ impl MediaEngine {
         }
         let video_filter = filter_parts.join(",");
 
-        let mut audio_parts = vec![Self::volume_filter(
+        let mut audio_parts = vec![Self::atempo_chain(speed)];
+        audio_parts.push(Self::volume_filter(
             layer.volume.unwrap_or(1.0),
             layer.volume_keyframes.as_deref(),
-        )];
+        ));
         if let Some(ref f) = layer.audio_filter {
             if !f.is_empty() {
                 audio_parts.push(f.clone());
@@ -455,7 +466,7 @@ impl MediaEngine {
                 .ok_or("Invalid input path")?
                 .to_string(),
             "-t".to_string(),
-            duration.to_string(),
+            layer.duration.to_string(),
             "-vf".to_string(),
             video_filter,
             "-af".to_string(),
@@ -486,10 +497,7 @@ impl MediaEngine {
         }
     }
 
-    fn volume_filter(
-        base_volume: f32,
-        keyframes: Option<&[VolumeKeyframe]>,
-    ) -> String {
+    fn volume_filter(base_volume: f32, keyframes: Option<&[VolumeKeyframe]>) -> String {
         let base = base_volume.clamp(0.0, 1.0) as f64;
         let Some(kfs) = keyframes else {
             return format!("volume={:.4}", base);
@@ -535,12 +543,37 @@ impl MediaEngine {
         format!("volume='{}'", expr)
     }
 
+    fn atempo_chain(speed: f64) -> String {
+        let speed = speed.clamp(0.125, 8.0);
+        if (0.5..=2.0).contains(&speed) {
+            return format!("atempo={:.6}", speed);
+        }
+        let mut factors: Vec<f64> = Vec::new();
+        let mut remaining = speed;
+        while remaining < 0.5 {
+            factors.push(0.5);
+            remaining /= 0.5;
+        }
+        while remaining > 2.0 {
+            factors.push(2.0);
+            remaining /= 2.0;
+        }
+        if remaining != 1.0 {
+            factors.push(remaining);
+        }
+        factors
+            .iter()
+            .map(|f| format!("atempo={:.6}", f))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
     /// Composite multiple layers into one output segment using an FFmpeg filter_complex.
     /// Layers are overlaid in order (bottom to top) with optional opacity, transform, blend mode, filter,
     /// and per-layer transitions (xfade + acrossfade with the other track clips).
     fn render_composited_segment(
         layers: &[RenderLayer],
-        duration: f64,
+        _duration: f64,
         resolution: (u32, u32),
         fps: u32,
         output: &Path,
@@ -559,9 +592,9 @@ impl MediaEngine {
         let mut next_input = 0usize;
         for layer in layers {
             let from_duration = if layer.transition.is_some() {
-                duration + duration / 2.0
+                layer.duration * 1.5
             } else {
-                duration
+                layer.duration
             };
             args.extend([
                 "-ss".to_string(),
@@ -578,7 +611,7 @@ impl MediaEngine {
             next_input += 1;
 
             let to_idx = if let Some(ref transition) = layer.transition {
-                let to_duration = duration + duration / 2.0;
+                let to_duration = layer.duration * 1.5;
                 args.extend([
                     "-ss".to_string(),
                     transition.to_offset.to_string(),
@@ -609,16 +642,28 @@ impl MediaEngine {
             let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
             let mut chain_parts: Vec<String>;
 
+            let speed = layer.speed.unwrap_or(1.0) as f64;
+            let setpts = if (speed - 1.0).abs() > 0.001 {
+                format!(",setpts=PTS/{}",
+                    format!("{:.6}", speed).trim_end_matches('0').trim_end_matches('.')
+                )
+            } else {
+                "".to_string()
+            };
+
             if let Some(ref transition) = layer.transition {
                 let to_idx = to_idx.ok_or("Missing transition to input")?;
                 let xfade_name = Self::xfade_name(&transition.transition_type);
-                // Both inputs are trimmed to the transition interval duration.
-                // The from input contains the outgoing tail, the to input the incoming head.
-                // The xfade offset is the entire from input length so the transition starts at the cut point.
                 let xfade_offset = transition.duration / 2.0;
                 chain_parts = vec![format!(
-                    "[{}][{}]xfade=transition={}:duration={}:offset={}[lt{}]",
-                    from_idx, to_idx, xfade_name, transition.duration, xfade_offset, i
+                    "[{from}]setpts=PTS/{speed}[sp{idx}];[{to}]setpts=PTS/{speed}[sp2{idx}];[sp{idx}][sp2{idx}]xfade=transition={xfade}:duration={dur}:offset={offset}[lt{idx}]",
+                    from = from_idx,
+                    to = to_idx,
+                    speed = format!("{:.6}", speed).trim_end_matches('0').trim_end_matches('.'),
+                    idx = i,
+                    xfade = xfade_name,
+                    dur = transition.duration,
+                    offset = xfade_offset
                 )];
                 chain_parts.push(format!(
                     "[lt{}]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
@@ -626,8 +671,12 @@ impl MediaEngine {
                 ));
             } else {
                 chain_parts = vec![format!(
-                    "[{}]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-                    from_idx, w, h, w, h
+                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black{setpts}[v{i}]",
+                    from = from_idx,
+                    w = w,
+                    h = h,
+                    setpts = setpts,
+                    i = i
                 )];
             }
 
@@ -654,7 +703,10 @@ impl MediaEngine {
                     chain_parts.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:black", w, h));
                 }
             }
-            filter_chains.push(format!("{}{}", chain_parts.join(","), scaled_label));
+            // For non-transition paths chain_parts already ends with [v{i}]; for transitions append label.
+            if layer.transition.is_some() {
+                filter_chains.push(format!("{}{}", chain_parts.join(","), scaled_label));
+            }
         }
 
         // Build overlay chain from bottom to top.
@@ -699,10 +751,12 @@ impl MediaEngine {
         // Map audio from the bottom layer. If it has a transition, both inputs carry audio; pick the from input.
         let audio_input = input_indices[0].0.to_string();
         let bottom = &layers[0];
-        let mut audio_parts = vec![Self::volume_filter(
+        let speed = bottom.speed.unwrap_or(1.0) as f64;
+        let mut audio_parts = vec![Self::atempo_chain(speed)];
+        audio_parts.push(Self::volume_filter(
             bottom.volume.unwrap_or(1.0),
             bottom.volume_keyframes.as_deref(),
-        )];
+        ));
         if let Some(ref f) = bottom.audio_filter {
             if !f.is_empty() {
                 audio_parts.push(f.clone());
@@ -1065,6 +1119,7 @@ pub struct RenderLayer {
     pub volume: Option<f32>,
     pub volume_keyframes: Option<Vec<VolumeKeyframe>>,
     pub audio_filter: Option<String>,
+    pub speed: Option<f32>,
     pub transform: Option<RenderTransform>,
     pub blend_mode: Option<String>,
     pub filter: Option<String>,

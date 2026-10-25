@@ -9,6 +9,7 @@ export interface RenderLayer {
   volume?: number;
   volumeKeyframes?: Array<{ time: number; value: number; interpolation: "linear" | "hold" }>;
   audioFilter?: string;
+  speed?: number;
   transform?: {
     x: number;
     y: number;

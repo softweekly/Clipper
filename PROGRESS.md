@@ -150,7 +150,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [ ] Ripple delete / insert edits
 - [x] **Clip grouping**: Ctrl/Cmd+click and Shift+click multi-selection, group/ungroup toolbar buttons, grouped clips move together
 - [ ] Keyframe animation for effects and transforms
-- [ ] Speed ramping / time remapping
+- [x] **Speed ramping / time remapping**: per-clip speed control (0.125×–8×) with playback-rate preview and FFmpeg `setpts`/`atempo` export
 - [x] **Magnetic snapping**: clips and trim edges snap to playhead, clip boundaries, and timeline zero with a visual indicator
 - [ ] Track locking / solo / mute
 
@@ -258,6 +258,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. **Speed ramping / time remapping**.
+1. **Keyframe animation for effects and transforms**.
 2. **CI pipeline** — automate build, test, and clippy.
 3. **Batch export presets**.
+4. **Track locking / solo / mute**.

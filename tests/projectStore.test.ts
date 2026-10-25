@@ -291,6 +291,52 @@ describe("ProjectStore", () => {
     expect(keyframes?.[keyframes.length - 1].value).toBe(0.8);
   });
 
+  it("updates clip speed and clamps to range", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 5,
+      offset: 0,
+      layer: 0,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    store.updateClipSpeed(clipId, 2);
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].speed).toBe(2);
+
+    store.updateClipSpeed(clipId, 100);
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].speed).toBe(8);
+
+    store.updateClipSpeed(clipId, 0);
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].speed).toBe(0.125);
+  });
+
+  it("accounts for speed when splitting a clip", () => {
+    const store = useProjectStore.getState();
+    store.addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 0,
+      duration: 10,
+      offset: 0,
+      layer: 0,
+      speed: 2,
+      effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips[0].id;
+    store.splitClip(clipId, 5);
+
+    const clips = useProjectStore.getState().timeline.tracks[0].clips;
+    expect(clips).toHaveLength(2);
+    expect(clips[0].duration).toBeCloseTo(5);
+    expect(clips[0].offset).toBe(0);
+    expect(clips[1].duration).toBeCloseTo(5);
+    expect(clips[1].offset).toBe(10); // 5 timeline seconds * speed 2
+    expect(clips[1].speed).toBe(2);
+  });
+
   it("applies normalize audio filter", () => {
     const store = useProjectStore.getState();
     store.addClipToTrack("v1", {

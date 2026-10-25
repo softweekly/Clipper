@@ -186,6 +186,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       effects: [],
       opacity: 1,
       volume: 1,
+      speed: 1,
       transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
       keyframes: {},
     });

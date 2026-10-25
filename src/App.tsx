@@ -363,11 +363,12 @@ export const App: React.FC = () => {
             {
               path: asset.path,
               offset: clip.offset,
-              duration: clip.duration,
+              duration: clip.duration * (clip.speed ?? 1),
               opacity: clip.opacity,
               volume: clip.volume,
               volumeKeyframes: clip.keyframes?.volume,
               audioFilter: getAudioFilter(clip.effects),
+              speed: clip.speed,
               transform: clip.transform,
               blendMode: getBlendMode(clip.effects),
               filter: filterFn(clip.effects),
@@ -480,17 +481,18 @@ export const App: React.FC = () => {
               if (nextAsset?.path) {
                 layers.push({
                   path: asset.path,
-                  offset: clipAtStart.offset + clipAtStart.duration - half,
-                  duration: intervalDuration,
+                  offset: clipAtStart.offset + (clipAtStart.duration - half) * (clipAtStart.speed ?? 1),
+                  duration: intervalDuration * (clipAtStart.speed ?? 1),
                   opacity: clipAtStart.opacity,
                   volume: clipAtStart.volume,
                   volumeKeyframes: adjustVolumeKeyframes(
                     clipAtStart.keyframes?.volume,
-                    clipAtStart.offset,
-                    clipAtStart.offset + clipAtStart.duration - half,
+                    0,
+                    start - clipAtStart.startTime,
                     intervalDuration,
                   ),
                   audioFilter: getAudioFilter(clipAtStart.effects),
+                  speed: clipAtStart.speed,
                   transform: clipAtStart.transform,
                   blendMode: getBlendMode(clipAtStart.effects),
                   filter: filterFn(clipAtStart.effects),
@@ -508,17 +510,18 @@ export const App: React.FC = () => {
 
           layers.push({
             path: asset.path,
-            offset: clipAtStart.offset + (start - clipAtStart.startTime),
-            duration: intervalDuration,
+            offset: clipAtStart.offset + (start - clipAtStart.startTime) * (clipAtStart.speed ?? 1),
+            duration: intervalDuration * (clipAtStart.speed ?? 1),
             opacity: clipAtStart.opacity,
             volume: clipAtStart.volume,
             volumeKeyframes: adjustVolumeKeyframes(
               clipAtStart.keyframes?.volume,
-              clipAtStart.offset,
-              clipAtStart.offset + (start - clipAtStart.startTime),
+              0,
+              start - clipAtStart.startTime,
               intervalDuration,
             ),
             audioFilter: getAudioFilter(clipAtStart.effects),
+            speed: clipAtStart.speed,
             transform: clipAtStart.transform,
             blendMode: getBlendMode(clipAtStart.effects),
             filter: filterFn(clipAtStart.effects),
@@ -557,6 +560,7 @@ export const App: React.FC = () => {
       if (Math.abs((a[i].opacity ?? 1) - (b[i].opacity ?? 1)) > 0.01) return false;
       if (Math.abs((a[i].volume ?? 1) - (b[i].volume ?? 1)) > 0.01) return false;
       if (JSON.stringify(a[i].volumeKeyframes ?? []) !== JSON.stringify(b[i].volumeKeyframes ?? [])) return false;
+      if (Math.abs((a[i].speed ?? 1) - (b[i].speed ?? 1)) > 0.001) return false;
       if ((a[i].blendMode ?? "normal") !== (b[i].blendMode ?? "normal")) return false;
       if (a[i].filter !== b[i].filter) return false;
     }

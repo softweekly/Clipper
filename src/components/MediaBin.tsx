@@ -343,7 +343,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                 <div className="p-2">
                   <p className="text-[10px] font-medium text-[#ccc] truncate">{asset.name}</p>
                   <p className="text-[9px] text-[#666] mt-0.5">
-                    {asset.resolution?.width > 0
+                    {asset.resolution && asset.resolution.width > 0
                       ? `${asset.resolution.width}x${asset.resolution.height}`
                       : asset.type.toUpperCase()}
                   </p>

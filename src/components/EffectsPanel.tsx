@@ -51,6 +51,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
     updateClipOpacity,
     updateClipTransform,
     updateClipVolume,
+    updateClipSpeed,
     setClipKeyframe,
     removeClipKeyframe,
     applyClipAudioPreset,
@@ -109,6 +110,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
   const volumeKeyframes = selectedClip?.keyframes?.volume ?? [];
   const blendMode = (selectedClip?.effects.find((e) => e.id === "blend-mode")?.params.value as string) || "normal";
   const lutPath = (selectedClip?.effects.find((e) => e.id === "lut")?.params.value as string) || "";
+  const speed = selectedClip?.speed ?? 1;
   const chromaKeyEffect = selectedClip?.effects.find((e) => e.id === "chroma-key");
   const chromaKey = {
     enabled: chromaKeyEffect?.enabled ?? false,
@@ -117,7 +119,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
     blend: Number(chromaKeyEffect?.params.blend ?? 0.1),
   };
 
-  if (!selectedClip) {
+  if (!selectedClip || !selectedClipId) {
     return (
       <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
         <div className="p-3 border-b border-[#222]">
@@ -153,6 +155,36 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
           </div>
         </div>
 
+
+        {/* Speed */}
+        <div className="space-y-1">
+          <label className="text-[11px] font-medium text-[#aaa]">Speed</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="range"
+              min={0.125}
+              max={8}
+              step={0.125}
+              value={speed}
+              onChange={(e) => updateClipSpeed(selectedClipId, parseFloat(e.target.value))}
+              className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
+            />
+            <input
+              type="number"
+              min={0.125}
+              max={8}
+              step={0.125}
+              value={speed}
+              onChange={(e) => updateClipSpeed(selectedClipId, parseFloat(e.target.value) || 1)}
+              className="w-16 bg-[#1a1a1a] border border-[#333] rounded text-[11px] px-2 py-1 text-[#ccc]"
+            />
+          </div>
+          <div className="flex justify-between text-[10px] text-[#888]">
+            <span>0.125×</span>
+            <span className="text-[#ccc]">{speed.toFixed(3)}×</span>
+            <span>8×</span>
+          </div>
+        </div>
         {/* Volume */}
         <div className="space-y-2">
           <label className="text-[11px] font-medium text-[#aaa]">Volume</label>
@@ -192,8 +224,7 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
               <button
                 onClick={() => {
                   if (!selectedClip) return;
-                  const localTime =
-                    playheadPosition - selectedClip.startTime + selectedClip.offset;
+                  const localTime = playheadPosition - selectedClip.startTime;
                   const clamped = Math.max(0, Math.min(selectedClip.duration, localTime));
                   setClipKeyframe(selectedClipId, "volume", {
                     time: clamped,

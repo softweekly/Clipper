@@ -36,6 +36,7 @@ export interface Clip {
   transform: Transform;
   keyframes: Record<string, Keyframe[]>; // e.g. volume automation
   groupId?: string; // Optional group for moving clips together
+  speed?: number; // Playback rate, 1.0 = normal, >0
 }
 
 export interface Keyframe {

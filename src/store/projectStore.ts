@@ -26,6 +26,7 @@ interface ProjectStore extends ProjectState {
   updateClipOpacity: (clipId: string, opacity: number) => void;
   updateClipTransform: (clipId: string, transform: Transform) => void;
   updateClipVolume: (clipId: string, volume: number) => void;
+  updateClipSpeed: (clipId: string, speed: number) => void;
   setClipKeyframe: (clipId: string, property: string, keyframe: Keyframe) => void;
   removeClipKeyframe: (clipId: string, property: string, time: number) => void;
   applyClipAudioPreset: (clipId: string, preset: "fadeIn" | "fadeOut" | "normalize") => void;
@@ -146,6 +147,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       const newClip: Clip = {
         ...clipData,
         keyframes: clipData.keyframes ?? {},
+        speed: clipData.speed ?? 1,
         id: Math.random().toString(36).slice(2, 11),
       };
 
@@ -254,7 +256,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           id: Math.random().toString(36).slice(2, 11),
           startTime: clip.startTime + localSplit,
           duration: clip.duration - localSplit,
-          offset: clip.offset + localSplit,
+          offset: clip.offset + localSplit * (clip.speed ?? 1),
           groupId: undefined,
         };
 
@@ -362,6 +364,18 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...track,
         clips: track.clips.map((clip) =>
           clip.id === clipId ? { ...clip, volume: Math.max(0, Math.min(1, volume)) } : clip,
+        ),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateClipSpeed: (clipId, speed) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, speed: Math.max(0.125, Math.min(8, speed)) } : clip,
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
