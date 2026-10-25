@@ -169,6 +169,50 @@ export const api = {
     return invoke("mcp_invoke_tool", { tool, args });
   },
 
+  // Fal.ai generation API
+  async storeFalApiKey(key: string): Promise<void> {
+    return invoke("store_fal_api_key", { key });
+  },
+
+  async getFalApiKey(): Promise<string | null> {
+    return invoke("get_fal_api_key_command");
+  },
+
+  async deleteFalApiKey(): Promise<void> {
+    return invoke("delete_fal_api_key_command");
+  },
+
+  async listFalModels(): Promise<Array<{ id: string; name: string }>> {
+    const models = (await invoke("list_fal_models")) as Array<[string, string]>;
+    return models.map(([id, name]) => ({ id, name }));
+  },
+
+  async generateFalVideo(options: {
+    prompt: string;
+    mode: "text_to_video" | "image_to_video";
+    duration?: number;
+    aspectRatio?: string;
+    imagePath?: string;
+    seed?: number;
+    enhancePrompt?: boolean;
+    model: string;
+  }): Promise<string> {
+    return invoke("generate_fal_video", {
+      prompt: options.prompt,
+      mode: options.mode,
+      duration: options.duration ?? null,
+      aspectRatio: options.aspectRatio ?? null,
+      imagePath: options.imagePath ?? null,
+      seed: options.seed ?? null,
+      enhancePrompt: options.enhancePrompt ?? false,
+      model: options.model,
+    });
+  },
+
+  async enhanceFalPrompt(prompt: string, mode: "text_to_video" | "image_to_video", model: string): Promise<string> {
+    return invoke("enhance_fal_prompt", { prompt, mode, model });
+  },
+
   // Recording API
   async startRecording(outputPath: string, crop: unknown, recordMic: boolean): Promise<void> {
     return invoke("start_recording", { outputPath, crop, recordMic });

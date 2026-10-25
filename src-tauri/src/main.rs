@@ -2,6 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use app::ai_engine::{AiEngine, ModelInfo, TranscriptionSegment};
+use app::fal_client::{
+    default_fal_models, delete_fal_api_key, get_fal_api_key, set_fal_api_key, FalClient,
+    FalGenerationOptions, FalMode,
+};
 use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
 use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
@@ -242,6 +246,145 @@ async fn chat_with_ai(
 }
 
 #[command]
+async fn store_fal_api_key(key: String) -> Result<(), String> {
+    set_fal_api_key(&key).map_err(|e| e.to_string())
+}
+
+#[command]
+async fn get_fal_api_key_command() -> Result<Option<String>, String> {
+    match get_fal_api_key() {
+        Ok(key) => Ok(Some(key)),
+        Err(e) if e.to_string().contains("not configured") => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+async fn delete_fal_api_key_command() -> Result<(), String> {
+    delete_fal_api_key().map_err(|e| e.to_string())
+}
+
+#[command]
+async fn list_fal_models() -> Result<Vec<(String, String)>, String> {
+    Ok(default_fal_models())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerateFalVideoRequest {
+    prompt: String,
+    mode: String,
+    duration: Option<f64>,
+    aspect_ratio: Option<String>,
+    image_path: Option<String>,
+    seed: Option<u32>,
+    enhance_prompt: bool,
+    model: String,
+}
+
+#[command]
+async fn generate_fal_video(
+    request: GenerateFalVideoRequest,
+    ollama: State<'_, OllamaClient>,
+) -> Result<String, String> {
+    let mode = match request.mode.as_str() {
+        "image_to_video" => FalMode::ImageToVideo,
+        _ => FalMode::TextToVideo,
+    };
+
+    let final_prompt = if request.enhance_prompt {
+        let enhancement_prompt = format!(
+            "You are an expert prompt engineer for fal.ai {} generation.
+Rewrite the following user prompt into a single, detailed, high-quality prompt optimized for the {} model.
+Keep camera movement, lighting, mood, subject, and style in mind. Return ONLY the rewritten prompt, nothing else.
+
+User prompt: {}",
+            mode.as_str(),
+            request.model,
+            request.prompt
+        );
+        match ollama.chat(&request.model, &enhancement_prompt).await {
+            Ok(enhanced) => enhanced.trim().to_string(),
+            Err(_) => request.prompt,
+        }
+    } else {
+        request.prompt
+    };
+
+    let client = FalClient::from_keyring(request.model.clone()).map_err(|e| e.to_string())?;
+
+    let output_dir = AiEngine::cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
+    let output_path = output_dir.join(format!(
+        "fal_{}_{}.mp4",
+        mode.as_str(),
+        uuid()
+    ));
+
+    let options = FalGenerationOptions {
+        prompt: final_prompt,
+        mode,
+        image_path: request.image_path,
+        duration: request.duration,
+        aspect_ratio: request.aspect_ratio,
+        seed: request.seed,
+        enhance_prompt: request.enhance_prompt,
+    };
+
+    client
+        .generate_video(
+            &options,
+            &output_path,
+            Some(Box::new(|status: &str| {
+                println!("[fal] {}", status);
+            })),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(output_path.to_string_lossy().to_string())
+}
+
+fn uuid() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u16::from_le_bytes([bytes[4], bytes[5]]),
+        u16::from_le_bytes([bytes[6], bytes[7]]),
+        u16::from_le_bytes([bytes[8], bytes[9]]),
+        u64::from_le_bytes([
+            bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15], 0, 0,
+        ]) & 0x0000_ffff_ffff_ffff
+    )
+}
+
+#[command]
+async fn enhance_fal_prompt(
+    prompt: String,
+    mode: String,
+    ollama: State<'_, OllamaClient>,
+    model: String,
+) -> Result<String, String> {
+    let mode_label = if mode == "image_to_video" {
+        "image-to-video"
+    } else {
+        "text-to-video"
+    };
+    let enhancement_prompt = format!(
+        "You are an expert prompt engineer for fal.ai {} generation.
+Rewrite the following user prompt into a single, detailed, high-quality prompt optimized for the {} model.
+Keep camera movement, lighting, mood, subject, and style in mind. Return ONLY the rewritten prompt, nothing else.
+
+User prompt: {}",
+        mode_label, model, prompt
+    );
+    ollama.chat(&model, &enhancement_prompt).await.map_err(|e| e.to_string())
+}
+
+#[command]
 async fn mcp_invoke_tool(tool: String, args: Value) -> Result<Value, String> {
     match tool.as_str() {
         "add_asset" => {
@@ -305,6 +448,12 @@ fn main() {
             start_recording,
             stop_recording,
             chat_with_ai,
+            store_fal_api_key,
+            get_fal_api_key_command,
+            delete_fal_api_key_command,
+            list_fal_models,
+            generate_fal_video,
+            enhance_fal_prompt,
             mcp_invoke_tool
         ])
         .run(tauri::generate_context!())

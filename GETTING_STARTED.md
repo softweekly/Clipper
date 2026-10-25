@@ -15,6 +15,7 @@ This guide walks you through installing Clipper, verifying that the required dep
 4. [Required Dependencies](#required-dependencies)
    - [FFmpeg](#ffmpeg)
    - [Ollama (for AI Director)](#ollama-for-ai-director)
+   - [fal.ai (for AI Director video generation)](#falai-for-ai-director-video-generation)
    - [Whisper (for AI captions)](#whisper-for-ai-captions)
    - [Rust / Tauri](#rust--tauri)
 5. [Verify Your Environment](#verify-your-environment)
@@ -191,6 +192,27 @@ The AI Director chat panel uses a local **Ollama** server.
    ```
 
 > The AI Director can still open and accept typed messages if Ollama is unavailable, but tool execution will not work.
+
+### fal.ai (for AI Director video generation)
+
+Clipper can generate short video clips directly from text or still images through **fal.ai**. This is optional and disabled by default.
+
+1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key from your dashboard.
+2. Open Clipper and click **Settings** → **AI Director Settings**.
+3. Turn on **fal.ai Video Generation**, paste your API key, and choose a default model.
+4. Set the default clip duration (2–10 seconds) and choose whether the AI should rewrite your prompts for better quality.
+
+The API key is stored securely in your operating system’s credential manager.
+
+Once enabled, you can ask the AI Director things like:
+
+- &quot;Generate a 5-second clip of a sunset over the ocean.&quot;
+- &quot;Animate the selected image into a 4-second video of a car driving down a road.&quot;
+- &quot;Create a short intro clip for this project.&quot;
+
+Generated clips are automatically downloaded, imported into the media bin, and placed on the timeline.
+
+> **Note:** fal.ai is a paid API. Each generation consumes credits from your fal.ai account.
 
 ### Whisper (for AI captions)
 

@@ -5,13 +5,60 @@ import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { projectService } from "../services/projectService";
 import { parseDirectorResponse } from "../utils/aiDirector";
-import type { ProjectState, MediaAsset } from "../types/project";
+import type { ProjectState, MediaAsset, Clip } from "../types/project";
 
 interface AiChatProps {
   settings: {
     ollamaUrl: string;
     model: string;
+    falEnabled?: boolean;
+    falModel?: string;
+    falEnhancePrompt?: boolean;
+    falDefaultDuration?: number;
   };
+}
+
+async function importMediaPath(path: string): Promise<MediaAsset | null> {
+  const metadata = (await api.fetchMediaMetadata(path)) as {
+    format?: { duration?: number };
+    streams?: Array<{ width?: number; height?: number }>;
+  };
+  const ext = path.split(".").pop()?.toLowerCase() || "";
+  const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
+    ? "video"
+    : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
+      ? "audio"
+      : "image";
+  return {
+    id: Math.random().toString(36).substr(2, 9),
+    path,
+    name: path.split(/[\\/]/).pop() || path,
+    duration: metadata.format?.duration || 0,
+    type,
+    resolution: {
+      width: metadata.streams?.[0]?.width || 0,
+      height: metadata.streams?.[0]?.height || 0,
+    },
+  };
+}
+
+function addGeneratedClip(
+  addClipToTrack: (trackId: string, clip: Omit<Clip, "id" | "groupId">) => void,
+  asset: MediaAsset,
+  insertAt: number,
+) {
+  addClipToTrack("v1", {
+    assetId: asset.id,
+    startTime: insertAt,
+    duration: asset.duration,
+    offset: 0,
+    layer: 0,
+    effects: [],
+    opacity: 1,
+    volume: 1,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    keyframes: {},
+  });
 }
 
 export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
@@ -20,7 +67,12 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
   >([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [useFal, setUseFal] = useState(settings.falEnabled ?? false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setUseFal(settings.falEnabled ?? false);
+  }, [settings.falEnabled]);
 
   const {
     mediaBin,
@@ -55,7 +107,14 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         offset: c.offset,
       })),
     );
-    return JSON.stringify({ assets, clips, resolution, duration: timeline.duration });
+    return JSON.stringify({
+      assets,
+      clips,
+      resolution,
+      duration: timeline.duration,
+      falEnabled: useFal,
+      falModel: settings.falModel,
+    });
   };
 
   const executeTool = async (tool: string, args: Record<string, unknown>) => {
@@ -67,7 +126,21 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         const selected = await open({
           multiple: false,
           filters: [
-            { name: "Media", extensions: ["mp4", "mov", "avi", "mkv", "mp3", "wav", "aac", "png", "jpg", "jpeg"] },
+            {
+              name: "Media",
+              extensions: [
+                "mp4",
+                "mov",
+                "avi",
+                "mkv",
+                "mp3",
+                "wav",
+                "aac",
+                "png",
+                "jpg",
+                "jpeg",
+              ],
+            },
             { name: "All files", extensions: ["*"] },
           ],
         });
@@ -82,8 +155,8 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
           ? "video"
           : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
-          ? "audio"
-          : "image";
+            ? "audio"
+            : "image";
         const asset: MediaAsset = {
           id: Math.random().toString(36).substr(2, 9),
           path: selected,
@@ -99,6 +172,74 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         return { assetId: asset.id, name: asset.name };
       }
 
+      case "import_media_path": {
+        const path = args.path as string;
+        const asset = await importMediaPath(path);
+        if (!asset) return { error: "Failed to import media" };
+        addAsset(asset);
+        return { assetId: asset.id, name: asset.name, duration: asset.duration };
+      }
+
+      case "generate_video_with_fal": {
+        if (!useFal) {
+          return { error: "fal.ai generation is disabled" };
+        }
+        const mode =
+          (args.mode as string) === "image_to_video"
+            ? "image_to_video"
+            : "text_to_video";
+        let imagePath: string | undefined;
+        if (mode === "image_to_video") {
+          const imageAssetId = args.image_asset_id as string | undefined;
+          const explicitPath = args.image_path as string | undefined;
+          if (imageAssetId) {
+            const imageAsset = mediaBin.find((a) => a.id === imageAssetId);
+            imagePath = imageAsset?.path;
+          } else {
+            imagePath = explicitPath;
+          }
+          if (!imagePath) {
+            return { error: "image asset or path required for image-to-video" };
+          }
+        }
+
+        const insertAt =
+          (args.start_time as number) ?? Math.max(0, timeline.duration);
+        const duration =
+          (args.duration as number) ?? settings.falDefaultDuration ?? 5;
+        const aspectRatio =
+          (args.aspect_ratio as string) ??
+          `${resolution.width}:${resolution.height}`;
+        const enhancePrompt =
+          typeof args.enhance_prompt === "boolean"
+            ? args.enhance_prompt
+            : (settings.falEnhancePrompt ?? true);
+        const falModel = (args.model as string) ?? settings.falModel ?? "fal-ai/luma-dream-machine";
+
+        const outputPath = await api.generateFalVideo({
+          prompt: args.prompt as string,
+          mode,
+          duration,
+          aspectRatio,
+          imagePath,
+          enhancePrompt,
+          model: falModel,
+        });
+
+        const asset = await importMediaPath(outputPath);
+        if (!asset) return { error: "Failed to import generated video" };
+        addAsset(asset);
+        addGeneratedClip(addClipToTrack, asset, insertAt);
+        return {
+          path: outputPath,
+          assetId: asset.id,
+          name: asset.name,
+          duration: asset.duration,
+          addedToTimeline: true,
+          mode,
+        };
+      }
+
       case "add_clip": {
         const asset = mediaBin.find((a) => a.id === (args.asset_id as string));
         if (!asset) return { error: "Asset not found" };
@@ -108,7 +249,11 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
           duration: (args.duration as number) || asset.duration,
           offset: (args.offset as number) || 0,
           layer: 0,
-          effects: [], opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+          effects: [],
+          opacity: 1,
+          volume: 1,
+          transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+          keyframes: {},
         });
         return { added: true };
       }
@@ -203,7 +348,10 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
       if (!parsed.ok) {
         setMessages((prev) => [
           ...prev,
-          { role: "ai" as const, text: raw || `Error parsing AI response: ${parsed.error}` },
+          {
+            role: "ai" as const,
+            text: raw || `Error parsing AI response: ${parsed.error}`,
+          },
         ]);
         setIsLoading(false);
         return;
@@ -223,7 +371,10 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
           .join(", ")}.`;
       }
 
-      setMessages((prev) => [...prev, { role: "ai" as const, text: displayText.trim() }]);
+      setMessages((prev) => [
+        ...prev,
+        { role: "ai" as const, text: displayText.trim() },
+      ]);
     } catch (error) {
       setMessages((prev) => [
         ...prev,
@@ -249,7 +400,15 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
           <div className="text-center py-10 space-y-2">
             <div className="text-3xl opacity-20">🤖</div>
             <p className="text-xs text-[#666]">
-              Ready to direct. Try: "Import a video and place it on the timeline at 5s" or "Export the project."
+              Ready to direct. Try: &quot;Import a video and place it on the
+              timeline at 5s&quot; or &quot;Export the project.&quot;
+              {settings.falEnabled && (
+                <>
+                  {" "}
+                  fal.ai video generation is enabled — try &quot;Generate a
+                  5-second clip of a sunset over the ocean.&quot;
+                </>
+              )}
             </p>
           </div>
         )}
@@ -278,21 +437,40 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
         )}
       </div>
 
-      <div className="p-4 border-t border-[#222] flex gap-2 bg-[#121212]/80 backdrop-blur-sm">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleSend()}
-          className="flex-1 bg-[#0a0a0a] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
-          placeholder="Command the director..."
-        />
-        <button
-          onClick={handleSend}
-          disabled={isLoading}
-          className="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg transition disabled:opacity-50 font-bold"
-        >
-          ➔
-        </button>
+      <div className="p-3 border-t border-[#222] bg-[#121212]/80 backdrop-blur-sm">
+        {settings.falEnabled && (
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-[10px] text-[#aaa]">Use fal.ai for generation</span>
+            <button
+              onClick={() => setUseFal(!useFal)}
+              className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${
+                useFal ? "bg-purple-600" : "bg-[#333]"
+              }`}
+            >
+              <span
+                className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition ${
+                  useFal ? "translate-x-4" : "translate-x-0.5"
+                }`}
+              />
+            </button>
+          </div>
+        )}
+        <div className="flex gap-2">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleSend()}
+            className="flex-1 bg-[#0a0a0a] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+            placeholder="Command the director..."
+          />
+          <button
+            onClick={handleSend}
+            disabled={isLoading}
+            className="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg transition disabled:opacity-50 font-bold"
+          >
+            ➔
+          </button>
+        </div>
       </div>
     </div>
   );

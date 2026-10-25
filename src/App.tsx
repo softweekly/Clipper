@@ -50,6 +50,10 @@ export const App: React.FC = () => {
   const [aiSettings, setAiSettings] = useState({
     ollamaUrl: "http://10.0.0.252:11434",
     model: "llama3",
+    falEnabled: false,
+    falModel: "fal-ai/luma-dream-machine",
+    falEnhancePrompt: true,
+    falDefaultDuration: 5,
   });
   const [recentProjects, setRecentProjects] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);

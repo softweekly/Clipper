@@ -1,4 +1,5 @@
 pub mod ai_engine;
+pub mod fal_client;
 pub mod mcp_bridge;
 pub mod mcp_commands;
 pub mod media_engine;

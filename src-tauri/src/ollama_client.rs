@@ -44,7 +44,9 @@ You MUST respond with a single JSON object (no markdown, no extra text outside t
 
 The 'tool_calls' array lists tools to execute in order. Available tools and their parameters:
 - add_asset(): Opens a file dialog and imports a media asset.
+- import_media_path(path: string): Imports a media file from an absolute path without opening a dialog.
 - add_clip(asset_id: string, track_id: string = 'v1', start_time: number = 0, duration: number?, offset: number = 0): Places a media asset on the timeline.
+- generate_video_with_fal(prompt: string, mode: string = 'text_to_video' | 'image_to_video', image_asset_id?: string, image_path?: string, duration?: number, aspect_ratio?: string, model?: string, enhance_prompt?: boolean): Generates a video clip using fal.ai and adds it to the timeline. Requires falEnabled=true in project state and a configured API key.
 - set_playhead(time: number): Moves the playhead to the given time in seconds.
 - export_timeline(output_path: string = 'export_output.mp4'): Renders the current timeline to an MP4.
 - save_project(): Saves the current project to a file.
@@ -54,8 +56,15 @@ The 'tool_calls' array lists tools to execute in order. Available tools and thei
 - start_recording(output_path, crop, record_mic): Starts screen capture.
 - stop_recording(): Stops capture.
 
+When fal.ai generation is enabled in the project state and the user asks to create, generate, or synthesize a video clip, use generate_video_with_fal. The prompt argument should be concise; set enhance_prompt=true to have the model rewrite it into a high-quality fal.ai prompt internally.
+For image-to-video, use image_asset_id to reference an existing image asset in the project, or image_path for an absolute file path.
+
 Use the project state to pick the correct asset_id when the user refers to an asset by name.
-If you do not need any tools, set tool_calls to an empty array and explain in 'response'.",
+If you do not need any tools, set tool_calls to an empty array and explain in 'response'.
+
+Current project state also includes:
+- falEnabled: boolean — whether fal.ai generation is enabled.
+- falModel: string — the default fal.ai model to use when the user does not specify one.",
             project_context,
             prompt,
             serde_json::to_string(&Self::tool_response_schema()).unwrap_or_default()

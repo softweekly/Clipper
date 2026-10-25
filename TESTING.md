@@ -78,7 +78,18 @@ This document outlines the testing strategy and verification procedures for **Cl
   {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_media_metadata","arguments":{"path":"/path/to/video.mp4"}}}
   ```
 
-### 5. End-to-End (E2E) Engine Tests
+### 5. fal.ai Video Generation Tests
+
+**Goal:** Verify fal.ai integration components without requiring live API calls.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Default fal models | `cargo test --lib fal_client` | `default_fal_models()` returns non-empty id/name pairs |
+| Image-to-data URL | `cargo test --lib fal_client` | `FalClient::image_to_data_url` encodes a PNG as a `data:image/png;base64,...` URI |
+| API key storage | Run app + manual | Storing and retrieving the fal key via Settings reads/writes the OS credential manager |
+| End-to-end generation | Manual | With a valid fal key, asking the AI Director to generate a clip produces a downloaded video asset placed on the timeline |
+
+### 6. End-to-End (E2E) Engine Tests
 
 **Goal:** Validate the complete import-to-export pipeline using real FFmpeg invocations and synthetic test media.
 
@@ -93,7 +104,7 @@ This document outlines the testing strategy and verification procedures for **Cl
   cargo test --test export_golden
   ```
 
-### 6. Selection and Grouping Tests
+### 7. Selection and Grouping Tests
 
 **Goal:** Verify multi-selection and clip grouping behavior.
 
@@ -104,7 +115,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Ungroup | `npm test -- tests/projectStore.test.ts` | `ungroup` removes `groupId` from all clips in the group |
 | Split grouped clip | `npm test -- tests/projectStore.test.ts` | Splitting a grouped clip removes `groupId` from both resulting clips |
 
-### 7. Speed / Time Remapping Tests
+### 8. Speed / Time Remapping Tests
 
 **Goal:** Verify per-clip speed control and split behavior.
 
@@ -114,7 +125,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Speed affects split offset | `npm test -- tests/projectStore.test.ts` | Splitting a 2× sped clip advances the right clip's `offset` by twice the split distance |
 | Speed export | `cargo test --test export_golden` + manual | FFmpeg `setpts`/`atempo` produce the expected output duration |
 
-### 8. Volume Keyframes & Audio Effects Tests
+### 9. Volume Keyframes & Audio Effects Tests
 
 **Goal:** Verify clip volume automation and audio filter state.
 
@@ -124,7 +135,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Fade presets | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("fadeIn")` creates 0 → volume keyframes |
 | Normalize filter | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("normalize")` adds an `audio-normalize` effect to the clip |
 
-### 9. Export Presets Tests
+### 10. Export Presets Tests
 
 **Goal:** Verify built-in and custom export presets.
 
@@ -134,7 +145,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Save custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `addCustomPreset` returns the new preset id and it appears in `getAllPresets()` |
 | Remove custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `removeCustomPreset` removes the preset from the list |
 
-### 10. Keyframe Animation Tests
+### 11. Keyframe Animation Tests
 
 **Goal:** Verify keyframe evaluation, preview, and export.
 
@@ -143,7 +154,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Keyframe interpolation | `npm test -- tests/keyframes.test.ts` | `evaluateKeyframes` clamps to first/last keyframe, linearly interpolates, and honors hold interpolation |
 | Opacity keyframe export | `cargo test --all-targets` | `export_opacity_keyframes` renders a non-empty video with animated alpha |
 
-### 10. Track Lock / Solo / Mute Tests
+### 12. Track Lock / Solo / Mute Tests
 
 **Goal:** Verify per-track state controls.
 
@@ -152,7 +163,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Track state updates | `npm test -- tests/projectStore.test.ts` | `setTrackLocked`, `setTrackVisible`, `setTrackMuted`, `setTrackSolo` update the matching track flags |
 | Defaults on load | `npm test -- tests/projectStore.test.ts` | `loadProject` applies default `visible/locked/muted/solo` to tracks that lack them |
 
-### 12. E2E UI Tests (Playwright)
+### 13. E2E UI Tests (Playwright)
 
 **Goal:** Exercise the full React UI in a real browser with mocked Tauri APIs.
 
@@ -175,7 +186,7 @@ This document outlines the testing strategy and verification procedures for **Cl
   npm run e2e:tauri     # when running against tauri-driver
   ```
 
-### 11. End-to-End (E2E) Manual Verification
+### 14. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 
@@ -191,21 +202,22 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **6** | Move playhead | `VideoPreview` seeks to the correct frame |
 | **7** | Change clip speed in EffectsPanel | Video/audio playback rate changes; export duration stays the same while source time is stretched/compressed |
 | **8** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
-| **9** | Add effects / captions | Preview and export reflect the changes |
-| **10** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
-| **11** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
-| **12** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
-| **13** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
-| **14** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
-| **15** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
-| **16** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
-| **17** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
-| **18** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
-| **19** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
-| **20** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
-| **21** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **22** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **23** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **9** | Enable fal.ai and ask the AI Director to generate a clip | A generated video appears in the media bin and on the timeline |
+| **10** | Add effects / captions | Preview and export reflect the changes |
+| **11** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
+| **12** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
+| **13** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
+| **14** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **15** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
+| **16** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
+| **17** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
+| **18** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
+| **19** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
+| **20** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
+| **21** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
+| **22** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **23** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **24** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

@@ -30,6 +30,8 @@ hex = "0.4"
 image = "0.25"
 ndarray = "0.16"
 tract-onnx = "0.21"
+keyring = "2.3"
+base64 = "0.22"
 
 [features]
 custom-protocol = [ "tauri/custom-protocol" ]
