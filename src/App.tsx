@@ -996,7 +996,7 @@ export const App: React.FC = () => {
             isAiPanelOpen ? "w-80 opacity-100" : "w-0 opacity-0"
           }`}
         >
-          <AiChat settings={aiSettings} />
+          <AiChat settings={aiSettings} selectedClipId={selectedClipId} />
         </aside>
       </div>
 

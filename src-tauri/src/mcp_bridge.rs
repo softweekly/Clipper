@@ -287,6 +287,34 @@ fn tools_list_response() -> Value {
                     },
                     "required": ["prompt"]
                 }
+            },
+            {
+                "name": "adjust_selected_clip",
+                "description": "Modify the currently selected timeline clip. Use for 'this clip', 'here', or the selected clip.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "action": { "type": "string", "enum": ["shorten_start", "shorten_end", "lengthen_start", "lengthen_end", "set_volume", "set_opacity", "set_scale", "set_rotation", "set_x", "set_y", "set_speed", "add_zoom", "fade_volume_in", "fade_volume_out", "add_effect"] },
+                        "value": { "type": "number" },
+                        "effect_id": { "type": "string" }
+                    },
+                    "required": ["action"]
+                }
+            },
+            {
+                "name": "add_keyframe",
+                "description": "Add a keyframe to the selected clip (or a specific clip by id).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "clip_id": { "type": "string" },
+                        "property": { "type": "string" },
+                        "time": { "type": "number" },
+                        "value": { "type": "number" },
+                        "interpolation": { "type": "string", "enum": ["linear", "hold"] }
+                    },
+                    "required": ["property", "time", "value"]
+                }
             }
         ]
     })

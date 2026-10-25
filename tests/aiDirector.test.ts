@@ -46,4 +46,30 @@ describe("parseDirectorResponse", () => {
     const result = parseDirectorResponse(raw);
     expect(result.ok).toBe(false);
   });
+
+  it("parses an adjust_selected_clip tool call", () => {
+    const raw = JSON.stringify({
+      thought: "The user selected a clip and wants to trim the start by 1 second.",
+      response: "Shortening the selected clip by 1 second at the beginning.",
+      tool_calls: [{ tool: "adjust_selected_clip", args: { action: "shorten_start", value: 1 } }],
+    });
+    const result = parseDirectorResponse(raw);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.response.tool_calls[0].tool).toBe("adjust_selected_clip");
+    expect(result.response.tool_calls[0].args.action).toBe("shorten_start");
+    expect(result.response.tool_calls[0].args.value).toBe(1);
+  });
+
+  it("parses an add_keyframe tool call", () => {
+    const raw = JSON.stringify({
+      thought: "Add a zoom keyframe.",
+      response: "Adding the keyframe.",
+      tool_calls: [{ tool: "add_keyframe", args: { property: "scaleX", time: 1.5, value: 1.2 } }],
+    });
+    const result = parseDirectorResponse(raw);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.response.tool_calls[0].tool).toBe("add_keyframe");
+  });
 });

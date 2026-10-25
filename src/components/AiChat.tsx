@@ -17,6 +17,7 @@ interface AiChatProps {
     falEnhancePrompt?: boolean;
     falDefaultDuration?: number;
   };
+  selectedClipId?: string | null;
 }
 
 async function importMediaPath(path: string): Promise<MediaAsset | null> {
@@ -62,7 +63,7 @@ function addGeneratedClip(
   });
 }
 
-export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
+export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
   const [messages, setMessages] = useState<
     { role: "user" | "ai" | "status"; text: string }[]
   >([]);
@@ -83,6 +84,15 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
     addAsset,
     addClipToTrack,
     setPlayheadPosition,
+    updateClip,
+    updateClipDuration,
+    updateClipVolume,
+    updateClipOpacity,
+    updateClipTransform,
+    updateClipSpeed,
+    updateClipEffects,
+    setClipKeyframe,
+    applyClipAudioPreset,
   } = useProjectStore();
 
   useEffect(() => {
@@ -134,6 +144,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
       clips,
       resolution,
       duration: timeline.duration,
+      selectedClipId,
       falEnabled: useFal,
       falModel: settings.falModel,
       falImageModel: settings.falImageModel,
@@ -236,6 +247,145 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
     }
 
     return { error: "unknown fal tool" };
+  };
+
+  const adjustSelectedClip = (
+    clipId: string,
+    action: string,
+    value: number | undefined,
+    effectId?: string,
+  ): Record<string, unknown> => {
+    const clip = timeline.tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.id === clipId);
+    if (!clip) {
+      return { error: "Selected clip not found" };
+    }
+
+    switch (action) {
+      case "shorten_start": {
+        const by = value ?? 1;
+        const newDuration = Math.max(0.1, clip.duration - by);
+        const trimmed = clip.duration - newDuration;
+        updateClip(clipId, {
+          startTime: clip.startTime + trimmed,
+          duration: newDuration,
+          offset: clip.offset + trimmed,
+        });
+        return { action, clipId, newDuration, newOffset: clip.offset + trimmed };
+      }
+      case "shorten_end": {
+        const by = value ?? 1;
+        updateClipDuration(clipId, Math.max(0.1, clip.duration - by));
+        return { action, clipId, newDuration: Math.max(0.1, clip.duration - by) };
+      }
+      case "lengthen_start": {
+        const by = value ?? 1;
+        const newDuration = clip.duration + by;
+        const newOffset = Math.max(0, clip.offset - by);
+        const newStartTime = Math.max(0, clip.startTime - by);
+        updateClip(clipId, {
+          startTime: newStartTime,
+          duration: newDuration,
+          offset: newOffset,
+        });
+        return { action, clipId, newDuration, newOffset };
+      }
+      case "lengthen_end": {
+        const by = value ?? 1;
+        updateClipDuration(clipId, clip.duration + by);
+        return { action, clipId, newDuration: clip.duration + by };
+      }
+      case "set_volume": {
+        if (value === undefined) {
+          return { error: "value required for set_volume" };
+        }
+        updateClipVolume(clipId, Math.max(0, Math.min(1, value)));
+        return { action, clipId, volume: Math.max(0, Math.min(1, value)) };
+      }
+      case "set_opacity": {
+        if (value === undefined) {
+          return { error: "value required for set_opacity" };
+        }
+        updateClipOpacity(clipId, Math.max(0, Math.min(1, value)));
+        return { action, clipId, opacity: Math.max(0, Math.min(1, value)) };
+      }
+      case "set_scale": {
+        if (value === undefined) {
+          return { error: "value required for set_scale" };
+        }
+        updateClipTransform(clipId, { ...clip.transform, scaleX: value, scaleY: value });
+        return { action, clipId, scale: value };
+      }
+      case "set_rotation": {
+        if (value === undefined) {
+          return { error: "value required for set_rotation" };
+        }
+        updateClipTransform(clipId, { ...clip.transform, rotation: value });
+        return { action, clipId, rotation: value };
+      }
+      case "set_x": {
+        if (value === undefined) {
+          return { error: "value required for set_x" };
+        }
+        updateClipTransform(clipId, { ...clip.transform, x: value });
+        return { action, clipId, x: value };
+      }
+      case "set_y": {
+        if (value === undefined) {
+          return { error: "value required for set_y" };
+        }
+        updateClipTransform(clipId, { ...clip.transform, y: value });
+        return { action, clipId, y: value };
+      }
+      case "set_speed": {
+        if (value === undefined) {
+          return { error: "value required for set_speed" };
+        }
+        updateClipSpeed(clipId, value);
+        return { action, clipId, speed: value };
+      }
+      case "add_zoom": {
+        const targetScale = value ?? 1.2;
+        const current = clip.transform.scaleX;
+        const mid = clip.duration / 2;
+        const makeKeyframes = (propValue: number) => [
+          { time: 0, value: current, interpolation: "linear" as const },
+          { time: mid, value: propValue, interpolation: "linear" as const },
+          { time: clip.duration, value: current, interpolation: "linear" as const },
+        ];
+        updateClip(clipId, {
+          keyframes: {
+            ...clip.keyframes,
+            scaleX: makeKeyframes(targetScale),
+            scaleY: makeKeyframes(targetScale),
+          },
+        });
+        return { action, clipId, targetScale };
+      }
+      case "fade_volume_in": {
+        applyClipAudioPreset(clipId, "fadeIn");
+        return { action, clipId };
+      }
+      case "fade_volume_out": {
+        applyClipAudioPreset(clipId, "fadeOut");
+        return { action, clipId };
+      }
+      case "add_effect": {
+        if (!effectId) {
+          return { error: "effect_id required for add_effect" };
+        }
+        updateClipEffects(clipId, {
+          id: effectId,
+          type: "color",
+          params: {},
+          enabled: true,
+        });
+        return { action, clipId, effectId };
+      }
+      default:
+        return { error: `Unsupported adjust_selected_clip action: ${action}` };
+    }
   };
 
   const executeTool = async (tool: string, args: Record<string, unknown>) => {
@@ -343,6 +493,35 @@ export const AiChat: React.FC<AiChatProps> = ({ settings }) => {
       case "set_playhead": {
         setPlayheadPosition((args.time as number) || 0);
         return { time: args.time };
+      }
+
+      case "adjust_selected_clip": {
+        const clipId = (args.clip_id as string) || selectedClipId;
+        if (!clipId) {
+          return { error: "No clip selected" };
+        }
+        return adjustSelectedClip(
+          clipId,
+          (args.action as string) || "",
+          args.value as number | undefined,
+          args.effect_id as string | undefined,
+        );
+      }
+
+      case "add_keyframe": {
+        const clipId = (args.clip_id as string) || selectedClipId;
+        if (!clipId) {
+          return { error: "No clip selected" };
+        }
+        const property = args.property as string;
+        const time = args.time as number;
+        const value = args.value as number;
+        if (property === undefined || time === undefined || value === undefined) {
+          return { error: "property, time, and value are required for add_keyframe" };
+        }
+        const interpolation = (args.interpolation as "linear" | "hold") || "linear";
+        setClipKeyframe(clipId, property, { time, value, interpolation });
+        return { clipId, property, time, value, interpolation };
       }
 
       case "export_timeline": {

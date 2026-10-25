@@ -152,6 +152,34 @@ impl McpServer {
                                 }
                             },
                             {
+                                "name": "adjust_selected_clip",
+                                "description": "Modify the currently selected timeline clip. Requires the running Clipper app where selection state lives.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "action": { "type": "string", "enum": ["shorten_start", "shorten_end", "lengthen_start", "lengthen_end", "set_volume", "set_opacity", "set_scale", "set_rotation", "set_x", "set_y", "set_speed", "add_zoom", "fade_volume_in", "fade_volume_out", "add_effect"] },
+                                        "value": { "type": "number" },
+                                        "effect_id": { "type": "string" }
+                                    },
+                                    "required": ["action"]
+                                }
+                            },
+                            {
+                                "name": "add_keyframe",
+                                "description": "Add a keyframe to the selected clip. Requires the running Clipper app.",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "clip_id": { "type": "string" },
+                                        "property": { "type": "string" },
+                                        "time": { "type": "number" },
+                                        "value": { "type": "number" },
+                                        "interpolation": { "type": "string", "enum": ["linear", "hold"] }
+                                    },
+                                    "required": ["property", "time", "value"]
+                                }
+                            },
+                            {
                                 "name": "generate_captions",
                                 "description": "Transcribe a video file and return caption segments.",
                                 "inputSchema": {
@@ -329,8 +357,8 @@ impl McpServer {
                     .join("\n");
                 Ok(text)
             }
-            "generate_video_with_fal" | "generate_image_with_fal" => {
-                Err("fal.ai generation must be run through the Clipper app where the API key is stored. Please start the Clipper app and connect this MCP server to it.".to_string())
+            "generate_video_with_fal" | "generate_image_with_fal" | "adjust_selected_clip" | "add_keyframe" => {
+                Err("This tool must be run through the Clipper app where project state and credentials live. Please start the Clipper app and connect this MCP server to it.".to_string())
             }
             _ => Err(format!("Unknown tool: {}", name)),
         }

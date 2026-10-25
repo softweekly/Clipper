@@ -62,6 +62,8 @@ This document outlines the testing strategy and verification procedures for **Cl
 - **What it checks**:
   - **Structured function calling**: AI Director responses conform to a JSON schema with `thought`, `response`, and `tool_calls`.
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
+  - **Selected-clip awareness**: `selectedClipId` is included in the project context so the AI Director can resolve "this clip" / "here" requests into `adjust_selected_clip` tool calls.
+  - **Adjust clip parsing**: `parseDirectorResponse` correctly parses `adjust_selected_clip` and `add_keyframe` tool calls.
   - **MCP Bridge**: Confirms that `mcp_invoke_tool` routes `add_asset`, `add_clip`, and `export_video` correctly.
   - **Standalone MCP Server**: Confirms the `mcp_server` binary builds and responds to `initialize`, `tools/list`, and `tools/call` JSON-RPC messages.
   - **MCP State Sync**: When the Tauri app is running, the standalone `mcp_server` proxies tool requests to the live app via a local TCP bridge.
@@ -205,25 +207,28 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **6** | Move playhead | `VideoPreview` seeks to the correct frame |
 | **7** | Change clip speed in EffectsPanel | Video/audio playback rate changes; export duration stays the same while source time is stretched/compressed |
 | **8** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
-| **9** | Enable fal.ai and ask the AI Director to generate a video clip | A generated video appears in the media bin and on the timeline |
-| **10** | Ask the AI Director to generate a still image | A generated image is imported into the media bin |
-| **11** | Confirm the cost dialog before fal generation | Generation proceeds only after user confirms |
-| **12** | Watch generation progress | Status messages update in the AI Director panel while polling |
-| **13** | Add effects / captions | Preview and export reflect the changes |
-| **14** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
-| **15** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
-| **16** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
-| **17** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
-| **18** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
-| **19** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
-| **20** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
-| **21** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
-| **22** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
-| **23** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
-| **24** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
-| **25** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **26** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **27** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **9** | Select a clip and ask the AI Director to 'shorten this by one second at the beginning' | The selected clip is trimmed from the start by 1 second |
+| **10** | Select a clip and ask the AI Director to 'add a zoom here' | Scale keyframes are added to the selected clip |
+| **11** | Select a clip and ask the AI Director to 'lower the volume' | The selected clip's volume is reduced |
+| **12** | Enable fal.ai and ask the AI Director to generate a video clip | A generated video appears in the media bin and on the timeline |
+| **13** | Ask the AI Director to generate a still image | A generated image is imported into the media bin |
+| **14** | Confirm the cost dialog before fal generation | Generation proceeds only after user confirms |
+| **15** | Watch generation progress | Status messages update in the AI Director panel while polling |
+| **16** | Add effects / captions | Preview and export reflect the changes |
+| **17** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
+| **18** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
+| **19** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
+| **20** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **21** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
+| **22** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
+| **23** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
+| **24** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
+| **25** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
+| **26** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
+| **27** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
+| **28** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **29** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **30** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

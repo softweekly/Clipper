@@ -15,7 +15,8 @@ This guide walks you through installing Clipper, verifying that the required dep
 4. [Required Dependencies](#required-dependencies)
    - [FFmpeg](#ffmpeg)
    - [Ollama (for AI Director)](#ollama-for-ai-director)
-   - [fal.ai (for AI Director video generation)](#falai-for-ai-director-video-generation)
+   - [Using the AI Director](#using-the-ai-director)
+   - [fal.ai (for AI Director video and image generation)](#falai-for-ai-director-video-and-image-generation)
    - [Whisper (for AI captions)](#whisper-for-ai-captions)
    - [Rust / Tauri](#rust--tauri)
 5. [Verify Your Environment](#verify-your-environment)
@@ -192,6 +193,19 @@ The AI Director chat panel uses a local **Ollama** server.
    ```
 
 > The AI Director can still open and accept typed messages if Ollama is unavailable, but tool execution will not work.
+
+### Using the AI Director
+
+The AI Director understands the currently selected timeline clip. Click any clip in the timeline, then type commands that refer to it:
+
+- &quot;Shorten this by one second at the beginning.&quot;
+- &quot;Add a zoom here.&quot;
+- &quot;Lower the volume.&quot;
+- &quot;Make this clip fade in.&quot;
+- &quot;Speed this up to 2x.&quot;
+- &quot;Move the playhead to the middle of this clip.&quot;
+
+The Director uses the selected clip as the target for adjustments like trim, volume, opacity, transform, speed, keyframes, and effects.
 
 ### fal.ai (for AI Director video and image generation)
 
