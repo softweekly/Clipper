@@ -13,6 +13,7 @@ interface SettingsModalProps {
     falEnabled?: boolean;
     falModel?: string;
     falImageModel?: string;
+    falImageToVideoModel?: string;
     falEnhancePrompt?: boolean;
     falDefaultDuration?: number;
   };
@@ -25,6 +26,7 @@ interface SettingsModalProps {
     falEnabled: boolean;
     falModel: string;
     falImageModel: string;
+    falImageToVideoModel: string;
     falEnhancePrompt: boolean;
     falDefaultDuration: number;
   }) => void;
@@ -172,6 +174,8 @@ interface FalSettingsSectionProps {
   setModel: (v: string) => void;
   imageModel: string;
   setImageModel: (v: string) => void;
+  imageToVideoModel: string;
+  setImageToVideoModel: (v: string) => void;
   enhancePrompt: boolean;
   setEnhancePrompt: (v: boolean) => void;
   duration: number;
@@ -189,6 +193,8 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
   setModel,
   imageModel,
   setImageModel,
+  imageToVideoModel,
+  setImageToVideoModel,
   enhancePrompt,
   setEnhancePrompt,
   duration,
@@ -260,6 +266,21 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
             </select>
           </div>
 
+          <div>
+            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Image-to-Video Model</label>
+            <select
+              value={imageToVideoModel}
+              onChange={(e) => setImageToVideoModel(e.target.value)}
+              className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+            >
+              {FAL_VIDEO_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="flex items-center justify-between">
             <label className="text-xs text-gray-400 uppercase font-semibold">Enhance prompts with AI</label>
             <Toggle checked={enhancePrompt} onChange={() => setEnhancePrompt(!enhancePrompt)} />
@@ -293,6 +314,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   const [falEnabled, setFalEnabled] = useState(settings.falEnabled ?? false);
   const [falModel, setFalModel] = useState(settings.falModel ?? "fal-ai/luma-dream-machine");
   const [falImageModel, setFalImageModel] = useState(settings.falImageModel ?? "fal-ai/flux/dev");
+  const [falImageToVideoModel, setFalImageToVideoModel] = useState(settings.falImageToVideoModel ?? "fal-ai/luma-dream-machine");
   const [falEnhancePrompt, setFalEnhancePrompt] = useState(settings.falEnhancePrompt ?? true);
   const [falDefaultDuration, setFalDefaultDuration] = useState(settings.falDefaultDuration ?? 5);
   const [falKey, setFalKey] = useState("");
@@ -309,6 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setFalEnabled(settings.falEnabled ?? false);
     setFalModel(settings.falModel ?? "fal-ai/luma-dream-machine");
     setFalImageModel(settings.falImageModel ?? "fal-ai/flux/dev");
+    setFalImageToVideoModel(settings.falImageToVideoModel ?? "fal-ai/luma-dream-machine");
     setFalEnhancePrompt(settings.falEnhancePrompt ?? true);
     setFalDefaultDuration(settings.falDefaultDuration ?? 5);
     setFalKey("");
@@ -344,6 +367,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       falEnabled,
       falModel,
       falImageModel,
+      falImageToVideoModel,
       falEnhancePrompt,
       falDefaultDuration,
     });
@@ -388,6 +412,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             setModel={setFalModel}
             imageModel={falImageModel}
             setImageModel={setFalImageModel}
+            imageToVideoModel={falImageToVideoModel}
+            setImageToVideoModel={setFalImageToVideoModel}
             enhancePrompt={falEnhancePrompt}
             setEnhancePrompt={setFalEnhancePrompt}
             duration={falDefaultDuration}

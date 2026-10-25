@@ -56,6 +56,7 @@ export const App: React.FC = () => {
     falEnabled: false,
     falModel: "fal-ai/luma-dream-machine",
     falImageModel: "fal-ai/flux/dev",
+    falImageToVideoModel: "fal-ai/luma-dream-machine",
     falEnhancePrompt: true,
     falDefaultDuration: 5,
   });
@@ -896,7 +897,15 @@ export const App: React.FC = () => {
           data-testid="source-panel"
           className="flex-shrink-0 w-72 bg-[#121212] border-r border-[#222] transition-all duration-200"
         >
-          {activeTopTab === "media" && <MediaBin onImport={handleImport} />}
+          {activeTopTab === "media" && (
+            <MediaBin
+              onImport={handleImport}
+              falEnabled={aiSettings.falEnabled}
+              falImageToVideoModel={aiSettings.falImageToVideoModel}
+              falDefaultDuration={aiSettings.falDefaultDuration}
+              falEnhancePrompt={aiSettings.falEnhancePrompt}
+            />
+          )}
           {activeTopTab === "audio" && <PlaceholderPanel title="Audio" icon={Music} />}
           {activeTopTab === "titles" && <PlaceholderPanel title="Titles" icon={Type} />}
           {activeTopTab === "transitions" && <TransitionsPanel />}

@@ -14,9 +14,21 @@ interface MediaMetadata {
 
 interface MediaBinProps {
   onImport?: (assets: MediaAsset[]) => void;
+  falEnabled?: boolean;
+  falImageToVideoModel?: string;
+  falDefaultDuration?: number;
+  falEnhancePrompt?: boolean;
+  onGenerateVideoFromImage?: (asset: MediaAsset) => void;
 }
 
-export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
+export const MediaBin: React.FC<MediaBinProps> = ({
+  onImport,
+  falEnabled,
+  falImageToVideoModel,
+  falDefaultDuration,
+  falEnhancePrompt,
+  onGenerateVideoFromImage,
+}) => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
   const [processingFor, setProcessingFor] = useState<string | null>(null);
@@ -66,6 +78,54 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
       alert(`Background removed: ${outputPath}`);
     } catch (e) {
       console.error("Background removal failed", e);
+    } finally {
+      setProcessingFor(null);
+    }
+  };
+
+  const handleGenerateVideoFromImage = async (asset: MediaAsset) => {
+    if (!asset.path || asset.type !== "image") return;
+    if (!falEnabled) {
+      alert("Enable fal.ai generation in AI Director Settings first.");
+      return;
+    }
+    const prompt = window.prompt(
+      "Describe how the image should animate into a video:",
+      "Cinematic motion, gentle camera movement",
+    );
+    if (!prompt) return;
+
+    setProcessingFor(asset.id);
+    try {
+      const outputPath = await api.generateFalVideo({
+        prompt,
+        mode: "image_to_video",
+        duration: falDefaultDuration ?? 5,
+        imagePath: asset.path,
+        enhancePrompt: falEnhancePrompt ?? true,
+        model: falImageToVideoModel ?? "fal-ai/luma-dream-machine",
+      });
+
+      const metadata = (await api.fetchMediaMetadata(outputPath)) as MediaMetadata;
+      const newAsset: MediaAsset = {
+        id: Math.random().toString(36).substr(2, 9),
+        path: outputPath,
+        name: outputPath.split(/[\\/]/).pop() || outputPath,
+        duration: metadata.format?.duration || (falDefaultDuration ?? 5),
+        type: "video",
+        resolution: {
+          width: metadata.streams?.[0]?.width || 0,
+          height: metadata.streams?.[0]?.height || 0,
+        },
+      };
+
+      setAssets((prev) => [...prev, newAsset]);
+      onImport?.([newAsset]);
+      onGenerateVideoFromImage?.(newAsset);
+      alert(`Generated video: ${newAsset.name}`);
+    } catch (e) {
+      console.error("Image-to-video generation failed", e);
+      alert(`Image-to-video generation failed: ${e}`);
     } finally {
       setProcessingFor(null);
     }
@@ -338,6 +398,21 @@ export const MediaBin: React.FC<MediaBinProps> = ({ onImport }) => {
                         title="Remove background"
                       >
                         <User size={10} />
+                      </button>
+                    </div>
+                  )}
+                  {asset.type === "image" && falEnabled && (
+                    <div className="absolute bottom-1 right-1 flex gap-1">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleGenerateVideoFromImage(asset);
+                        }}
+                        disabled={processingFor === asset.id}
+                        className="p-1 rounded bg-black/60 hover:bg-purple-600/80 text-white transition disabled:opacity-50"
+                        title="Generate video from image (fal.ai)"
+                      >
+                        <Film size={10} />
                       </button>
                     </div>
                   )}

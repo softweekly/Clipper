@@ -25,13 +25,13 @@
 - **AI Suite**:
   - **Speech-to-Text**: Whisper integration via a discoverable `whisper-cli` binary with automatic `ggml-tiny.bin` model download.
   - **Vision**: Segmentation engine with MediaPipe/ONNX model download path and a green-screen chroma-key fallback.
-  - **AI Director**: Pluggable LLM provider (Ollama or OpenAI-compatible) that parses structured tool-call responses to operate the editor.
+  - **AI Director**: Pluggable LLM provider (Ollama or OpenAI-compatible) that parses structured tool-call responses to operate the editor, including selected-clip awareness and per-clip editing tools.
 
 ### 3. The AI Director
 
 - **In-app bridge**: Chat panel sends project state to a configured LLM provider, parses the JSON tool-call response, and executes tools in the frontend.
 - **Standalone MCP server**: A stdio-based MCP server binary (`mcp_server`) exposes `tools/list` and `tools/call` for metadata, asset/clip management, export, captions, and fal generation. It can be registered with MCP clients such as Claude Desktop.
-- **fal.ai integration**: Text-to-video and image-to-video generation with secure API-key storage, prompt enhancement, progress events, cost confirmation, and automatic import of generated media.
+- **fal.ai integration**: Text-to-video, image-to-video, and text-to-image generation with secure API-key storage, prompt enhancement, progress events, cost confirmation, preferred model selection for each service, and automatic import of generated media. Image-to-video can be triggered directly from an image asset in the Media Bin.
 - **Selected-clip awareness**: The Director knows which timeline clip is selected and can apply commands like "shorten this", "add a zoom here", or "lower the volume" directly to it.
 
 ## ✅ Key Features Implemented
@@ -56,7 +56,7 @@
 - [x] Real Whisper captions with model download and SRT burn-in.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.
 - [x] AI Director with configurable provider (Ollama or OpenAI-compatible).
-- [x] fal.ai video/image generation integrated into the AI Director.
+- [x] fal.ai video, image, and image-to-video generation integrated into the AI Director and Media Bin.
 - [x] Standalone MCP server binary with stdio JSON-RPC transport.
 - [x] Jest unit tests and Playwright E2E UI tests.
 - [x] CI pipeline, code signing, installer packaging, and release workflow.

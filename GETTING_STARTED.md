@@ -16,7 +16,7 @@ This guide walks you through installing Clipper, verifying that the required dep
    - [FFmpeg](#ffmpeg)
    - [Ollama (for AI Director)](#ollama-for-ai-director)
    - [Using the AI Director](#using-the-ai-director)
-   - [fal.ai (for AI Director video and image generation)](#falai-for-ai-director-video-and-image-generation)
+   - [fal.ai (for AI Director video, image, and image-to-video generation)](#falai-for-ai-director-video-image-and-image-to-video-generation)
    - [Whisper (for AI captions)](#whisper-for-ai-captions)
    - [Rust / Tauri](#rust--tauri)
 5. [Verify Your Environment](#verify-your-environment)
@@ -220,13 +220,16 @@ The AI Director understands the currently selected timeline clip. Click any clip
 
 The Director uses the selected clip as the target for adjustments like trim, volume, opacity, transform, speed, keyframes, and effects.
 
-### fal.ai (for AI Director video and image generation)
+### fal.ai (for AI Director video, image, and image-to-video generation)
 
-Clipper can generate short video clips and still images directly from text through **fal.ai**. This is optional and disabled by default.
+Clipper can generate short video clips, still images, and image-to-video clips directly through **fal.ai**. This is optional and disabled by default.
 
 1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key from your dashboard.
 2. Open Clipper and click **Settings** → **AI Director Settings**.
-3. Turn on **fal.ai Generation**, paste your API key, and choose default video and image models.
+3. Turn on **fal.ai Generation**, paste your API key, and choose preferred default models:
+   - **Default Video Model** for text-to-video.
+   - **Default Image Model** for text-to-image.
+   - **Image-to-Video Model** for animating an existing image.
 4. Set the default clip duration (2–10 seconds) and choose whether the AI should rewrite your prompts for better quality.
 
 The API key is stored securely in your operating system’s credential manager.
@@ -237,6 +240,13 @@ Once enabled, you can ask the AI Director things like:
 - &quot;Animate the selected image into a 4-second video of a car driving down a road.&quot;
 - &quot;Create an image of a futuristic city skyline for the intro.&quot;
 - &quot;Create a short intro clip for this project.&quot;
+
+You can also turn any imported image into a video from the Media Bin:
+
+1. Import an image.
+2. Hover over the image asset and click the **Generate video from image (fal.ai)** button.
+3. Describe how the image should animate.
+4. The generated video is added to the Media Bin.
 
 Generated clips are automatically downloaded, imported into the media bin, and placed on the timeline. Generated images are imported into the media bin. While generation is running, the AI Director panel shows live status updates (Queued, generating, downloading). You will be asked to confirm before each generation because fal.ai is a paid API.
 

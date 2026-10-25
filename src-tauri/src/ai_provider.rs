@@ -88,8 +88,9 @@ If you do not need any tools, set tool_calls to an empty array and explain in 'r
 
 Current project state also includes:
 - falEnabled: boolean — whether fal.ai generation is enabled.
-- falModel: string — the default fal.ai video model to use when the user does not specify one.
-- falImageModel: string — the default fal.ai image model to use when the user does not specify one.
+- falModel: string — the default fal.ai text-to-video model to use when the user does not specify one.
+- falImageModel: string — the default fal.ai text-to-image model to use when the user does not specify one.
+- falImageToVideoModel: string — the default fal.ai image-to-video model to use when the user does not specify one.
 - selectedClipId: string | null — the currently selected clip on the timeline. Use this for 'this clip' / 'here' requests.",
         project_context,
         prompt,

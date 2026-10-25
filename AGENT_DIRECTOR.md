@@ -22,7 +22,7 @@ You operate Clipper via the **MCP (Model Context Protocol)** and the in-app AI D
 - `set_playhead(time)`: Moves the playhead.
 - `generate_captions(asset_id?)`: Auto-transcribes audio using Whisper.
 - `export_timeline(output_path='export_output.mp4')`: Renders the final project.
-- `generate_video_with_fal(prompt, mode='text_to_video', duration?, aspect_ratio?, model?, enhance_prompt?)`: Generates a video via fal.ai and adds it to the timeline.
+- `generate_video_with_fal(prompt, mode='text_to_video', image_asset_id?, image_path?, duration?, aspect_ratio?, model?, enhance_prompt?)`: Generates a video via fal.ai and adds it to the timeline. For `mode='image_to_video'`, provide either `image_asset_id` (an image asset in the project) or `image_path` (an absolute file path). The default `model` for image-to-video comes from `falImageToVideoModel` in the project context.
 - `generate_image_with_fal(prompt, aspect_ratio?, model?, enhance_prompt?)`: Generates a still image via fal.ai.
 - `save_project()`: Saves the project.
 

@@ -92,6 +92,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | API key storage | Run app + manual | Storing and retrieving the fal key via Settings reads/writes the OS credential manager |
 | End-to-end video generation | Manual | With a valid fal key, asking the AI Director to generate a video clip produces a downloaded video asset placed on the timeline |
 | End-to-end image generation | Manual | With a valid fal key, asking the AI Director to generate an image imports it into the media bin |
+| Image-to-video from Media Bin | Manual | With a valid fal key, clicking the image-to-video button on an image asset produces a video asset in the media bin |
 | Cost confirmation | Manual | Before any fal generation, a confirmation dialog warns that credits will be consumed |
 | Progress events | Manual | While generation is running, status messages (Queued, Status, Downloading) appear in the AI Director chat |
 
@@ -213,23 +214,24 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **11** | Select a clip and ask the AI Director to 'lower the volume' | The selected clip's volume is reduced |
 | **12** | Enable fal.ai and ask the AI Director to generate a video clip | A generated video appears in the media bin and on the timeline |
 | **13** | Ask the AI Director to generate a still image | A generated image is imported into the media bin |
-| **14** | Confirm the cost dialog before fal generation | Generation proceeds only after user confirms |
-| **15** | Watch generation progress | Status messages update in the AI Director panel while polling |
-| **16** | Add effects / captions | Preview and export reflect the changes |
-| **17** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
-| **18** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
-| **19** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
-| **20** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
-| **21** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
-| **22** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
-| **23** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
-| **24** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
-| **25** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
-| **26** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
-| **27** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
-| **28** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **29** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **30** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **14** | Click **Generate video from image** on an image asset in the Media Bin | A generated video is imported into the media bin |
+| **15** | Confirm the cost dialog before fal generation | Generation proceeds only after user confirms |
+| **16** | Watch generation progress | Status messages update in the AI Director panel while polling |
+| **17** | Add effects / captions | Preview and export reflect the changes |
+| **18** | Enable Chroma Key in EffectsPanel | Canvas preview masks the selected key color in real time |
+| **19** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
+| **20** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
+| **21** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **22** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
+| **23** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
+| **24** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
+| **25** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
+| **26** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
+| **27** | Add keyframes to opacity/transform/effects | `KeyframesEditor` records keyframes; `VideoPreview` interpolates them in real time |
+| **28** | Render a clip with keyframes | Exported video reflects animated opacity, transform, and effects via FFmpeg |
+| **29** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **30** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **31** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

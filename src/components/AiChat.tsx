@@ -14,6 +14,7 @@ interface AiChatProps {
     falEnabled?: boolean;
     falModel?: string;
     falImageModel?: string;
+    falImageToVideoModel?: string;
     falEnhancePrompt?: boolean;
     falDefaultDuration?: number;
   };
@@ -148,6 +149,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
       falEnabled: useFal,
       falModel: settings.falModel,
       falImageModel: settings.falImageModel,
+      falImageToVideoModel: settings.falImageToVideoModel,
     });
   };
 
@@ -186,8 +188,12 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
         typeof args.enhance_prompt === "boolean"
           ? args.enhance_prompt
           : (settings.falEnhancePrompt ?? true);
+      const defaultModel =
+        mode === "image_to_video"
+          ? (settings.falImageToVideoModel ?? settings.falModel)
+          : settings.falModel;
       const falModel =
-        (args.model as string) ?? settings.falModel ?? "fal-ai/luma-dream-machine";
+        (args.model as string) ?? defaultModel ?? "fal-ai/luma-dream-machine";
 
       setFalStatus("Submitting to fal.ai...");
       const outputPath = await api.generateFalVideo({

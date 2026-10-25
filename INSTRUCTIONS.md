@@ -120,9 +120,22 @@ To generate video clips or images directly inside the AI Director:
 
 1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key.
 2. Open **Settings** → **AI Director Settings**.
-3. Enable **fal.ai Generation**, paste your API key, and pick default video and image models.
+3. Enable **fal.ai Generation**, paste your API key, and pick preferred default models for each service:
+   - **Default Video Model** — used for text-to-video.
+   - **Default Image Model** — used for text-to-image.
+   - **Image-to-Video Model** — used when animating an existing image.
 4. Set the default duration and choose whether prompts should be AI-rewritten.
-5. In the chat, ask the Director to generate a clip or image.
+5. In the chat, ask the Director to generate a clip or image, or animate a selected image asset.
+
+### Image-to-Video from the Media Bin
+
+You can also turn any imported image into a video without typing in the chat:
+
+1. Import an image into the Media Bin.
+2. Make sure **fal.ai Generation** is enabled in Settings.
+3. Hover over the image and click the **Generate video from image (fal.ai)** button (film icon).
+4. Describe how the image should animate.
+5. The generated video is added to the Media Bin and can be dragged to the timeline.
 
 > **Note:** fal.ai is a paid API. Each generation consumes credits from your account. A confirmation dialog appears before each generation.
 
