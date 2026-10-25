@@ -420,6 +420,60 @@ describe("ProjectStore", () => {
     expect(useProjectStore.getState().timeline.tracks[0].clips[1].groupId).toBeUndefined();
   });
 
+
+
+  it("tracks locked, visible, muted, and solo state", () => {
+    const store = useProjectStore.getState();
+    store.setTrackLocked("v1", true);
+    store.setTrackMuted("a1", true);
+    store.setTrackSolo("a1", true);
+    store.setTrackVisible("v2", false);
+
+    const tracks = useProjectStore.getState().timeline.tracks;
+    expect(tracks.find((t) => t.id === "v1")?.locked).toBe(true);
+    expect(tracks.find((t) => t.id === "a1")?.muted).toBe(true);
+    expect(tracks.find((t) => t.id === "a1")?.solo).toBe(true);
+    expect(tracks.find((t) => t.id === "v2")?.visible).toBe(false);
+  });
+
+  it("loads project with default track state", () => {
+    const project = {
+      id: "loaded-1",
+      name: "Loaded Project",
+      resolution: { width: 1280, height: 720, fps: 24 },
+      timeline: {
+        tracks: [
+          {
+            id: "v1",
+            type: "video" as const,
+            clips: [
+              {
+                id: "clip-loaded",
+                assetId: "asset-loaded",
+                startTime: 2,
+                duration: 8,
+                offset: 0,
+                layer: 0,
+                effects: [], keyframes: {}, opacity: 1, volume: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+              },
+            ],
+          },
+          { id: "a1", type: "audio" as const, clips: [] },
+        ],
+        duration: 0,
+      },
+      mediaBin: [],
+      captions: [],
+      transitions: [],
+    };
+
+    useProjectStore.getState().loadProject(project);
+    const tracks = useProjectStore.getState().timeline.tracks;
+    expect(tracks[0].visible).toBe(true);
+    expect(tracks[0].locked).toBe(false);
+    expect(tracks[1].muted).toBe(false);
+    expect(tracks[1].solo).toBe(false);
+  });
   it("clears groupId when splitting a grouped clip", () => {
     const store = useProjectStore.getState();
     store.addClipToTrack("v1", {

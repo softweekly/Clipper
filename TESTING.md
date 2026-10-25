@@ -134,7 +134,16 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Save custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `addCustomPreset` returns the new preset id and it appears in `getAllPresets()` |
 | Remove custom preset | `npm test -- tests/exportPresetsStore.test.ts` | `removeCustomPreset` removes the preset from the list |
 
-### 10. End-to-End (E2E) Manual Verification
+### 10. Track Lock / Solo / Mute Tests
+
+**Goal:** Verify per-track state controls.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Track state updates | `npm test -- tests/projectStore.test.ts` | `setTrackLocked`, `setTrackVisible`, `setTrackMuted`, `setTrackSolo` update the matching track flags |
+| Defaults on load | `npm test -- tests/projectStore.test.ts` | `loadProject` applies default `visible/locked/muted/solo` to tracks that lack them |
+
+### 11. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 
@@ -157,9 +166,12 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **13** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
 | **14** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
 | **15** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
-| **16** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
-| **17** | Continue editing while rendering | UI stays responsive and queue shows live progress |
-| **18** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **16** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
+| **17** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
+| **18** | Hide a video track | `VideoPreview` no longer renders clips from the hidden track |
+| **19** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
+| **20** | Continue editing while rendering | UI stays responsive and queue shows live progress |
+| **21** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 
 ## 🛠️ Troubleshooting Common Failures
 

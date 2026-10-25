@@ -21,6 +21,10 @@ export interface Track {
   id: string;
   type: "video" | "audio" | "caption";
   clips: Clip[];
+  locked?: boolean;
+  visible?: boolean;
+  muted?: boolean;
+  solo?: boolean;
 }
 
 export interface Clip {

@@ -40,6 +40,10 @@ interface ProjectStore extends ProjectState {
   clearSelection: () => void;
   groupSelected: () => void;
   ungroup: (groupId: string) => void;
+  setTrackLocked: (trackId: string, locked: boolean) => void;
+  setTrackVisible: (trackId: string, visible: boolean) => void;
+  setTrackMuted: (trackId: string, muted: boolean) => void;
+  setTrackSolo: (trackId: string, solo: boolean) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -80,10 +84,10 @@ const initialProjectState: ProjectState = {
   resolution: { width: 1920, height: 1080, fps: 30 },
   timeline: {
     tracks: [
-      { id: "v1", type: "video", clips: [] },
-      { id: "v2", type: "video", clips: [] },
-      { id: "a1", type: "audio", clips: [] },
-      { id: "c1", type: "caption", clips: [] },
+      { id: "v1", type: "video", clips: [], visible: true, locked: false, muted: false, solo: false },
+      { id: "v2", type: "video", clips: [], visible: true, locked: false, muted: false, solo: false },
+      { id: "a1", type: "audio", clips: [], visible: true, locked: false, muted: false, solo: false },
+      { id: "c1", type: "caption", clips: [], visible: true, locked: false, muted: false, solo: false },
     ],
     duration: 0,
   },
@@ -301,6 +305,13 @@ export const useProjectStore = create<ProjectStore>((set) => ({
 
   loadProject: (state) =>
     set((prev) => {
+      const tracks = state.timeline.tracks.map((track) => ({
+        visible: true,
+        locked: false,
+        muted: false,
+        solo: false,
+        ...track,
+      }));
       const next = {
         ...prev,
         id: state.id,
@@ -308,7 +319,8 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         resolution: state.resolution,
         timeline: {
           ...state.timeline,
-          duration: computeDuration(state.timeline.tracks),
+          tracks,
+          duration: computeDuration(tracks),
         },
         mediaBin: state.mediaBin,
         captions: state.captions || [],
@@ -547,6 +559,42 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...state,
         timeline: { ...state.timeline, tracks: newTracks },
       };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  setTrackLocked: (trackId, locked) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) =>
+        track.id === trackId ? { ...track, locked } : track,
+      );
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  setTrackVisible: (trackId, visible) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) =>
+        track.id === trackId ? { ...track, visible } : track,
+      );
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  setTrackMuted: (trackId, muted) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) =>
+        track.id === trackId ? { ...track, muted } : track,
+      );
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  setTrackSolo: (trackId, solo) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) =>
+        track.id === trackId ? { ...track, solo } : track,
+      );
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
       return { ...next, ...pushHistory(state, next) };
     }),
 

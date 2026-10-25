@@ -1,6 +1,6 @@
 import type React from "react";
 import { Eye, EyeOff, Volume2, VolumeX, Headphones } from "lucide-react";
-import { useState } from "react";
+import { useProjectStore } from "../store/projectStore";
 
 interface TrackHeaderProps {
   id: string;
@@ -9,11 +9,21 @@ interface TrackHeaderProps {
 }
 
 export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) => {
-  const [isVisible, setIsVisible] = useState(true);
-  const [isLocked, setIsLocked] = useState(false);
+  const track = useProjectStore((state) =>
+    state.timeline.tracks.find((t) => t.id === id),
+  );
+  const { setTrackLocked, setTrackVisible, setTrackMuted, setTrackSolo } =
+    useProjectStore();
 
   const isAudio = type === "audio";
-  const label = isAudio ? `Audio ${id.replace(/\D/g, "")}` : `Video ${id.replace(/\D/g, "")}`;
+  const label = isAudio
+    ? `Audio ${id.replace(/\D/g, "")}`
+    : `Video ${id.replace(/\D/g, "")}`;
+
+  const locked = track?.locked ?? false;
+  const visible = track?.visible ?? true;
+  const muted = track?.muted ?? false;
+  const solo = track?.solo ?? false;
 
   return (
     <div
@@ -28,9 +38,11 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
           </span>
           <div className="flex items-center gap-1">
             <button
-              onClick={() => setIsLocked(!isLocked)}
-              className={`p-0.5 rounded ${isLocked ? "text-yellow-500" : "text-[#666] hover:text-[#aaa]"}`}
-              title={isLocked ? "Unlock track" : "Lock track"}
+              onClick={() => setTrackLocked(id, !locked)}
+              className={`p-0.5 rounded ${
+                locked ? "text-yellow-500" : "text-[#666] hover:text-[#aaa]"
+              }`}
+              title={locked ? "Unlock track" : "Lock track"}
             >
               <svg
                 width="10"
@@ -42,7 +54,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
-                {isLocked ? (
+                {locked ? (
                   <>
                     <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
                     <path d="M7 11V7a5 5 0 0 1 10 0v4" />
@@ -56,14 +68,37 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
               </svg>
             </button>
             <button
-              onClick={() => setIsVisible(!isVisible)}
-              className={`p-0.5 rounded ${isVisible ? "text-[#aaa]" : "text-[#555]"}`}
-              title={isVisible ? "Hide track" : "Show track"}
+              onClick={() => setTrackSolo(id, !solo)}
+              className={`p-0.5 rounded text-[10px] font-bold ${
+                solo ? "text-green-400" : "text-[#666] hover:text-[#aaa]"
+              }`}
+              title={solo ? "Un-solo track" : "Solo track"}
             >
-              {isVisible ? (
-                isAudio ? <Volume2 size={10} /> : <Eye size={10} />
+              S
+            </button>
+            <button
+              onClick={() =>
+                isAudio ? setTrackMuted(id, !muted) : setTrackVisible(id, !visible)
+              }
+              className={`p-0.5 rounded ${
+                (isAudio ? muted : !visible) ? "text-[#555]" : "text-[#aaa]"
+              }`}
+              title={
+                isAudio
+                  ? muted
+                    ? "Unmute track"
+                    : "Mute track"
+                  : visible
+                    ? "Hide track"
+                    : "Show track"
+              }
+            >
+              {isAudio ? (
+                muted ? <VolumeX size={10} /> : <Volume2 size={10} />
+              ) : visible ? (
+                <Eye size={10} />
               ) : (
-                isAudio ? <VolumeX size={10} /> : <EyeOff size={10} />
+                <EyeOff size={10} />
               )}
             </button>
           </div>

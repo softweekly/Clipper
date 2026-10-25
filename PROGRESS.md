@@ -261,4 +261,4 @@ Build a desktop non-linear video editor that closely resembles the look and work
 1. **Keyframe animation for effects and transforms**.
 2. [x] **CI pipeline** — GitHub Actions workflow for frontend build/test, Rust clippy, Rust tests, and MCP server binary build.
 3. [x] **Batch export presets** — built-in presets (YouTube, Reel, Web, ProRes), custom preset save/delete, preset grid in ExportDialog.
-4. **Track locking / solo / mute**.
+4. [x] **Track locking / solo / mute** — per-track lock (prevents edits), solo/mute (audio preview), visible/hide (video preview).

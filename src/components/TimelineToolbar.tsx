@@ -3,10 +3,23 @@ import { useProjectStore } from "../store/projectStore";
 import { Scissors, Trash2, Crop, Gauge, Mic, Magnet, Grid3X3, Type, Music, Image, Undo, Redo, ZoomIn, ZoomOut, Group, Ungroup } from "lucide-react";
 
 export const TimelineToolbar: React.FC = () => {
-  const { undo, redo, canUndo, canRedo, splitClip, removeClip, playheadPosition, timeline, selectedClipIds, groupSelected, ungroup } = useProjectStore();
+  const {
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    splitClip,
+    removeClip,
+    playheadPosition,
+    timeline,
+    selectedClipIds,
+    groupSelected,
+    ungroup,
+  } = useProjectStore();
 
   const handleSplit = () => {
     for (const track of timeline.tracks) {
+      if (track.locked) continue;
       const clip = track.clips.find(
         (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
       );
@@ -19,6 +32,7 @@ export const TimelineToolbar: React.FC = () => {
 
   const handleDelete = () => {
     for (const track of timeline.tracks) {
+      if (track.locked) continue;
       const clip = track.clips.find(
         (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
       );

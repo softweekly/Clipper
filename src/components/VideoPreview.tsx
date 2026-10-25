@@ -117,7 +117,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   useEffect(() => {
     const layers: ActiveLayer[] = [];
     for (const track of timeline.tracks) {
-      if (track.type !== "video") continue;
+      if (track.type !== "video" || track.visible === false) continue;
       const clip = track.clips.find(
         (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
       );

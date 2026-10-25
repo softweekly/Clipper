@@ -50,9 +50,13 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
   const elementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const gainsRef = useRef<Map<string, GainNode>>(new Map());
 
-  // Determine active audio clips at the current playhead.
+  // Determine active audio clips at the current playhead, honoring mute/solo.
+  const anySolo = timeline.tracks.some(
+    (t) => (t.type === "audio" || t.type === "video") && t.solo,
+  );
+
   const activeClips = timeline.tracks
-    .filter((t) => t.type === "audio" || t.type === "video")
+    .filter((t) => (t.type === "audio" || t.type === "video") && !t.muted && (t.solo || !anySolo))
     .flatMap((track) =>
       track.clips
         .filter(

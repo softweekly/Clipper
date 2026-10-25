@@ -100,6 +100,11 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     clearSelection();
   };
 
+  const findTrackForClip = (clipId: string) =>
+    timeline.tracks.find((track) => track.clips.some((c) => c.id === clipId));
+
+  const isTrackLocked = (clipId: string) => findTrackForClip(clipId)?.locked ?? false;
+
   const handleClipMouseDown = (
     e: React.MouseEvent,
     clipId: string,
@@ -107,6 +112,8 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     duration: number,
   ) => {
     e.stopPropagation();
+    if (isTrackLocked(clipId)) return;
+
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const edgeThreshold = 8;
@@ -125,7 +132,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!draggingClip) return;
+    if (!draggingClip || isTrackLocked(draggingClip.id)) return;
 
     const deltaX = e.clientX - draggingClip.initialX;
     const deltaTime = deltaX / PIXELS_PER_SECOND;
@@ -166,6 +173,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
 
   const handleDrop = (e: React.DragEvent, trackId: string) => {
     e.preventDefault();
+    const targetTrack = timeline.tracks.find((t) => t.id === trackId);
+    if (targetTrack?.locked) return;
+
     const assetId = e.dataTransfer.getData("assetId");
     if (!assetId || !trackAreaRef.current) return;
 
