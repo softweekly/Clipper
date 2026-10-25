@@ -61,10 +61,37 @@ export interface TranscriptionSegment {
   text: string;
 }
 
+export interface AiProviderConfig {
+  provider: "ollama" | "openai";
+  baseUrl: string;
+  apiKey?: string | null;
+  model: string;
+}
+
 export const api = {
   // AI Director API
   async chatWithAi(model: string, prompt: string, projectContext?: string): Promise<string> {
     return invoke("chat_with_ai", { model, prompt, projectContext });
+  },
+
+  async getAiProviderConfig(): Promise<AiProviderConfig> {
+    return invoke("get_ai_provider_config");
+  },
+
+  async setAiProviderConfig(config: AiProviderConfig): Promise<void> {
+    return invoke("set_ai_provider_config", { config });
+  },
+
+  async storeAiProviderApiKey(key: string): Promise<void> {
+    return invoke("store_ai_provider_api_key", { key });
+  },
+
+  async getAiProviderApiKey(): Promise<string | null> {
+    return invoke("get_ai_provider_api_key_command");
+  },
+
+  async deleteAiProviderApiKey(): Promise<void> {
+    return invoke("delete_ai_provider_api_key_command");
   },
 
   // Media Operations

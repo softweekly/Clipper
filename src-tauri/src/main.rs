@@ -2,14 +2,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use app::ai_engine::{AiEngine, ModelInfo, TranscriptionSegment};
+use app::ai_provider::{provider_from_config, AiProvider, ProviderConfig};
 use app::fal_client::{
-    default_fal_models, delete_fal_api_key, get_fal_api_key, set_fal_api_key, FalClient,
+    default_fal_models, delete_ai_provider_api_key as delete_ai_provider_key,
+    delete_fal_api_key, get_ai_provider_api_key as get_ai_provider_key, get_fal_api_key,
+    set_ai_provider_api_key as set_ai_provider_key, set_fal_api_key, FalClient,
     FalGenerationOptions, FalMode,
 };
 use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
 use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
-use app::ollama_client::OllamaClient;
 use app::project_manager::{ProjectManager, RecordingArea};
 use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
 use serde_json::Value;
@@ -27,6 +29,70 @@ struct ExportSettings {
     fps: u32,
     codec: Option<String>,
     bitrate: Option<String>,
+}
+
+/// Managed state for the active AI provider. The frontend can update the
+/// provider configuration at runtime, and subsequent calls build the correct
+/// backend implementation on demand.
+struct AiProviderState {
+    config: std::sync::Mutex<ProviderConfig>,
+}
+
+impl AiProviderState {
+    fn new(config: ProviderConfig) -> Self {
+        Self {
+            config: std::sync::Mutex::new(config),
+        }
+    }
+
+    fn provider(&self) -> Box<dyn AiProvider> {
+        let config = self.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        provider_from_config(config)
+    }
+
+    fn update(&self, config: ProviderConfig) {
+        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = config;
+    }
+
+    fn current_config(&self) -> ProviderConfig {
+        self.config.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+#[command]
+async fn get_ai_provider_config(
+    state: State<'_, AiProviderState>,
+) -> Result<ProviderConfig, String> {
+    Ok(state.current_config())
+}
+
+#[command]
+async fn set_ai_provider_config(
+    config: ProviderConfig,
+    state: State<'_, AiProviderState>,
+) -> Result<(), String> {
+    state.update(config);
+    Ok(())
+}
+
+#[command]
+async fn store_ai_provider_api_key(key: String) -> Result<(), String> {
+    set_ai_provider_key(&key).map_err(|e| e.to_string())
+}
+
+#[command]
+async fn get_ai_provider_api_key_command() -> Result<Option<String>, String> {
+    match get_ai_provider_key() {
+        Ok(key) => Ok(Some(key)),
+        Err(e) if e.to_string().contains("not configured") => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+async fn delete_ai_provider_api_key_command() -> Result<(), String> {
+    delete_ai_provider_key().map_err(|e| e.to_string())
 }
 
 #[command]
@@ -233,16 +299,19 @@ async fn stop_recording(state: State<'_, MediaEngine>) -> Result<(), String> {
 
 #[command]
 async fn chat_with_ai(
-    state: State<'_, OllamaClient>,
+    state: State<'_, AiProviderState>,
     model: String,
     prompt: String,
     project_context: Option<String>,
 ) -> Result<String, String> {
+    let provider = state.provider();
     match project_context {
-        Some(ctx) => state.chat_with_tools(&model, &prompt, &ctx).await,
-        None => state.chat(&model, &prompt).await,
+        Some(ctx) => provider
+            .chat_with_tools(&model, &prompt, &ctx)
+            .await
+            .map_err(|e| e.to_string()),
+        None => provider.chat(&model, &prompt).await.map_err(|e| e.to_string()),
     }
-    .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -285,7 +354,7 @@ struct GenerateFalVideoRequest {
 #[command]
 async fn generate_fal_video(
     request: GenerateFalVideoRequest,
-    ollama: State<'_, OllamaClient>,
+    provider: State<'_, AiProviderState>,
     window: Window,
 ) -> Result<String, String> {
     let mode = match request.mode.as_str() {
@@ -304,7 +373,7 @@ User prompt: {}",
             request.model,
             request.prompt
         );
-        match ollama.chat(&request.model, &enhancement_prompt).await {
+        match provider.provider().chat(&request.model, &enhancement_prompt).await {
             Ok(enhanced) => enhanced.trim().to_string(),
             Err(_) => request.prompt,
         }
@@ -385,7 +454,7 @@ struct GenerateFalImageRequest {
 #[command]
 async fn generate_fal_image(
     request: GenerateFalImageRequest,
-    ollama: State<'_, OllamaClient>,
+    provider: State<'_, AiProviderState>,
     window: Window,
 ) -> Result<String, String> {
     let final_prompt = if request.enhance_prompt {
@@ -397,7 +466,7 @@ Keep lighting, composition, subject, style, and mood in mind. Return ONLY the re
 User prompt: {}",
             request.model, request.prompt
         );
-        match ollama.chat(&request.model, &enhancement_prompt).await {
+        match provider.provider().chat(&request.model, &enhancement_prompt).await {
             Ok(enhanced) => enhanced.trim().to_string(),
             Err(_) => request.prompt,
         }
@@ -548,7 +617,7 @@ fn uuid() -> String {
 async fn enhance_fal_prompt(
     prompt: String,
     mode: String,
-    ollama: State<'_, OllamaClient>,
+    provider: State<'_, AiProviderState>,
     model: String,
 ) -> Result<String, String> {
     let mode_label = if mode == "image_to_video" {
@@ -564,7 +633,11 @@ Keep camera movement, lighting, mood, subject, and style in mind. Return ONLY th
 User prompt: {}",
         mode_label, model, prompt
     );
-    ollama.chat(&model, &enhancement_prompt).await.map_err(|e| e.to_string())
+    provider
+        .provider()
+        .chat(&model, &enhancement_prompt)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -596,7 +669,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(MediaEngine::new())
         .manage(ProjectManager::new())
-        .manage(OllamaClient::new("http://10.0.0.252:11434".to_string()))
+        .manage(AiProviderState::new(ProviderConfig {
+            provider: "ollama".to_string(),
+            base_url: "http://10.0.0.252:11434".to_string(),
+            api_key: None,
+            model: "llama3".to_string(),
+        }))
         .manage(Arc::new(AtomicBool::new(false)))
         .setup(|app| {
             let bridge = McpBridge::new(app.handle().clone());
@@ -631,6 +709,11 @@ fn main() {
             start_recording,
             stop_recording,
             chat_with_ai,
+            get_ai_provider_config,
+            set_ai_provider_config,
+            store_ai_provider_api_key,
+            get_ai_provider_api_key_command,
+            delete_ai_provider_api_key_command,
             store_fal_api_key,
             get_fal_api_key_command,
             delete_fal_api_key_command,

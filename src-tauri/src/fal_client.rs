@@ -265,6 +265,50 @@ pub fn delete_fal_api_key() -> Result<(), Box<dyn Error + Send + Sync>> {
     }
 }
 
+const AI_PROVIDER_USER: &str = "ai_provider_api_key";
+
+pub fn get_ai_provider_api_key() -> Result<String, Box<dyn Error + Send + Sync>> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(CREDENTIAL_SERVICE, AI_PROVIDER_USER)?;
+        match entry.get_password() {
+            Ok(key) => Ok(key),
+            Err(keyring::Error::NoEntry) => Err("AI provider API key not configured".into()),
+            Err(e) => Err(format!("failed to read AI provider API key: {}", e).into()),
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("secure credential storage is not supported on this platform".into())
+    }
+}
+
+pub fn set_ai_provider_api_key(key: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(CREDENTIAL_SERVICE, AI_PROVIDER_USER)?;
+        entry.set_password(key)?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("secure credential storage is not supported on this platform".into())
+    }
+}
+
+pub fn delete_ai_provider_api_key() -> Result<(), Box<dyn Error + Send + Sync>> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(CREDENTIAL_SERVICE, AI_PROVIDER_USER)?;
+        entry.delete_password()?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("secure credential storage is not supported on this platform".into())
+    }
+}
+
 pub fn default_fal_models() -> Vec<(String, String)> {
     vec![
         ("fal-ai/luma-dream-machine".to_string(), "Luma Dream Machine".to_string()),

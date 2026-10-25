@@ -171,7 +171,7 @@ ffmpeg -version
 
 ### Ollama (for AI Director)
 
-The AI Director chat panel uses a local **Ollama** server.
+The AI Director chat panel uses a local **Ollama** server by default.
 
 1. Install Ollama from [ollama.com](https://ollama.com/).
 2. Start the server:
@@ -193,6 +193,19 @@ The AI Director chat panel uses a local **Ollama** server.
    ```
 
 > The AI Director can still open and accept typed messages if Ollama is unavailable, but tool execution will not work.
+
+### OpenAI-compatible providers (optional)
+
+If you prefer to use OpenAI, Groq, OpenRouter, or any other OpenAI-compatible endpoint instead of Ollama:
+
+1. Open Clipper and click **Settings** → **AI Director Settings**.
+2. Change **AI Provider** from *Ollama (local)* to *OpenAI-compatible*.
+3. Enter the **Base URL** (e.g. `https://api.openai.com/v1`, `https://api.groq.com/openai/v1`, or your local vLLM/llama.cpp server).
+4. Enter your **API key**. It is stored in your operating system's credential manager.
+5. Enter the **Model** name (e.g. `gpt-4o-mini`, `llama-3.1-70b-versatile`).
+6. Save the settings.
+
+The Director will use the selected provider for all chat and prompt-enhancement requests.
 
 ### Using the AI Director
 

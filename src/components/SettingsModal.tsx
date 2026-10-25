@@ -5,7 +5,10 @@ interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   settings: {
+    provider: "ollama" | "openai";
     ollamaUrl: string;
+    openAiBaseUrl: string;
+    openAiApiKey: string | null;
     model: string;
     falEnabled?: boolean;
     falModel?: string;
@@ -14,7 +17,10 @@ interface SettingsModalProps {
     falDefaultDuration?: number;
   };
   onSave: (settings: {
+    provider: "ollama" | "openai";
     ollamaUrl: string;
+    openAiBaseUrl: string;
+    openAiApiKey: string | null;
     model: string;
     falEnabled: boolean;
     falModel: string;
@@ -52,6 +58,112 @@ const Toggle: React.FC<{ checked: boolean; onChange: () => void }> = ({ checked,
     />
   </button>
 );
+
+interface ProviderSectionProps {
+  provider: "ollama" | "openai";
+  setProvider: (v: "ollama" | "openai") => void;
+  ollamaUrl: string;
+  setOllamaUrl: (v: string) => void;
+  openAiBaseUrl: string;
+  setOpenAiBaseUrl: (v: string) => void;
+  openAiKeyValue: string;
+  setOpenAiKeyValue: (v: string) => void;
+  openAiKeyStored: boolean;
+  onRemoveOpenAiKey: () => void;
+  model: string;
+  setModel: (v: string) => void;
+}
+
+const ProviderSection: React.FC<ProviderSectionProps> = ({
+  provider,
+  setProvider,
+  ollamaUrl,
+  setOllamaUrl,
+  openAiBaseUrl,
+  setOpenAiBaseUrl,
+  openAiKeyValue,
+  setOpenAiKeyValue,
+  openAiKeyStored,
+  onRemoveOpenAiKey,
+  model,
+  setModel,
+}) => {
+  return (
+    <div className="border-t border-gray-800 pt-4">
+      <div className="flex items-center justify-between mb-3">
+        <span className="text-sm font-semibold text-white">AI Provider</span>
+        <select
+          value={provider}
+          onChange={(e) => setProvider(e.target.value as "ollama" | "openai")}
+          className="bg-black border border-gray-700 rounded px-2 py-1 text-sm focus:outline-none focus:border-blue-500 transition"
+        >
+          <option value="ollama">Ollama (local)</option>
+          <option value="openai">OpenAI-compatible</option>
+        </select>
+      </div>
+
+      <div className="space-y-3">
+        {provider === "ollama" ? (
+          <div>
+            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Ollama Server URL</label>
+            <input
+              type="text"
+              value={ollamaUrl}
+              onChange={(e) => setOllamaUrl(e.target.value)}
+              placeholder="http://localhost:11434"
+              className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+            />
+          </div>
+        ) : (
+          <>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Base URL</label>
+              <input
+                type="text"
+                value={openAiBaseUrl}
+                onChange={(e) => setOpenAiBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1"
+                className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">API Key</label>
+              {openAiKeyStored ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-green-400">API key stored securely</span>
+                  <button
+                    onClick={onRemoveOpenAiKey}
+                    className="text-xs text-red-400 hover:text-red-300 underline"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <input
+                  type="password"
+                  value={openAiKeyValue}
+                  onChange={(e) => setOpenAiKeyValue(e.target.value)}
+                  placeholder="Paste your API key"
+                  className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+                />
+              )}
+            </div>
+          </>
+        )}
+        <div>
+          <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Model</label>
+          <input
+            type="text"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            placeholder={provider === "ollama" ? "llama3" : "gpt-4o-mini"}
+            className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
 
 interface FalSettingsSectionProps {
   enabled: boolean;
@@ -172,7 +284,11 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
 };
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, settings, onSave }) => {
-  const [url, setUrl] = useState(settings.ollamaUrl);
+  const [provider, setProvider] = useState<"ollama" | "openai">(settings.provider ?? "ollama");
+  const [ollamaUrl, setOllamaUrl] = useState(settings.ollamaUrl);
+  const [openAiBaseUrl, setOpenAiBaseUrl] = useState(settings.openAiBaseUrl ?? "https://api.openai.com/v1");
+  const [openAiKey, setOpenAiKey] = useState("");
+  const [openAiKeyStored, setOpenAiKeyStored] = useState(false);
   const [model, setModel] = useState(settings.model);
   const [falEnabled, setFalEnabled] = useState(settings.falEnabled ?? false);
   const [falModel, setFalModel] = useState(settings.falModel ?? "fal-ai/luma-dream-machine");
@@ -184,7 +300,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
 
   useEffect(() => {
     if (!isOpen) return;
-    setUrl(settings.ollamaUrl);
+    setProvider(settings.provider ?? "ollama");
+    setOllamaUrl(settings.ollamaUrl);
+    setOpenAiBaseUrl(settings.openAiBaseUrl ?? "https://api.openai.com/v1");
+    setOpenAiKey("");
+    setOpenAiKeyStored(false);
     setModel(settings.model);
     setFalEnabled(settings.falEnabled ?? false);
     setFalModel(settings.falModel ?? "fal-ai/luma-dream-machine");
@@ -193,18 +313,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setFalDefaultDuration(settings.falDefaultDuration ?? 5);
     setFalKey("");
     void api.getFalApiKey().then((key) => setFalKeyStored(!!key));
+    void api.getAiProviderApiKey().then((key) => setOpenAiKeyStored(!!key));
   }, [isOpen, settings]);
 
   if (!isOpen) return null;
 
   const handleSave = async () => {
+    if (openAiKey.trim()) {
+      await api.storeAiProviderApiKey(openAiKey.trim());
+      setOpenAiKeyStored(true);
+      setOpenAiKey("");
+    }
     if (falKey.trim()) {
       await api.storeFalApiKey(falKey.trim());
       setFalKeyStored(true);
       setFalKey("");
     }
+    await api.setAiProviderConfig({
+      provider,
+      baseUrl: provider === "ollama" ? ollamaUrl : openAiBaseUrl,
+      apiKey: openAiKeyStored || openAiKey ? openAiKey || null : null,
+      model,
+    });
     onSave({
-      ollamaUrl: url,
+      provider,
+      ollamaUrl,
+      openAiBaseUrl,
+      openAiApiKey: openAiKeyStored ? "" : openAiKey || null,
       model,
       falEnabled,
       falModel,
@@ -215,7 +350,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     onClose();
   };
 
-  const handleRemoveKey = async () => {
+  const handleRemoveOpenAiKey = async () => {
+    await api.deleteAiProviderApiKey();
+    setOpenAiKeyStored(false);
+  };
+
+  const handleRemoveFalKey = async () => {
     await api.deleteFalApiKey();
     setFalKeyStored(false);
   };
@@ -226,24 +366,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
         <h2 className="text-xl font-bold mb-4">AI Director Settings</h2>
 
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-          <div>
-            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">Ollama Server URL</label>
-            <input
-              type="text"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">LLM Model</label>
-            <input
-              type="text"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
-            />
-          </div>
+          <ProviderSection
+            provider={provider}
+            setProvider={setProvider}
+            ollamaUrl={ollamaUrl}
+            setOllamaUrl={setOllamaUrl}
+            openAiBaseUrl={openAiBaseUrl}
+            setOpenAiBaseUrl={setOpenAiBaseUrl}
+            openAiKeyValue={openAiKey}
+            setOpenAiKeyValue={setOpenAiKey}
+            openAiKeyStored={openAiKeyStored}
+            onRemoveOpenAiKey={handleRemoveOpenAiKey}
+            model={model}
+            setModel={setModel}
+          />
 
           <FalSettingsSection
             enabled={falEnabled}
@@ -259,7 +395,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             keyValue={falKey}
             setKeyValue={setFalKey}
             keyStored={falKeyStored}
-            onRemoveKey={handleRemoveKey}
+            onRemoveKey={handleRemoveFalKey}
           />
         </div>
 

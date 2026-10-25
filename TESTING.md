@@ -62,6 +62,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 - **What it checks**:
   - **Structured function calling**: AI Director responses conform to a JSON schema with `thought`, `response`, and `tool_calls`.
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
+  - **Provider switching**: Settings save and load Ollama vs OpenAI-compatible provider configurations, including base URL, model, and secure API-key storage.
   - **Selected-clip awareness**: `selectedClipId` is included in the project context so the AI Director can resolve "this clip" / "here" requests into `adjust_selected_clip` tool calls.
   - **Adjust clip parsing**: `parseDirectorResponse` correctly parses `adjust_selected_clip` and `add_keyframe` tool calls.
   - **MCP Bridge**: Confirms that `mcp_invoke_tool` routes `add_asset`, `add_clip`, and `export_video` correctly.

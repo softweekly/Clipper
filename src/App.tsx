@@ -48,7 +48,10 @@ export const App: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [aiSettings, setAiSettings] = useState({
+    provider: "ollama" as "ollama" | "openai",
     ollamaUrl: "http://10.0.0.252:11434",
+    openAiBaseUrl: "https://api.openai.com/v1",
+    openAiApiKey: null as string | null,
     model: "llama3",
     falEnabled: false,
     falModel: "fal-ai/luma-dream-machine",
