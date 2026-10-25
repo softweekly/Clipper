@@ -13,7 +13,9 @@
     "e2e": "playwright test --project=mock",
     "e2e:headed": "playwright test --project=mock --headed",
     "e2e:tauri": "playwright test --project=tauri-driver",
-    "e2e:install": "playwright install chromium"
+    "e2e:install": "playwright install chromium",
+    "build:installer": "tauri build",
+    "build:installer:debug": "tauri build --debug"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

@@ -201,7 +201,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] E2E UI tests with Playwright / Tauri driver — mock-mode Playwright suite covering app launch, media import, track controls, playhead, and export dialog; Tauri driver project configured for native app automation.
 - [ ] Rust unit tests for media engine functions
 - [x] CI pipeline for build, test, and clippy — GitHub Actions workflow with frontend build/test, Rust clippy/test, MCP server binary build, and E2E UI tests.
-- [ ] Code signing and installer packaging
+- [x] Code signing and installer packaging — Tauri bundle targets (NSIS/MSI), Windows PFX signing script, GitHub Actions release workflow, and `PACKAGING.md` documentation.
 
 ---
 

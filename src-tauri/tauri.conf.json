@@ -26,8 +26,8 @@
   },
   "bundle": {
     "active": true,
-    "category": "DeveloperTool",
-    "copyright": "",
+    "category": "Video",
+    "copyright": "© 2026 Clipper Contributors",
     "externalBin": [],
     "icon": [
       "icons/32x32.png",
@@ -36,7 +36,15 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "longDescription": "",
+    "longDescription": "Clipper is a Filmora 15-inspired AI video editor with real media import/export, timeline playback, AI-assisted editing, and MCP tool integration.",
+    "shortDescription": "AI-powered desktop video editor",
+    "targets": "all",
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "signCommand": "../scripts/sign-windows.bat %1"
+    },
     "macOS": {
       "entitlements": null,
       "exceptionDomain": "",
@@ -45,12 +53,13 @@
       "signingIdentity": null
     },
     "resources": [],
-    "shortDescription": "",
-    "targets": "all",
-    "windows": {
-      "certificateThumbprint": null,
-      "digestAlgorithm": "sha256",
-      "timestampUrl": ""
+    "publisher": "Clipper"
+  },
+  "plugins": {
+    "updater": {
+      "active": false,
+      "endpoints": [],
+      "pubkey": ""
     }
   }
 }
