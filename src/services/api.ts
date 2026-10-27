@@ -61,8 +61,26 @@ export interface TranscriptionSegment {
   text: string;
 }
 
+export interface StickerSpecInput {
+  /** One of the shapes in the built-in catalog (e.g. "star", "heart"). */
+  shape: string;
+  color?: string;
+  accent?: string | null;
+  size?: number;
+}
+
+export interface StickerEntry {
+  id: string;
+  name: string;
+  path: string;
+  kind: "builtin" | "custom";
+  shape?: string | null;
+  color?: string | null;
+}
+
 export interface AiProviderConfig {
-  provider: "ollama" | "openai";
+  /** Provider id: `ollama`, `openai`, `openrouter`, `anthropic`, `custom`, … */
+  provider: string;
   baseUrl: string;
   apiKey?: string | null;
   model: string;
@@ -190,6 +208,26 @@ export const api = {
 
   async checkWhisperStatus(): Promise<boolean> {
     return invoke("check_whisper_status");
+  },
+
+  // Stickers ---------------------------------------------------------------
+  /** List the sticker library (generates the built-in catalog on first use). */
+  async listStickers(): Promise<StickerEntry[]> {
+    return invoke("list_stickers");
+  },
+
+  /** Rasterise (or reuse) a built-in sticker and return the PNG path. */
+  async generateSticker(spec: StickerSpecInput): Promise<string> {
+    return invoke("generate_sticker", { spec });
+  },
+
+  /** Copy an image into the sticker library and return its new path. */
+  async importStickerFile(sourcePath: string): Promise<string> {
+    return invoke("import_sticker_file", { sourcePath });
+  },
+
+  async deleteStickerFile(path: string): Promise<void> {
+    return invoke("delete_sticker_file", { path });
   },
 
   async mcpInvokeTool(tool: string, args: Record<string, unknown>): Promise<unknown> {

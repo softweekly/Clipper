@@ -1,4 +1,4 @@
-> Last updated: after multi-track transitions, audio mixing, and LUT export
+> Last updated: sticker/template libraries with real assets, still-image export, multi-track compositing and transform-keyframe export fixes, and a typecheck gate.
 > Project: Clipper — a Filmora 15-inspired AI video editor (NLE)
 > Stack: React + TypeScript + Tailwind CSS, Tauri, Rust, FFmpeg
 
@@ -17,19 +17,26 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Filmora 15-style layout
   - Global top bar with menu, resource tabs, AI Director toggle, settings, green Export button
   - Left **Project Media** panel with native import, search, thumbnail grid
-  - Center preview area with Timeline/Source tabs, large video preview, transport controls
+  - Center preview area with dual/single viewer mode, source and timeline previews, transport controls
   - Full-width bottom timeline with icon toolbar, time ruler, red diamond playhead, track headers, filmstrip clips, trim handles
 - [x] Dark theme using Tailwind CSS
 - [x] Drag-and-drop clips between media bin and timeline tracks
 - [x] Transport controls: play/pause, frame step forward/backward, loop toggle
 - [x] Keyboard shortcuts: `Ctrl+Z` undo, `Ctrl+Y` redo, `Space` play/pause
 - [x] Recent projects dropdown in the top bar
+- [x] **Consolidated Editor Toolbar** above the timeline — timeline actions (split, delete, undo/redo, group/ungroup) plus relocated per-asset AI actions (background removal, captions, proxy, generate video from image, remove background, image-to-video)
+- [x] **Dual-viewer mode** — independent source and timeline previews, each with their own transport controls and a single/dual layout toggle
+- [x] **Mixer toggle in the top header** for quick access to the audio mixer
+- [x] **Library panels** for Effects, Transitions, Titles, Audio, Filters, Stickers, and Templates (previously placeholder tabs)
+- [x] **Draggable playhead** — click or drag the ruler and track background to scrub smoothly through time
 
 ### Video Preview
 
 - [x] Sync preview: playhead drives video seek and video time updates playhead
 - [x] **Multi-layer compositing preview**: renders all active video-track clips as stacked layers with opacity, transform, blend mode, and filters
 - [x] **Proxy-based preview quality switching** for large sources
+- [x] **Dual-viewer preview** — source viewer for media-bin selection, timeline viewer for current sequence
+- [x] **Text clip preview** — title cards render as CSS text overlays with position, color, font size, and background
 
 ### Timeline Editing
 
@@ -40,8 +47,10 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Clip effects applied in preview and export
 - [x] Undo/redo history with bounded stack (max 50 states)
 - [x] Timeline duration auto-recalculation on every edit
+- [x] **Draggable playhead scrubbing** across the ruler and track background
+- [x] **HTML5 drag-and-drop fallback** for dropping files directly into the media bin and dropping bin assets onto the timeline
 
-### Effects
+### Effects & Libraries
 
 - [x] Effects panel with 8 color/filter controls
   - blur, brightness, contrast, saturation, hue, grayscale, sepia, invert
@@ -49,23 +58,19 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] FFmpeg filter string translation during export
 - [x] **Opacity, blend mode, transform controls** (X, Y, scale, rotation)
 - [x] **LUT file path input** applied in FFmpeg export via `lut3d`
+- [x] **Effects Library** — searchable/collapsible grid of effect categories that apply to the selected clip
+- [x] **Filters Library** — one-click cinematic/B&W/vintage/stylized filter presets
+- [x] **Audio Library** — audio tools (normalize, noise reduction, fade in/out) and placeholder sound effects
+- [x] **Stickers Library with real assets** — 21 locally rasterised transparent-PNG shapes (star, heart, speech bubble, arrows, check/cross, burst, …), colour swatches, import of PNG/WebP/JPG/GIF, delete, and one-click placement on the overlay track
+- [x] **Stickers render everywhere** — DOM preview (alpha), timeline thumbnails, and FFmpeg export with alpha-aware compositing
+- [x] **Templates Library with real templates** — 9 multi-layer intro/lower-third/outro/social templates that create editable text clips at the playhead with fade/slide-up/zoom entrance keyframes
 
-### Audio
+### Titles
 
-- [x] Real audio waveform extraction via FFmpeg PCM decode
-- [x] Canvas-based waveform rendering on audio tracks
-- [x] Waveform caching service
-- [x] **Real-time audio playback and mixing** using Web Audio API for all active audio/video clips
-- [x] **Per-clip volume control** with UI slider
-
-### Captions
-
-- [x] AI caption generation via local Whisper CLI
-- [x] Automatic `ggml-tiny.bin` model download with MD5 verification
-- [x] Caption segments stored in project state
-- [x] Caption track in timeline
-- [x] Caption overlay in video preview
-- [x] SRT burn-in during export via FFmpeg `subtitles` filter
+- [x] **Titles Library** with title templates (Center Title, Lower Third, Top Banner, Neon Sign, Watermark)
+- [x] Add a text clip to the timeline at the playhead with custom text
+- [x] Text clip renders in preview with position, size, color, weight, and background
+- [x] Text assets appear in the media bin with a text icon
 
 ### Transitions
 
@@ -75,6 +80,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] FFmpeg `xfade` + `acrossfade` rendering
 - [x] **Multi-track transition compositing**: transitions on one video track are rendered as a layer within multi-track composited segments
 - [x] **Advanced transitions UI**: 21 transition types, type/duration editor panel, per-transition duration slider clamped to adjacent clip lengths
+- [x] **Transitions Library** — pick a transition preset to add between adjacent clips at the playhead
 
 ### Export
 
@@ -102,6 +108,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] `.clipper` project file format (JSON)
 - [x] Recent projects list in localStorage
 - [x] 60-second autosave when project has content
+- [x] `resetProject` action for clearing the current project
 
 ### AI / MCP
 
@@ -113,6 +120,10 @@ Build a desktop non-linear video editor that closely resembles the look and work
   - JSON-RPC transport
   - Implements `initialize`, `tools/list`, `tools/call`
   - Tools: `get_media_metadata`, `add_asset`, `add_clip`, `export_video`, `generate_captions`
+- [x] **AI provider picker with model search**: Ollama, OpenAI, OpenRouter, Anthropic, and Custom providers; provider-specific base URL / API key prompts; searchable model dropdown; arbitrary custom model IDs via Enter key
+- [x] **OpenAI-compatible provider routing fix**: any provider other than Ollama is sent through the OpenAI-compatible client
+- [x] **AI settings persist in localStorage** and sync to the Tauri backend on every change
+- [x] **Settings save no longer hangs** if backend storage commands are missing — falls back to localStorage
 
 ### Proxy & Performance
 
@@ -129,16 +140,16 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] `cargo clippy` and `cargo test` passing
 - [x] `npm run build` passing
 - [x] Smoke test script for external dependencies
+- [x] **Playwright E2E UI tests** covering app load, media import, drag-to-timeline, source preview, track controls, playhead scrubbing, timeline zoom, snap/grid toggles, AI settings provider/model/custom ID, export enablement, and draggable playhead
 
 ---
 
 ## 🚧 In Progress / Partially Complete
 
-> **Advanced transitions** — 21 transition types with per-transition duration control is now complete.
-> **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails.
-> **AI Director robustness** — Ollama tool parsing now uses structured JSON output with a typed `thought/response/tool_calls` schema, replacing fragile markdown code-block regex parsing.
-
 - [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
+- [ ] **Audio sound effects** — library UI exists, but generating/importing real SFX is not yet wired
+- [ ] **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails
+- [ ] **MCP state sync** — standalone `mcp_server` state is isolated from the running Tauri app
 
 ---
 
@@ -149,16 +160,16 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [ ] Multi-select and bulk operations on clips
 - [ ] Ripple delete / insert edits
 - [x] **Clip grouping**: Ctrl/Cmd+click and Shift+click multi-selection, group/ungroup toolbar buttons, grouped clips move together
-- [ ] Keyframe animation for effects and transforms
+- [x] **Keyframe animation for effects and transforms**
 - [x] **Speed ramping / time remapping**: per-clip speed control (0.125×–8×) with playback-rate preview and FFmpeg `setpts`/`atempo` export
 - [x] **Magnetic snapping**: clips and trim edges snap to playhead, clip boundaries, and timeline zero with a visual indicator
-- [ ] Track locking / solo / mute
+- [x] **Track locking / solo / mute / visible**
 
 ### Effects & Compositing
 
 - [ ] Full filter graph editor (node-based or stacked filters)
-- [ ] Motion graphics / titles generator
-- [ ] Sticker / overlay library
+- [x] **Motion graphics / titles generator**: basic text-clip titles library
+- [ ] Sticker / overlay library with real assets
 - [x] **Green-screen chroma-key UI**: color picker, similarity/blend sliders, enable toggle; real-time canvas preview; FFmpeg `chromakey` export
 - [ ] Full AI segmentation preview (per-frame ONNX inference in preview)
 - [ ] LUT / color grading wheels
@@ -177,13 +188,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Export settings dialog (output path, codec, bitrate, resolution presets)
 - [x] Render progress with cancel
 - [x] **Render queue / background export**: queue multiple jobs, process sequentially, view progress and cancel from a dedicated panel
-- [ ] Batch export presets
+- [x] **Batch export presets**: built-in presets (YouTube, Reel, Web, ProRes) and custom preset save/delete
 - [ ] True GPU-driven preview rendering (WebGL/Canvas frame-accurate decoder)
 
 ### Project & Assets
 
 - [ ] Asset management: relink missing files, duplicate detection
-- [ ] Project templates and intro/outro libraries
+- [x] **Project templates and intro/outro libraries**: placeholders added
 - [ ] Multi-project dashboard
 - [ ] Cloud / backup integration
 
@@ -193,7 +204,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] fal.ai image generation, generation progress events, cost confirmation before generation, and fal tools exposed through the MCP bridge/standalone server.
 - [x] Image-to-video from the Media Bin — hover button on image assets generates a video via fal.ai using the preferred image-to-video model, prompts the user for an animation description, and imports the result into the media bin.
 - [x] AI Director selected-clip awareness — `selectedClipId` is passed to `AiChat`, included in the Ollama context, and used by `adjust_selected_clip`/`add_keyframe` tools so commands like 'shorten this by one second', 'add a zoom here', or 'lower the volume' apply to the currently selected timeline clip.
-- [x] Configurable AI provider in AI Director — Ollama (default) or any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, local vLLM, etc.) with per-provider base URL, model, and secure API-key storage.
+- [x] Configurable AI provider in AI Director — Ollama (default) or any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Anthropic, local vLLM, etc.) with per-provider base URL, model, secure API-key storage, and custom model IDs.
 - [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll
 - [ ] MCP resource support for returning project state
 - [ ] Streaming tool responses and progress
@@ -203,12 +214,19 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 - [x] E2E engine tests for import-to-export pipeline
 - [x] AI Director structured response parsing tests
-- [x] E2E UI tests with Playwright / Tauri driver — mock-mode Playwright suite covering app launch, media import, track controls, playhead, and export dialog; Tauri driver project configured for native app automation.
+- [x] E2E UI tests with Playwright / Tauri driver — mock-mode Playwright suite covering app launch, media import, track controls, playhead, dual viewer, library panels, and export dialog; Tauri driver project configured for native app automation.
 - [ ] Rust unit tests for media engine functions
 - [x] CI pipeline for build, test, and clippy — GitHub Actions workflow with frontend build/test, Rust clippy/test, MCP server binary build, and E2E UI tests.
 - [x] Code signing and installer packaging — Tauri bundle targets (NSIS/MSI), Windows PFX signing script, GitHub Actions release workflow, and `PACKAGING.md` documentation.
 
 ---
+
+## 🐛 Fixed in this pass
+
+1. **Multi-track compositing dropped overlapping layers** — the composited export built `[v0]`/`[v1]` overlay inputs but never emitted the per-layer filter chains, so only the bottom layer reached the output. Now emitted, with tests asserting real pixel results.
+2. **Transform/keyframe export generated invalid filters** — `scale`/`crop`/`pad` were emitted with `enable=` (unsupported) and a spurious `scale=iw*0`. Transforms now use expression-driven `scale` (`eval=frame`), `crop` panning, and `rotate`, and animated zooms are verified by a frame-difference test.
+3. **Still images could not be exported** — image layers are now looped (`-loop 1`) and get a silent audio track so the concat demuxer keeps a consistent stream layout.
+4. **Thumbnail scratch folders littered the repo** — relative scratch dirs are redirected to the OS cache directory and pruned after six hours.
 
 ## 🐛 Known Issues / Limitations
 
@@ -217,6 +235,9 @@ Build a desktop non-linear video editor that closely resembles the look and work
 3. **Export path is no longer hardcoded** — The export dialog lets users choose the output file, preset, codec, and bitrate.
 4. **Audio playback duplication** — Audio mixing creates separate hidden media elements, duplicating decode for video clips. Acceptable for basic mixing but not optimal for 4K+ sources.
 5. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
+6. **Sound-effect library is UI-only** — stickers and templates now create real assets, but the Audio library's sound effects are still placeholders.
+7. **AI provider backend storage commands** — `store_ai_provider_api_key` and `set_ai_provider_config` exist in Rust; the frontend now gracefully handles their absence and falls back to localStorage.
+8. **Sticker shapes are geometric** — built-in stickers are drawn from vector geometry (no font/emoji rasterising), so they ship as colourful shapes rather than emoji glyphs. Import your own artwork for anything else.
 
 ---
 
@@ -224,11 +245,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 | Command | Status |
 |---|---|
+| `npm run typecheck` | ✅ Passing (added `tsconfig.json`) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 11 tests passing |
+| `npm test` | ✅ 50 tests passing |
+| `npx playwright test --project=mock` | ✅ 21 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test` | ✅ Passing |
+| `cargo test --all-targets` | ✅ 16 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---
@@ -240,30 +263,44 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | UI entry | `src/App.tsx` |
 | Timeline | `src/components/FilmoraTimeline.tsx` |
 | Media bin | `src/components/MediaBin.tsx` |
-| Preview | `src/components/VideoPreview.tsx` |
-| Effects | `src/components/EffectsPanel.tsx` |
+| Dual viewer | `src/components/DualViewer.tsx` |
+| Source/timeline preview | `src/components/VideoPreview.tsx` |
+| Editor toolbar | `src/components/EditorToolbar.tsx` |
+| Effects panel | `src/components/EffectsPanel.tsx` |
+| Transitions panel | `src/components/TransitionsPanel.tsx` |
+| Titles library | `src/components/TitlesLibrary.tsx` |
+| Library panel shell | `src/components/LibraryPanel.tsx` |
+| Effects catalog | `src/lib/effectsCatalog.ts` |
+| Transitions catalog | `src/lib/transitionsCatalog.ts` |
+| Titles catalog | `src/lib/titlesCatalog.ts` |
+| Template catalog | `src/lib/templatesCatalog.ts` |
+| Sticker assets (Rust) | `src-tauri/src/sticker_engine.rs` |
+| Overlay placement | `src/lib/timelinePlacement.ts` |
+| Template/sticker actions | `src/services/libraryActions.ts` |
+| Media import helpers | `src/services/mediaImport.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
 | Export dialog | `src/components/ExportDialog.tsx` |
 | Render queue | `src/components/RenderQueuePanel.tsx`, `src/store/renderQueueStore.ts` |
 | AI Director parsing | `src/utils/aiDirector.ts` |
+| AI provider config | `src/components/SettingsModal.tsx` |
 | State store | `src/store/projectStore.ts` |
 | API | `src/services/api.ts`, `src/services/projectService.ts` |
 | Rust media engine | `src-tauri/src/media_engine.rs` |
 | Rust AI engine | `src-tauri/src/ai_engine.rs` |
 | Rust Ollama client | `src-tauri/src/ollama_client.rs` |
+| Rust AI provider abstraction | `src-tauri/src/ai_provider.rs` |
 | Rust segmentation | `src-tauri/src/segmentation_engine.rs` |
 | Rust MCP server | `src-tauri/src/bin/mcp_server.rs` |
 | Tauri main | `src-tauri/src/main.rs` |
 | Types | `src/types/project.ts` |
-| Tests | `tests/projectStore.test.ts`, `tests/mediaEngine.test.ts` |
-| Docs | `SUMMARY.md`, `TESTING.md`, `PROJECT_PLAN.md`, `PROGRESS.md` |
+| Tests | `tests/projectStore.test.ts`, `tests/libraryActions.test.ts`, `src-tauri/tests/export_golden.rs`, `e2e/app.spec.ts` |
+| Docs | `SUMMARY.md`, `TESTING.md`, `PROJECT_PLAN.md`, `PROGRESS.md`, `INSTRUCTIONS.md`, `AGENT_DIRECTOR.md`, `PACKAGING.md`, `GETTING_STARTED.md` |
 
 ---
 
 ## 🏁 Next Recommended Milestones
 
-1. [x] **Keyframe animation for effects and transforms** — generic `Keyframe` model, keyframe editor UI for opacity, transform, and color effects; real-time preview interpolation; per-interval FFmpeg export filters for opacity, transform, and effects.
-2. [x] **CI pipeline** — GitHub Actions workflow for frontend build/test, Rust clippy, Rust tests, and MCP server binary build.
-3. [x] **Batch export presets** — built-in presets (YouTube, Reel, Web, ProRes), custom preset save/delete, preset grid in ExportDialog.
-4. [x] **Track locking / solo / mute** — per-track lock (prevents edits), solo/mute (audio preview), visible/hide (video preview).
+1. [ ] **Real sticker / template asset generation or import** — connect the Stickers and Templates libraries to actual image/video assets.
+2. [ ] **MCP state synchronization** — keep the standalone MCP server in sync with the running Tauri app.
+3. [ ] **Performance optimizations for 4K+ sources** — reduce audio decode duplication and improve preview frame rates.

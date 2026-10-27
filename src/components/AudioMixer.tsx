@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { Volume2 } from "lucide-react";
 import type { Clip, Keyframe, MediaAsset } from "../types/project";
 
 interface AudioMixerProps {
   isPlaying: boolean;
   playheadPosition: number;
+  isOpen: boolean;
 }
 
 function getAudioSrc(asset: MediaAsset): string | undefined {
@@ -44,8 +46,15 @@ function evaluateKeyframes(keyframes: Keyframe[] | undefined, localTime: number)
 export const AudioMixer: React.FC<AudioMixerProps> = ({
   isPlaying,
   playheadPosition,
+  isOpen,
 }) => {
-  const { timeline, mediaBin } = useProjectStore();
+  const {
+    timeline,
+    mediaBin,
+    masterVolume,
+    updateTrackVolume,
+    updateMasterVolume,
+  } = useProjectStore();
   const contextRef = useRef<AudioContext | null>(null);
   const elementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const gainsRef = useRef<Map<string, GainNode>>(new Map());
@@ -167,7 +176,8 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
       if (gainNode) {
         const localTimelineTime = playheadPosition - clip.startTime;
         const envelope = evaluateKeyframes(clip.keyframes?.volume, localTimelineTime);
-        const targetGain = Math.max(0, Math.min(1, clip.volume * envelope));
+        const trackVolume = timeline.tracks.find((t) => t.id === trackId)?.volume ?? 1;
+        const targetGain = Math.max(0, Math.min(1, clip.volume * envelope * trackVolume * masterVolume));
 
         try {
           const now = context.currentTime;
@@ -185,12 +195,12 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
               const when = now + (kf.time - localTimelineTime) / speed;
               if (kf.interpolation === "linear") {
                 gainNode.gain.linearRampToValueAtTime(
-                  Math.max(0, Math.min(1, clip.volume * kf.value)),
+                  Math.max(0, Math.min(1, clip.volume * kf.value * trackVolume * masterVolume)),
                   when,
                 );
               } else {
                 gainNode.gain.setValueAtTime(
-                  Math.max(0, Math.min(1, clip.volume * kf.value)),
+                  Math.max(0, Math.min(1, clip.volume * kf.value * trackVolume * masterVolume)),
                   when,
                 );
               }
@@ -218,8 +228,62 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         el.pause();
       }
     };
-  }, [activeClips, isPlaying, playheadPosition]);
+  }, [activeClips, isPlaying, playheadPosition, timeline, masterVolume]);
 
-  // No visible UI.
-  return null;
+  if (!isOpen) return null;
+
+  return (
+    <div className="absolute right-0 top-0 h-full w-64 bg-[#121212] border-l border-[#222] z-30 shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
+      <div className="p-3 border-b border-[#222] flex items-center justify-between bg-[#1a1a1a]">
+        <h3 className="text-[11px] font-bold tracking-wider uppercase text-[#aaa]">Audio Mixer</h3>
+        <button className="text-[#666] hover:text-white transition">
+          <Volume2 size={14} />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-6">
+        {/* Track Faders */}
+        <div className="space-y-4">
+          {timeline.tracks.map((track) => (
+            <div key={track.id} className="flex items-center gap-4 group">
+              <div className="w-12 text-[10px] font-mono text-[#777] uppercase">
+                {track.id}
+              </div>
+              <div className="flex-1 flex flex-col items-center gap-1">
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={track.volume}
+                  onChange={(e) => updateTrackVolume(track.id, parseFloat(e.target.value))}
+                  className="w-full h-1 bg-[#222] rounded-lg appearance-none cursor-pointer accent-[#1a7a4a]"
+                />
+                <span className="text-[9px] font-mono text-[#555] group-hover:text-[#aaa] transition">
+                  {(track.volume * 100).toFixed(0)}%
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Master Section */}
+      <div className="p-4 border-t border-[#222] bg-[#1a1a1a]">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-[10px] font-bold uppercase text-[#aaa]">Master Volume</span>
+          <span className="text-[10px] font-mono text-[#777]">{(masterVolume * 100).toFixed(0)}%</span>
+        </div>
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          value={masterVolume}
+          onChange={(e) => updateMasterVolume(parseFloat(e.target.value))}
+          className="w-full h-1.5 bg-[#222] rounded-lg appearance-none cursor-pointer accent-white"
+        />
+      </div>
+    </div>
+  );
 };

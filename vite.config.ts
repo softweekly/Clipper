@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5174,
-    strictPort: true,
+    strictPort: false,
   },
   resolve: {
     alias: e2eMock
@@ -16,6 +16,7 @@ export default defineConfig({
           '@tauri-apps/api/core': path.resolve(__dirname, 'e2e/mocks/tauri-core.ts'),
           '@tauri-apps/api/event': path.resolve(__dirname, 'e2e/mocks/tauri-event.ts'),
           '@tauri-apps/plugin-dialog': path.resolve(__dirname, 'e2e/mocks/tauri-dialog.ts'),
+          '@tauri-apps/api/webview': path.resolve(__dirname, 'e2e\\mocks\\tauri-webview.ts'),
         }
       : undefined,
   },

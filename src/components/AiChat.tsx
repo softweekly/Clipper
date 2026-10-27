@@ -4,45 +4,15 @@ import { api, type RenderSegment } from "../services/api";
 import { useProjectStore } from "../store/projectStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { projectService } from "../services/projectService";
+import { importMediaPath } from "../services/mediaImport";
 import { parseDirectorResponse } from "../utils/aiDirector";
 import type { ProjectState, MediaAsset, Clip } from "../types/project";
 
-interface AiChatProps {
-  settings: {
-    ollamaUrl: string;
-    model: string;
-    falEnabled?: boolean;
-    falModel?: string;
-    falImageModel?: string;
-    falImageToVideoModel?: string;
-    falEnhancePrompt?: boolean;
-    falDefaultDuration?: number;
-  };
-  selectedClipId?: string | null;
-}
+import type { AiSettings } from "./SettingsModal";
 
-async function importMediaPath(path: string): Promise<MediaAsset | null> {
-  const metadata = (await api.fetchMediaMetadata(path)) as {
-    format?: { duration?: number };
-    streams?: Array<{ width?: number; height?: number }>;
-  };
-  const ext = path.split(".").pop()?.toLowerCase() || "";
-  const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
-    ? "video"
-    : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
-      ? "audio"
-      : "image";
-  return {
-    id: Math.random().toString(36).substr(2, 9),
-    path,
-    name: path.split(/[\\/]/).pop() || path,
-    duration: metadata.format?.duration || 0,
-    type,
-    resolution: {
-      width: metadata.streams?.[0]?.width || 0,
-      height: metadata.streams?.[0]?.height || 0,
-    },
-  };
+interface AiChatProps {
+  settings: AiSettings;
+  selectedClipId?: string | null;
 }
 
 function addGeneratedClip(
@@ -424,37 +394,20 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
         if (!selected || Array.isArray(selected)) {
           return { error: "No file selected" };
         }
-        const metadata = (await api.fetchMediaMetadata(selected)) as {
-          format?: { duration?: number };
-          streams?: Array<{ width?: number; height?: number }>;
-        };
-        const ext = selected.split(".").pop()?.toLowerCase() || "";
-        const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
-          ? "video"
-          : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
-            ? "audio"
-            : "image";
-        const asset: MediaAsset = {
-          id: Math.random().toString(36).substr(2, 9),
-          path: selected,
-          name: selected.split(/[\\/]/).pop() || selected,
-          duration: metadata.format?.duration || 0,
-          type,
-          resolution: {
-            width: metadata.streams?.[0]?.width || 0,
-            height: metadata.streams?.[0]?.height || 0,
-          },
-        };
+        const asset = await importMediaPath(selected);
         addAsset(asset);
         return { assetId: asset.id, name: asset.name };
       }
 
       case "import_media_path": {
         const path = args.path as string;
-        const asset = await importMediaPath(path);
-        if (!asset) return { error: "Failed to import media" };
-        addAsset(asset);
-        return { assetId: asset.id, name: asset.name, duration: asset.duration };
+        try {
+          const asset = await importMediaPath(path);
+          addAsset(asset);
+          return { assetId: asset.id, name: asset.name, duration: asset.duration };
+        } catch (error) {
+          return { error: `Failed to import media: ${error}` };
+        }
       }
 
       case "generate_video_with_fal":
@@ -556,7 +509,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
       }
 
       case "save_project": {
-        const { captions, transitions } = useProjectStore.getState();
+        const { captions, transitions, masterVolume } = useProjectStore.getState();
         const state: ProjectState = {
           id: "project-1",
           name: "AI Project",
@@ -565,6 +518,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
           mediaBin,
           captions,
           transitions,
+          masterVolume,
         };
         await projectService.saveProject(state);
         return { saved: true };

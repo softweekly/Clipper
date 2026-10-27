@@ -1,4 +1,4 @@
-> Last updated: after E2E UI tests and installer packaging.
+> Last updated: sticker and template libraries, still-image export, and the typecheck gate.
 > Project: Clipper — a Filmora 15-inspired AI video editor (NLE).
 
 # Getting Started with Clipper
@@ -23,8 +23,9 @@ This guide walks you through installing Clipper, verifying that the required dep
 6. [Open Clipper](#open-clipper)
 7. [Create Your First Project](#create-your-first-project)
 8. [Import Media](#import-media)
-9. [Build and Export](#build-and-export)
-10. [Troubleshooting](#troubleshooting)
+9. [Edit Your First Timeline](#edit-your-first-timeline)
+10. [Build and Export](#build-and-export)
+11. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -180,10 +181,10 @@ The AI Director chat panel uses a local **Ollama** server by default.
    ollama serve
    ```
 
-3. Pull a model (the default in settings is `llama3`):
+3. Pull a model (the default in settings is `llama3.2`):
 
    ```bash
-   ollama pull llama3
+   ollama pull llama3.2
    ```
 
 4. Verify the server is reachable:
@@ -196,13 +197,14 @@ The AI Director chat panel uses a local **Ollama** server by default.
 
 ### OpenAI-compatible providers (optional)
 
-If you prefer to use OpenAI, Groq, OpenRouter, or any other OpenAI-compatible endpoint instead of Ollama:
+If you prefer to use OpenAI, Groq, OpenRouter, Anthropic, or any other OpenAI-compatible endpoint instead of Ollama:
 
 1. Open Clipper and click **Settings** → **AI Director Settings**.
-2. Change **AI Provider** from *Ollama (local)* to *OpenAI-compatible*.
-3. Enter the **Base URL** (e.g. `https://api.openai.com/v1`, `https://api.groq.com/openai/v1`, or your local vLLM/llama.cpp server).
-4. Enter your **API key**. It is stored in your operating system's credential manager.
-5. Enter the **Model** name (e.g. `gpt-4o-mini`, `llama-3.1-70b-versatile`).
+2. Change **AI Provider** to the desired option (OpenAI, OpenRouter, Anthropic, or Custom).
+3. Enter the **Base URL** (e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, or your local vLLM/llama.cpp server).
+4. Enter your **API key**. It is stored in your operating system's credential manager when the Rust commands are available, and otherwise persisted securely via localStorage fallback.
+5. Enter the **Model** name (e.g. `gpt-4o-mini`, `openai/gpt-4o-mini`, `claude-3-5-sonnet-20241022`, `llama3.2`).
+   - If the model is not in the dropdown, type the exact model ID and press **Enter**.
 6. Save the settings.
 
 The Director will use the selected provider for all chat and prompt-enhancement requests.
@@ -211,12 +213,12 @@ The Director will use the selected provider for all chat and prompt-enhancement 
 
 The AI Director understands the currently selected timeline clip. Click any clip in the timeline, then type commands that refer to it:
 
-- &quot;Shorten this by one second at the beginning.&quot;
-- &quot;Add a zoom here.&quot;
-- &quot;Lower the volume.&quot;
-- &quot;Make this clip fade in.&quot;
-- &quot;Speed this up to 2x.&quot;
-- &quot;Move the playhead to the middle of this clip.&quot;
+- "Shorten this by one second at the beginning."
+- "Add a zoom here."
+- "Lower the volume."
+- "Make this clip fade in."
+- "Speed this up to 2x."
+- "Move the playhead to the middle of this clip."
 
 The Director uses the selected clip as the target for adjustments like trim, volume, opacity, transform, speed, keyframes, and effects.
 
@@ -236,10 +238,10 @@ The API key is stored securely in your operating system’s credential manager.
 
 Once enabled, you can ask the AI Director things like:
 
-- &quot;Generate a 5-second clip of a sunset over the ocean.&quot;
-- &quot;Animate the selected image into a 4-second video of a car driving down a road.&quot;
-- &quot;Create an image of a futuristic city skyline for the intro.&quot;
-- &quot;Create a short intro clip for this project.&quot;
+- "Generate a 5-second clip of a sunset over the ocean."
+- "Animate the selected image into a 4-second video of a car driving down a road."
+- "Create an image of a futuristic city skyline for the intro."
+- "Create a short intro clip for this project."
 
 You can also turn any imported image into a video from the Media Bin:
 
@@ -322,18 +324,32 @@ Projects save the timeline, media references, effects, keyframes, captions, and 
 ## Import Media
 
 1. Make sure the **Media** tab is selected in the top-left panel.
-2. Click **Import** and browse for video, audio, or image files.
+2. Click **Import** and browse for video, audio, or image files, or drag files directly into the Media Bin.
 3. Imported clips appear in the **Project Media** grid.
-4. Drag a clip onto a timeline track (video clips go on video tracks; audio clips on the audio track).
+4. Click an asset to preview it in the source viewer, or drag it onto a timeline track.
 
 > Clipper imports files via native Tauri dialogs, so it receives real file paths that FFmpeg can use.
+
+---
+
+## Edit Your First Timeline
+
+1. Drag a video clip onto the **V1** track.
+2. Drag the playhead by clicking or dragging the **Time Ruler** or empty track background.
+3. Click the clip to select it.
+4. Open the **Effects** tab and click an effect preset (e.g., **Brightness**) to apply it.
+5. Adjust the effect slider that appears below the library.
+6. Split the clip at the playhead using the toolbar's split button.
+7. Add a second clip adjacent to the first, then use the **Transitions** tab to add a dissolve.
+8. Add a title with the **Titles** tab.
+9. Preview the result in the timeline viewer. Toggle **Single/Dual** viewer mode to compare source and timeline.
 
 ---
 
 ## Build and Export
 
 1. Arrange clips on the timeline.
-2. Trim, split, add effects, transitions, or captions as needed.
+2. Trim, split, add effects, transitions, titles, or captions as needed.
 3. Click the green **Export** button in the top-right corner.
 4. Choose an output path, resolution preset, codec, and bitrate.
 5. Click **Queue Export** to add the job to the background render queue.
@@ -349,9 +365,11 @@ Projects save the timeline, media references, effects, keyframes, captions, and 
 | `ffprobe failed` or import produces no metadata | FFmpeg not in `PATH` | Install FFmpeg and restart Clipper |
 | Video preview is blank | Proxy not generated or WebView2 missing | Wait for proxy generation; on Windows, install WebView2 |
 | AI Director says it cannot connect | Ollama not running | Run `ollama serve` and ensure the correct URL/model are in **Settings** |
+| AI Director 404 on model | Wrong provider/model | Open **Settings → AI Director Settings** and verify the provider, base URL, and exact model name |
 | Caption generation fails | `whisper-cli` not found | Build and add whisper.cpp to `PATH` |
 | Export fails immediately | No clips on the timeline | Add at least one clip before exporting |
 | Audio is choppy in preview | Too many overlapping video clips | Mute unused tracks or reduce preview quality in the preview header |
+| Library tabs are empty / placeholder | Outdated build | All tabs now show library content; rebuild with `npm run build` or restart the app |
 | Windows SmartScreen warning | Installer is unsigned or self-signed | If you built the installer yourself, this is expected until you purchase a code-signing certificate |
 
 ### Still stuck?

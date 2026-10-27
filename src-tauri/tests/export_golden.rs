@@ -233,6 +233,384 @@ fn export_opacity_keyframes() -> Result<(), BoxError> {
     Ok(())
 }
 
+/// A patterned source so scaling/panning is observable in the output frames.
+fn create_pattern_video(path: &Path, duration: f64) -> Result<(), BoxError> {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("testsrc2=s=320x240:d={}:r=25", duration),
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "64k",
+            "-shortest",
+            path.to_str().ok_or("invalid path")?,
+        ])
+        .status()?;
+    if !status.success() {
+        return Err("failed to create pattern video".into());
+    }
+    Ok(())
+}
+
+fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return f64::MAX;
+    }
+    let total: u64 = a
+        .iter()
+        .zip(b.iter())
+        .map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs() as u64)
+        .sum();
+    total as f64 / a.len() as f64
+}
+
+#[test]
+fn export_animates_scale_keyframes() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-e2e-zoom-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+
+    let input = temp_dir.join("pattern.mp4");
+    create_pattern_video(&input, 2.0)?;
+
+    let zoom = |time: f64, value: f32| Keyframe {
+        time,
+        value,
+        interpolation: "linear".to_string(),
+    };
+
+    let segment = RenderSegment {
+        duration: 2.0,
+        path: None,
+        offset: None,
+        filter: None,
+        layers: Some(vec![RenderLayer {
+            path: input.to_string_lossy().to_string(),
+            offset: 0.0,
+            duration: 2.0,
+            opacity: None,
+            opacity_keyframes: None,
+            volume: None,
+            volume_keyframes: None,
+            audio_filter: None,
+            speed: None,
+            transform: None,
+            transform_x_keyframes: None,
+            transform_y_keyframes: None,
+            transform_scale_x_keyframes: Some(vec![zoom(0.0, 1.0), zoom(2.0, 1.8)]),
+            transform_scale_y_keyframes: Some(vec![zoom(0.0, 1.0), zoom(2.0, 1.8)]),
+            transform_rotation_keyframes: None,
+            effect_keyframes: None,
+            blend_mode: None,
+            filter: None,
+            transition: None,
+        }]),
+        transition: None,
+    };
+
+    let output = temp_dir.join("output.mp4");
+    MediaEngine::render_timeline(
+        &[segment],
+        &output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+
+    let (_, _, first) = read_frame_rgb(&output, 0.1)?;
+    let (_, _, last) = read_frame_rgb(&output, 1.85)?;
+    let diff = mean_abs_diff(&first, &last);
+    assert!(
+        diff > 2.0,
+        "scaling keyframes should visibly zoom (mean pixel diff was {:.3})",
+        diff
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
 fn uuid() -> String {
     rand::random::<u64>().to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Still image / sticker support
+// ---------------------------------------------------------------------------
+
+/// Write a generated sticker PNG (transparent background) into `dir`.
+fn write_sticker(dir: &Path, shape: &str, color: &str, accent: &str) -> Result<std::path::PathBuf, BoxError> {
+    use app::sticker_engine::{render_png, StickerSpec};
+    let bytes = render_png(&StickerSpec {
+        shape: shape.to_string(),
+        color: color.to_string(),
+        accent: Some(accent.to_string()),
+        size: 256,
+    })?;
+    let path = dir.join(format!("{}-{}.png", shape, color.trim_start_matches('#')));
+    std::fs::write(&path, bytes)?;
+    Ok(path)
+}
+
+/// Decode a single RGB frame from a video at `time` seconds.
+fn read_frame_rgb(path: &Path, time: f64) -> Result<(u32, u32, Vec<u8>), BoxError> {
+    let output = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-ss",
+            &time.to_string(),
+            "-i",
+            path.to_str().ok_or("invalid path")?,
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into());
+    }
+    // Infer dimensions from the frame count/expected geometry is unreliable, so
+    // take them from ffprobe instead.
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+            path.to_str().ok_or("invalid path")?,
+        ])
+        .output()?;
+    let text = String::from_utf8_lossy(&probe.stdout);
+    let mut parts = text.trim().split(',');
+    let width: u32 = parts.next().ok_or("missing width")?.trim().parse()?;
+    let height: u32 = parts.next().ok_or("missing height")?.trim().parse()?;
+    Ok((width, height, output.stdout))
+}
+
+fn pixel(frame: &[u8], width: u32, x: u32, y: u32) -> (u8, u8, u8) {
+    let offset = ((y * width + x) * 3) as usize;
+    (frame[offset], frame[offset + 1], frame[offset + 2])
+}
+
+#[test]
+fn export_single_still_image_segment() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-e2e-image-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+
+    let sticker = write_sticker(&temp_dir, "star", "#ff0000", "#880000")?;
+
+    let segment = RenderSegment {
+        duration: 2.0,
+        path: None,
+        offset: None,
+        filter: None,
+        layers: Some(vec![RenderLayer {
+            path: sticker.to_string_lossy().to_string(),
+            offset: 0.0,
+            duration: 2.0,
+            opacity: None,
+            opacity_keyframes: None,
+            volume: None,
+            volume_keyframes: None,
+            audio_filter: None,
+            speed: None,
+            transform: None,
+            transform_x_keyframes: None,
+            transform_y_keyframes: None,
+            transform_scale_x_keyframes: None,
+            transform_scale_y_keyframes: None,
+            transform_rotation_keyframes: None,
+            effect_keyframes: None,
+            blend_mode: None,
+            filter: None,
+            transition: None,
+        }]),
+        transition: None,
+    };
+
+    let output = temp_dir.join("output.mp4");
+    MediaEngine::render_timeline(
+        &[segment],
+        &output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+
+    assert!(std::fs::metadata(&output)?.len() > 1000, "output should be non-empty");
+
+    // A still image must be looped for the whole segment, not a single frame.
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            output.to_str().ok_or("invalid path")?,
+        ])
+        .output()?;
+    let duration: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse()?;
+    assert!(
+        (duration - 2.0).abs() < 0.35,
+        "still image segment should last ~2s, got {}",
+        duration
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn export_video_with_transparent_png_sticker_overlay() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-e2e-sticker-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+
+    let bottom = temp_dir.join("bottom.mp4");
+    create_test_video(&bottom, 2.0, "blue")?;
+    let sticker = write_sticker(&temp_dir, "circle", "#ff0000", "#880000")?;
+
+    let layer = |path: &Path, blend: Option<&str>| RenderLayer {
+        path: path.to_string_lossy().to_string(),
+        offset: 0.0,
+        duration: 2.0,
+        opacity: None,
+        opacity_keyframes: None,
+        volume: None,
+        volume_keyframes: None,
+        audio_filter: None,
+        speed: None,
+        transform: None,
+        transform_x_keyframes: None,
+        transform_y_keyframes: None,
+        transform_scale_x_keyframes: None,
+        transform_scale_y_keyframes: None,
+        transform_rotation_keyframes: None,
+        effect_keyframes: None,
+        blend_mode: blend.map(|b| b.to_string()),
+        filter: None,
+        transition: None,
+    };
+
+    let segment = RenderSegment {
+        duration: 2.0,
+        path: None,
+        offset: None,
+        filter: None,
+        layers: Some(vec![layer(&bottom, None), layer(&sticker, None)]),
+        transition: None,
+    };
+
+    let output = temp_dir.join("output.mp4");
+    MediaEngine::render_timeline(
+        &[segment],
+        &output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+
+    let (width, height, frame) = read_frame_rgb(&output, 1.0)?;
+    assert_eq!((width, height), (320, 240));
+
+    // The sticker is scaled to 240x240 and centred, so the centre pixel is the
+    // sticker fill (red channel dominant) ...
+    let (cr, cg, cb) = pixel(&frame, width, width / 2, height / 2);
+    assert!(
+        i16::from(cr) > i16::from(cb) + 40 && i16::from(cr) > i16::from(cg) + 40,
+        "centre should show the red sticker, got ({}, {}, {})",
+        cr,
+        cg,
+        cb
+    );
+
+    // ... while a point inside the sticker's bounding box but outside the circle
+    // stays transparent, letting the blue video show through.
+    let (tr, _tg, tb) = pixel(&frame, width, 46, 14);
+    assert!(
+        i16::from(tb) > i16::from(tr) + 25,
+        "sticker transparency was lost: expected blue video, got ({}, {}, {})",
+        tr,
+        _tg,
+        tb
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn export_still_image_with_transition_to_video() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-e2e-imgxfade-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+
+    let video = temp_dir.join("clip.mp4");
+    create_test_video(&video, 2.0, "green")?;
+    let sticker = write_sticker(&temp_dir, "star", "#ffd23f", "#8a6b00")?;
+
+    let segment = RenderSegment {
+        duration: 1.0,
+        path: None,
+        offset: None,
+        filter: None,
+        layers: None,
+        transition: Some(TransitionSegment {
+            from_path: sticker.to_string_lossy().to_string(),
+            from_offset: 0.0,
+            to_path: video.to_string_lossy().to_string(),
+            to_offset: 0.5,
+            transition_type: "dissolve".to_string(),
+        }),
+    };
+
+    let output = temp_dir.join("output.mp4");
+    MediaEngine::render_timeline(
+        &[segment],
+        &output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+
+    assert!(std::fs::metadata(&output)?.len() > 1000, "output should be non-empty");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
 }

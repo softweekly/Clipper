@@ -20,12 +20,24 @@ This document outlines the testing strategy and verification procedures for **Cl
   ./Clipper/scripts/smoke_test.sh
   ```
 
+### 1b. Type Checking
+
+**Goal:** Catch type drift between the React components, the Zustand stores, and the Tauri bridge types.
+
+- **Tool:** `tsc --noEmit` using the project `tsconfig.json`.
+- **How to run:**
+
+  ```bash
+  npm run typecheck
+  ```
+
 ### 2. Frontend Unit Tests
 
 **Goal:** Ensure the mathematical and structural integrity of the project state.
 
 - **Tool**: Jest + ts-jest + jsdom
 - **What it checks**:
+  - **Library actions**: Sticker/template placement, overlay track selection, entrance keyframes, and template catalog integrity (`tests/libraryActions.test.ts`).
   - **Timeline Math**: Verifies that adding/moving/trimming clips updates the project duration correctly.
   - **Split Logic**: Verifies that splitting a clip at the playhead creates two clips with correct durations and offsets.
   - **Boundary Checks**: Ensures clips cannot have negative start times or zero duration.
@@ -62,7 +74,9 @@ This document outlines the testing strategy and verification procedures for **Cl
 - **What it checks**:
   - **Structured function calling**: AI Director responses conform to a JSON schema with `thought`, `response`, and `tool_calls`.
   - **Error Recovery**: Verifies that the system handles "missing asset" or "invalid path" errors gracefully without crashing.
-  - **Provider switching**: Settings save and load Ollama vs OpenAI-compatible provider configurations, including base URL, model, and secure API-key storage.
+  - **Provider switching**: Settings save and load Ollama vs OpenAI-compatible provider configurations, including base URL, model, and secure API-key storage. The UI gracefully handles missing Rust storage commands by falling back to localStorage.
+  - **Custom model IDs**: The model search dropdown accepts arbitrary model IDs via Enter key or a "Use custom model ID" option.
+  - **Backend sync**: `AiSettings` changes in the frontend are pushed to the Rust backend via `setAiProviderConfig`.
   - **Selected-clip awareness**: `selectedClipId` is included in the project context so the AI Director can resolve "this clip" / "here" requests into `adjust_selected_clip` tool calls.
   - **Adjust clip parsing**: `parseDirectorResponse` correctly parses `adjust_selected_clip` and `add_keyframe` tool calls.
   - **MCP Bridge**: Confirms that `mcp_invoke_tool` routes `add_asset`, `add_clip`, and `export_video` correctly.
@@ -96,6 +110,22 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Cost confirmation | Manual | Before any fal generation, a confirmation dialog warns that credits will be consumed |
 | Progress events | Manual | While generation is running, status messages (Queued, Status, Downloading) appear in the AI Director chat |
 
+### 5b. Sticker Engine & Still-Image Export Tests
+
+**Goal:** Verify that sticker assets are generated correctly and that still images (with alpha) survive the export pipeline.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Shape catalog renders | `cargo test --lib sticker_engine` | Every supported shape rasterises to a 64×64 PNG that decodes |
+| Transparency | `cargo test --lib sticker_engine` | Corner pixels are fully transparent, centre pixels fully opaque |
+| Unknown shape rejected | `cargo test --lib sticker_engine` | Error lists the supported shape names |
+| Deterministic file names | `cargo test --lib sticker_engine` | Same spec → same cached PNG name; sizes clamp to 64–2048 |
+| Catalog on disk | `cargo test --lib sticker_engine` | `list()` writes all built-in stickers and reports their paths |
+| Still image segment export | `cargo test --test export_golden` | A PNG renders to a ~full-length MP4 (looped, not a single frame) |
+| Sticker overlay export | `cargo test --test export_golden` | Centre pixel shows the sticker colour, transparent corners show the video beneath |
+| Still → video transition | `cargo test --test export_golden` | `xfade` between a PNG and a video succeeds (frame-rate/timebase normalised) |
+| Animated scale export | `cargo test --test export_golden` | Scale keyframes produce visually different first/last frames |
+
 ### 6. End-to-End (E2E) Engine Tests
 
 **Goal:** Validate the complete import-to-export pipeline using real FFmpeg invocations and synthetic test media.
@@ -103,6 +133,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 - **Tool**: Rust integration tests in `src-tauri/tests/export_golden.rs`
 - **What it checks**:
   - **Transition export**: Two synthetic videos are rendered with a dissolve transition via `MediaEngine::render_timeline`.
+  - **Multi-track compositing**: Overlapping layers are composited and verified by reading back decoded frames (this caught a bug where only the bottom layer was rendered).
   - **Multi-track compositing**: Two synthetic videos are composited as layers with opacity, and the output is verified to exist and be non-empty.
 - **How to run**:
 
@@ -141,6 +172,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Volume keyframes state | `npm test -- tests/projectStore.test.ts` | `setClipKeyframe` / `removeClipKeyframe` add and remove volume automation points |
 | Fade presets | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("fadeIn")` creates 0 → volume keyframes |
 | Normalize filter | `npm test -- tests/projectStore.test.ts` | `applyClipAudioPreset("normalize")` adds an `audio-normalize` effect to the clip |
+| Audio Library UI | Playwright E2E | Audio Library tab renders tool categories and disabled state when no clip is selected |
 
 ### 10. Export Presets Tests
 
@@ -170,7 +202,19 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Track state updates | `npm test -- tests/projectStore.test.ts` | `setTrackLocked`, `setTrackVisible`, `setTrackMuted`, `setTrackSolo` update the matching track flags |
 | Defaults on load | `npm test -- tests/projectStore.test.ts` | `loadProject` applies default `visible/locked/muted/solo` to tracks that lack them |
 
-### 13. E2E UI Tests (Playwright)
+### 13. Library Panel Tests
+
+**Goal:** Verify the new library-style left panels render and apply items correctly.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Effects Library renders | Playwright E2E | Clicking the **Effects** tab shows categorized effect buttons |
+| Filters Library applies presets | Manual / E2E | Selecting a clip and clicking a filter preset updates the clip's effects |
+| Transitions Library adds transitions | Manual / E2E | Selecting the left clip of an adjacent pair and picking a transition creates it |
+| Titles Library adds text clips | Manual / E2E | Choosing a title template prompts for text and adds a text clip at the playhead |
+| Text clip preview | Manual | Text overlay renders in the timeline viewer with correct style and position |
+
+### 14. E2E UI Tests (Playwright)
 
 **Goal:** Exercise the full React UI in a real browser with mocked Tauri APIs.
 
@@ -178,11 +222,17 @@ This document outlines the testing strategy and verification procedures for **Cl
 - **Mode**: Mock Tauri driver — the Vite dev server aliases `@tauri-apps/api/core`, `@tauri-apps/api/event`, and `@tauri-apps/plugin-dialog` to mock implementations so the app can run without the Rust backend.
 - **Tauri driver mode**: Set `TAURI_DRIVER_URL` and run the `tauri-driver` project for full native app automation.
 - **What it checks**:
-  - App launches and renders main regions (media bin, timeline, tracks, ruler).
+  - App launches and renders main regions (media bin, timeline, tracks, ruler, dual viewer).
   - Media import adds an asset to the media bin.
+  - Drag-and-drop from the media bin to the timeline creates a clip.
+  - Source preview exposes playable controls for a selected video.
   - Track lock/solo/visible buttons toggle their visual states.
-  - Clicking the timeline ruler updates the playhead.
+  - Clicking or dragging the timeline ruler updates the playhead.
+  - Timeline zoom, snap, and grid toggles work.
+  - AI settings provider picker, searchable model dropdown, and custom model ID with Enter key work.
   - Export button opens the export dialog after a clip is added to the timeline.
+  - Stickers library lists built-in shapes, colour swatches select, and clicking a sticker places a clip on the overlay track.
+  - Templates library applies a multi-layer template, creating one clip per layer on the overlay track.
 - **How to run**:
 
   ```bash
@@ -193,7 +243,7 @@ This document outlines the testing strategy and verification procedures for **Cl
   npm run e2e:tauri     # when running against tauri-driver
   ```
 
-### 14. End-to-End (E2E) Manual Verification
+### 15. End-to-End (E2E) Manual Verification
 
 **Goal:** Validate the complete user journey from import to export.
 
@@ -206,7 +256,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **3** | Drag clip near another clip boundary or playhead | Clip snaps and a green indicator line appears |
 | **4** | Trim clip edge near a snap target | Edge snaps to the target time |
 | **5** | Trim clip edge or click Split | Clip width changes; project duration updates |
-| **6** | Move playhead | `VideoPreview` seeks to the correct frame |
+| **6** | Move playhead by dragging the ruler | `VideoPreview` seeks smoothly to the dragged time |
 | **7** | Change clip speed in EffectsPanel | Video/audio playback rate changes; export duration stays the same while source time is stretched/compressed |
 | **8** | Prompt AI Director | AI executes a tool (e.g., `add_clip`) and project updates |
 | **9** | Select a clip and ask the AI Director to 'shorten this by one second at the beginning' | The selected clip is trimmed from the start by 1 second |
@@ -223,6 +273,9 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **20** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
 | **21** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
 | **22** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
+| **22b** | Click a built-in sticker with a colour selected | A transparent PNG sticker is placed above the video at the playhead; it previews and exports with alpha |
+| **22c** | Import a PNG sticker, then click it | The image is copied into the sticker library and placed on the timeline |
+| **22d** | Apply the "Name Strap" template | Two text clips appear at the playhead with staggered starts and a slide-up/fade entrance |
 | **23** | Save a custom export preset | Preset appears in the preset grid and persists across sessions |
 | **24** | Lock a track | Lock icon highlights; clips on that track cannot be moved, trimmed, split, or deleted |
 | **25** | Mute / solo a track | Audio mixer honors mute/solo state; soloing one track mutes all non-soloed audio tracks |
@@ -232,6 +285,8 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **29** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
 | **30** | Continue editing while rendering | UI stays responsive and queue shows live progress |
 | **31** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **32** | Switch AI provider in Settings | Provider, base URL, model, and API key persist and the Director connects to the new provider |
+| **33** | Use a custom model ID | Typing an arbitrary model ID and pressing Enter stores it and uses it for chat |
 
 ## 🛠️ Troubleshooting Common Failures
 
@@ -242,3 +297,6 @@ This document outlines the testing strategy and verification procedures for **Cl
 | `Whisper binary not found` | `whisper-cli` not in PATH | Install whisper.cpp CLI and add it to PATH, or copy it to the Clipper cache dir. |
 | `Tauri panic` | Port conflict | Ensure no other process is using the Tauri dev port. |
 | `Clip not found` | State mismatch | Restart the app to reset the `ProjectManager` state. |
+| `AI settings save does nothing` | Rust storage commands missing | Fixed — the UI now saves to localStorage and syncs to the backend when available. |
+| `Ollama 404 on custom model` | Provider routing mismatch | Fixed — non-Ollama providers use the OpenAI-compatible client; verify base URL and model. |
+| `Library tabs are empty` | Placeholder panels replaced | All tabs now show library content; some are UI-only placeholders pending asset wiring. |

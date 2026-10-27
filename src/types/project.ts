@@ -10,6 +10,7 @@ export interface ProjectState {
   mediaBin: MediaAsset[];
   captions: Caption[];
   transitions: Transition[];
+  masterVolume: number; // 0.0 - 1.0
 }
 
 export interface Timeline {
@@ -25,6 +26,7 @@ export interface Track {
   visible?: boolean;
   muted?: boolean;
   solo?: boolean;
+  volume: number; // 0.0 - 1.0
 }
 
 export interface Clip {
@@ -99,7 +101,7 @@ export interface MediaAsset {
   path: string;
   name: string;
   duration: number;
-  type: "video" | "audio" | "image";
+  type: "video" | "audio" | "image" | "text";
   resolution?: { width: number; height: number };
   transcript?: TranscriptionSegment[];
   proxyPath?: string;

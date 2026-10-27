@@ -2,6 +2,8 @@ import React, { useMemo } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { Wand2, Trash2, Clock, AlertCircle } from "lucide-react";
 import type { Transition } from "../types/project";
+import { LibraryPanel, type LibraryItem } from "./LibraryPanel";
+import { TRANSITION_CATALOG, TRANSITION_CATEGORIES } from "../lib/transitionsCatalog";
 
 const TRANSITION_TYPES: { value: Transition["type"]; label: string }[] = [
   { value: "dissolve", label: "Dissolve" },
@@ -28,8 +30,15 @@ const TRANSITION_TYPES: { value: Transition["type"]; label: string }[] = [
 ];
 
 export const TransitionsPanel: React.FC = () => {
-  const { timeline, mediaBin, transitions, updateTransition, removeTransition } =
-    useProjectStore();
+  const {
+    timeline,
+    mediaBin,
+    transitions,
+    updateTransition,
+    removeTransition,
+    addTransition,
+    playheadPosition,
+  } = useProjectStore();
 
   const enriched = useMemo(() => {
     return transitions
@@ -59,6 +68,46 @@ export const TransitionsPanel: React.FC = () => {
       .sort((a, b) => a.startTime - b.startTime);
   }, [timeline.tracks, mediaBin, transitions]);
 
+  const transitionCategories = TRANSITION_CATEGORIES.map((category) => ({
+    id: category,
+    label: category,
+    items: TRANSITION_CATALOG.filter((t) => t.category === category).map((t) => ({
+      id: t.value,
+      label: t.label,
+      description: `Apply a ${t.label.toLowerCase()} transition`,
+    })),
+  }));
+
+  const ADJACENT_EPSILON = 0.001;
+  const findAdjacentPair = () => {
+    for (const track of timeline.tracks) {
+      if (track.type !== "video") continue;
+      const sorted = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const from = sorted[i];
+        const to = sorted[i + 1];
+        const boundary = from.startTime + from.duration;
+        if (Math.abs(to.startTime - boundary) <= ADJACENT_EPSILON && Math.abs(playheadPosition - boundary) <= 0.5) {
+          return { trackId: track.id, fromClipId: from.id, toClipId: to.id, fromDuration: from.duration, toDuration: to.duration };
+        }
+      }
+    }
+    return null;
+  };
+
+  const handleLibraryClick = (item: LibraryItem) => {
+    const pair = findAdjacentPair();
+    if (!pair) return;
+    const maxDuration = Math.min(pair.fromDuration, pair.toDuration) / 2;
+    addTransition({
+      trackId: pair.trackId,
+      fromClipId: pair.fromClipId,
+      toClipId: pair.toClipId,
+      type: item.id as Transition["type"],
+      duration: maxDuration > 0.1 && Number.isFinite(maxDuration) ? Math.min(maxDuration, 1) : 0.5,
+    });
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
       <div className="p-3 border-b border-[#222]">
@@ -73,16 +122,27 @@ export const TransitionsPanel: React.FC = () => {
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {enriched.length === 0 ? (
-          <div className="text-center p-6 text-[#555]">
-            <Wand2 size={24} className="mx-auto mb-2 opacity-50" />
-            <p className="text-[11px]">No transitions yet.</p>
-            <p className="text-[10px] mt-1">
-              Add one from the timeline.
-            </p>
-          </div>
-        ) : (
-          enriched.map(({ transition, fromName, toName, startTime, maxDuration, isValid }) => (
+        <LibraryPanel
+          title="Transition Presets"
+          categories={transitionCategories}
+          onItemClick={handleLibraryClick}
+          emptyMessage="No transition presets available."
+          footer={
+            <div className="text-[10px] text-[#666]">
+              Move the playhead to the boundary of two adjacent clips, then pick a preset.
+            </div>
+          }
+        />
+
+        <div className="border-t border-[#222] pt-2">
+          <h3 className="text-[11px] font-semibold text-[#aaa] mb-2">Active Transitions</h3>
+          {enriched.length === 0 ? (
+            <div className="text-center p-4 text-[#555]">
+              <Wand2 size={20} className="mx-auto mb-1 opacity-50" />
+              <p className="text-[10px]">No active transitions.</p>
+            </div>
+          ) : (
+            enriched.map(({ transition, fromName, toName, startTime, maxDuration, isValid }) => (
             <div
               key={transition.id}
               className={`bg-[#1a1a1a] border rounded p-3 space-y-3 ${
@@ -163,6 +223,7 @@ export const TransitionsPanel: React.FC = () => {
           ))
         )}
       </div>
+    </div>
     </div>
   );
 };

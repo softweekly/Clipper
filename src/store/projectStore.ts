@@ -24,9 +24,11 @@ interface ProjectStore extends ProjectState {
   loadProject: (state: ProjectState) => void;
   updateClipEffects: (clipId: string, effect: Effect) => void;
   updateClipOpacity: (clipId: string, opacity: number) => void;
-  updateClipTransform: (clipId: string, transform: Transform) => void;
+  updateClipTransform: (clipId: string, transform: Partial<Transform>) => void;
   updateClipVolume: (clipId: string, volume: number) => void;
   updateClipSpeed: (clipId: string, speed: number) => void;
+  updateTrackVolume: (trackId: string, volume: number) => void;
+  updateMasterVolume: (volume: number) => void;
   setClipKeyframe: (clipId: string, property: string, keyframe: Keyframe) => void;
   removeClipKeyframe: (clipId: string, property: string, time: number) => void;
   applyClipAudioPreset: (clipId: string, preset: "fadeIn" | "fadeOut" | "normalize") => void;
@@ -34,8 +36,7 @@ interface ProjectStore extends ProjectState {
   addTransition: (transition: Omit<Transition, "id">) => void;
   updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
   removeTransition: (id: string) => void;
-  // Selection
-  selectedClipIds: string[];
+  resetProject: () => void;
   selectClip: (clipId: string, additive?: boolean, rangeAnchor?: string | null) => void;
   clearSelection: () => void;
   groupSelected: () => void;
@@ -49,6 +50,7 @@ interface ProjectStore extends ProjectState {
   canUndo: boolean;
   canRedo: boolean;
   playheadPosition: number;
+  selectedClipIds: string[];
   // Internal history state
   _history: HistoryEntry[];
   _historyIndex: number;
@@ -84,16 +86,17 @@ const initialProjectState: ProjectState = {
   resolution: { width: 1920, height: 1080, fps: 30 },
   timeline: {
     tracks: [
-      { id: "v1", type: "video", clips: [], visible: true, locked: false, muted: false, solo: false },
-      { id: "v2", type: "video", clips: [], visible: true, locked: false, muted: false, solo: false },
-      { id: "a1", type: "audio", clips: [], visible: true, locked: false, muted: false, solo: false },
-      { id: "c1", type: "caption", clips: [], visible: true, locked: false, muted: false, solo: false },
+      { id: "v1", type: "video", clips: [], visible: true, locked: false, muted: false, solo: false, volume: 1 },
+      { id: "v2", type: "video", clips: [], visible: true, locked: false, muted: false, solo: false, volume: 1 },
+      { id: "a1", type: "audio", clips: [], visible: true, locked: false, muted: false, solo: false, volume: 1 },
+      { id: "c1", type: "caption", clips: [], visible: true, locked: false, muted: false, solo: false, volume: 1 },
     ],
     duration: 0,
   },
   mediaBin: [],
   captions: [],
   transitions: [],
+  masterVolume: 1,
 };
 
 function pushHistory(
@@ -130,6 +133,12 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     const next = { ...state, name };
     return { ...next, ...pushHistory(state, next) };
   }),
+
+  resetProject: () =>
+    set((state) => {
+      const next = { ...initialProjectState, id: Math.random().toString(36).slice(2, 9) };
+      return { ...next, ...pushHistory(state, next) };
+    }),
 
   addAsset: (asset) =>
     set((state) => {
@@ -391,6 +400,21 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateTrackVolume: (trackId, volume) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) =>
+        track.id === trackId ? { ...track, volume: Math.max(0, Math.min(1, volume)) } : track,
+      );
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateMasterVolume: (volume) =>
+    set((state) => {
+      const next = { ...state, masterVolume: Math.max(0, Math.min(1, volume)) };
       return { ...next, ...pushHistory(state, next) };
     }),
 

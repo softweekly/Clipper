@@ -1,21 +1,29 @@
 import type React from "react";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useProjectStore } from "../store/projectStore";
 import type { Transition } from "../types/project";
 import { TrackHeader } from "./TrackHeader";
-import { TimelineToolbar } from "./TimelineToolbar";
 import { ClipFilmstrip } from "./ClipFilmstrip";
 import { AudioWaveform } from "./AudioWaveform";
 import { Wand2, Plus } from "lucide-react";
+import { fileSrc } from "../utils/fileSrc";
+import { DEFAULT_IMAGE_DURATION } from "../lib/timelinePlacement";
+import { clearDraggedAssetId, getDraggedAssetId } from "../utils/mediaDrag";
 
 interface FilmoraTimelineProps {
   onClipSelect: (clipId: string) => void;
   onPlayheadDrag?: (time: number) => void;
+  snapEnabled?: boolean;
+  gridEnabled?: boolean;
+  zoom?: number;
 }
 
 export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   onClipSelect,
   onPlayheadDrag,
+  snapEnabled = true,
+  gridEnabled = true,
+  zoom = 1,
 }) => {
   const {
     timeline,
@@ -33,10 +41,12 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     clearSelection,
   } = useProjectStore();
 
-  const PIXELS_PER_SECOND = 40;
+  const BASE_PIXELS_PER_SECOND = 40;
+  const PIXELS_PER_SECOND = BASE_PIXELS_PER_SECOND * zoom;
   const TRACK_HEADER_WIDTH = 72;
 
   const trackAreaRef = useRef<HTMLDivElement>(null);
+  const trackRowsRef = useRef<HTMLDivElement>(null);
   const [draggingClip, setDraggingClip] = useState<{
     id: string;
     type: "move" | "trim-start" | "trim-end";
@@ -46,7 +56,34 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   } | null>(null);
   const [lastSelectedClipId, setLastSelectedClipId] = useState<string | null>(null);
 
+  const [draggingPlayhead, setDraggingPlayhead] = useState(false);
   const [snapLine, setSnapLine] = useState<number | null>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
+
+  const handlePlayheadMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggingPlayhead(true);
+  };
+
+  const setPlayheadFromClientX = (clientX: number) => {
+    const ref = rulerRef.current ?? trackAreaRef.current;
+    if (!ref) return;
+    const rect = ref.getBoundingClientRect();
+    const isRuler = ref === rulerRef.current;
+    const offset = isRuler ? TRACK_HEADER_WIDTH : 0;
+    const scrollLeft = !isRuler && "scrollLeft" in ref ? (ref as HTMLDivElement).scrollLeft : 0;
+    const x = clientX - rect.left - offset + scrollLeft;
+    const time = Math.max(0, x / PIXELS_PER_SECOND);
+    setPlayheadPosition(time);
+    onPlayheadDrag?.(time);
+  };
+
+  const handleRulerMouseDown = (e: React.MouseEvent) => {
+    if (draggingClip) return;
+    handlePlayheadMouseDown(e);
+    setPlayheadFromClientX(e.clientX);
+  };
 
   const duration = Math.max(timeline.duration, 120);
 
@@ -65,6 +102,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   };
 
   const snapTime = (time: number, excludeClipId?: string): { time: number; line: number | null } => {
+    if (!snapEnabled) {
+      return { time: Math.max(0, time), line: null };
+    }
     const targets = collectSnapTargets(excludeClipId);
     let bestDelta = Infinity;
     let snapTarget: number | null = null;
@@ -90,14 +130,11 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     onPlayheadDrag?.(time);
   };
 
-  const handleTrackAreaClick = (e: React.MouseEvent) => {
-    if (!trackAreaRef.current || draggingClip) return;
-    const rect = trackAreaRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const time = Math.max(0, x / PIXELS_PER_SECOND);
-    setPlayheadPosition(time);
-    onPlayheadDrag?.(time);
+  const handleTrackAreaMouseDown = (e: React.MouseEvent) => {
+    if (draggingClip) return;
     clearSelection();
+    handlePlayheadMouseDown(e);
+    setPlayheadFromClientX(e.clientX);
   };
 
   const findTrackForClip = (clipId: string) =>
@@ -132,6 +169,10 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    if (draggingPlayhead) {
+      setPlayheadFromClientX(e.clientX);
+      return;
+    }
     if (!draggingClip || isTrackLocked(draggingClip.id)) return;
 
     const deltaX = e.clientX - draggingClip.initialX;
@@ -168,29 +209,38 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
 
   const handleMouseUp = () => {
     setDraggingClip(null);
+    setDraggingPlayhead(false);
     setSnapLine(null);
   };
 
-  const handleDrop = (e: React.DragEvent, trackId: string) => {
-    e.preventDefault();
-    const targetTrack = timeline.tracks.find((t) => t.id === trackId);
-    if (targetTrack?.locked) return;
-
-    const assetId = e.dataTransfer.getData("assetId");
-    if (!assetId || !trackAreaRef.current) return;
+  const addAssetToTrack = (assetId: string, trackId: string, clientX: number) => {
+    const targetTrack = timeline.tracks.find((track) => track.id === trackId);
+    if (!targetTrack || targetTrack.locked) {
+      clearDraggedAssetId();
+      return;
+    }
 
     const asset = mediaBin.find((a) => a.id === assetId);
-    if (!asset) return;
+    if (!asset || !trackAreaRef.current) {
+      clearDraggedAssetId();
+      return;
+    }
 
     const rect = trackAreaRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
+    const x = clientX - rect.left + trackAreaRef.current.scrollLeft;
     const rawStartTime = Math.max(0, x / PIXELS_PER_SECOND);
     const { time: startTime } = snapTime(rawStartTime);
 
     addClipToTrack(trackId, {
       assetId: asset.id,
       startTime,
-      duration: asset.duration,
+      // Still images report no duration from ffprobe; give them an editable default.
+      duration:
+        asset.duration > 0
+          ? asset.duration
+          : asset.type === "image" || asset.type === "text"
+            ? DEFAULT_IMAGE_DURATION
+            : 5,
       offset: 0,
       layer: 0,
       effects: [],
@@ -200,7 +250,50 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
       keyframes: {},
     });
+    clearDraggedAssetId();
   };
+
+  useEffect(() => {
+    const handlePointerUp = (event: PointerEvent) => {
+      const assetId = getDraggedAssetId();
+      const bounds = trackRowsRef.current?.getBoundingClientRect();
+      if (!assetId || !bounds) {
+        clearDraggedAssetId();
+        return;
+      }
+
+      if (
+        event.clientX < bounds.left ||
+        event.clientX > bounds.right ||
+        event.clientY < bounds.top ||
+        event.clientY > bounds.bottom
+      ) {
+        clearDraggedAssetId();
+        return;
+      }
+
+      const trackAreaScrollTop = trackAreaRef.current?.scrollTop ?? 0;
+      const y = event.clientY - bounds.top + trackAreaScrollTop;
+      let top = 0;
+      for (const track of timeline.tracks) {
+        const height = track.type === "audio" ? 60 : 72;
+        if (y >= top && y < top + height) {
+          addAssetToTrack(assetId, track.id, event.clientX);
+          return;
+        }
+        top += height;
+      }
+      clearDraggedAssetId();
+    };
+
+    const handlePointerCancel = () => clearDraggedAssetId();
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    return () => {
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+    };
+  }, [timeline.tracks, mediaBin, playheadPosition, addClipToTrack]);
 
   const TRANSITION_TYPES: Transition["type"][] = [
     "dissolve",
@@ -275,13 +368,13 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
     >
-      <TimelineToolbar />
-
       {/* Ruler */}
       <div
+        ref={rulerRef}
         data-testid="timeline-ruler"
-        className="relative h-7 border-b border-[#2a2a2a] bg-[#121212] cursor-crosshair overflow-hidden"
+        className="relative h-7 border-b border-[#2a2a2a] bg-[#121212] cursor-ew-resize overflow-hidden"
         onClick={handleRulerClick}
+        onMouseDown={handleRulerMouseDown}
       >
         <div className={`absolute top-0 left-0 h-full w-[${TRACK_HEADER_WIDTH}px]`} />
         <div
@@ -310,7 +403,11 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       </div>
 
       {/* Tracks + Headers */}
-      <div className="flex-1 flex overflow-hidden">
+      <div
+        ref={trackRowsRef}
+        data-testid="timeline-tracks-container"
+        className="flex-1 flex overflow-hidden"
+      >
         {/* Track headers */}
         <div className="flex-shrink-0 w-[72px] bg-[#121212] border-r border-[#2a2a2a]">
           {timeline.tracks.map((track) => (
@@ -328,21 +425,46 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
           data-testid="tracks-area"
           ref={trackAreaRef}
           className="flex-1 overflow-auto relative bg-[#0d0d0d]"
-          onDragOver={(e) => e.preventDefault()}
-          onClick={handleTrackAreaClick}
+          onMouseDown={handleTrackAreaMouseDown}
+          onDragOver={(event) => {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            const assetId = event.dataTransfer.getData("assetId") || getDraggedAssetId();
+            if (!assetId || !trackAreaRef.current || !trackRowsRef.current) return;
+
+            const trackBounds = trackRowsRef.current.getBoundingClientRect();
+            const trackAreaScrollTop = trackAreaRef.current.scrollTop ?? 0;
+            const y = event.clientY - trackBounds.top + trackAreaScrollTop;
+
+            let top = 0;
+            for (const track of timeline.tracks) {
+              const height = track.type === "audio" ? 60 : 72;
+              if (y >= top && y < top + height) {
+                addAssetToTrack(assetId, track.id, event.clientX);
+                return;
+              }
+              top += height;
+            }
+            clearDraggedAssetId();
+          }}
         >
           <div
             className="relative min-w-full"
             style={{ width: trackAreaWidth }}
           >
             {/* Background grid lines */}
-            {Array.from({ length: Math.ceil(duration / 5) + 1 }).map((_, i) => (
-              <div
-                key={`grid-${i}`}
-                className="absolute top-0 bottom-0 border-l border-[#1e1e1e] pointer-events-none"
-                style={{ left: i * 5 * PIXELS_PER_SECOND }}
-              />
-            ))}
+            {gridEnabled
+              ? Array.from({ length: Math.ceil(duration / 5) + 1 }).map((_, i) => (
+                  <div
+                    key={`grid-${i}`}
+                    className="absolute top-0 bottom-0 border-l border-[#1e1e1e] pointer-events-none"
+                    style={{ left: i * 5 * PIXELS_PER_SECOND }}
+                  />
+                ))
+              : null}
 
             {/* Magnetic snap indicator */}
             {snapLine !== null && (
@@ -357,9 +479,8 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
             {timeline.tracks.map((track) => (
               <div
                 key={track.id}
+                data-testid={`timeline-track-${track.id}-dropzone`}
                 className={`relative border-b border-[#222] ${track.type === "audio" ? "h-[60px]" : "h-[72px]"}`}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => handleDrop(e, track.id)}
               >
                 {track.clips.map((clip) => {
                   const asset = mediaBin.find((a) => a.id === clip.assetId);
@@ -376,6 +497,7 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                   return (
                     <div
                       key={clip.id}
+                      data-testid="timeline-clip"
                       onMouseDown={(e) =>
                         handleClipMouseDown(e, clip.id, clip.startTime, clip.duration)
                       }
@@ -415,6 +537,12 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                           path={asset.path}
                           duration={clip.duration}
                           width={clipWidth}
+                        />
+                      ) : asset?.path && asset.type === "image" ? (
+                        <img
+                          src={fileSrc(asset.path)}
+                          alt=""
+                          className="absolute inset-0 w-full h-full object-cover opacity-60 pointer-events-none"
                         />
                       ) : (
                         <div className="absolute inset-0 flex opacity-40 pointer-events-none">
@@ -508,4 +636,3 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     </div>
   );
 };
-

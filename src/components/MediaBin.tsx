@@ -1,135 +1,36 @@
 import type React from "react";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { type MediaAsset } from "../types/project";
 import { api } from "../services/api";
+import {
+  assetTypeFromName,
+  createMediaAsset,
+  type RawMediaMetadata,
+} from "../services/mediaImport";
 import { getThumbnail } from "../services/thumbnails";
-import { useProjectStore } from "../store/projectStore";
+import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Subtitles, Zap, User } from "lucide-react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { clearDraggedAssetId, setDraggedAssetId } from "../utils/mediaDrag";
+import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Type } from "lucide-react";
 
-interface MediaMetadata {
-  format?: { duration?: number };
-  streams?: { width?: number; height?: number }[];
-}
-
-interface MediaBinProps {
+export interface MediaBinProps {
   onImport?: (assets: MediaAsset[]) => void;
-  falEnabled?: boolean;
-  falImageToVideoModel?: string;
-  falDefaultDuration?: number;
-  falEnhancePrompt?: boolean;
-  onGenerateVideoFromImage?: (asset: MediaAsset) => void;
+  onSelectAsset?: (assetId: string) => void;
+  /** Opens the screen-recording panel from the "Rec" button. */
+  onOpenRecord?: () => void;
 }
 
 export const MediaBin: React.FC<MediaBinProps> = ({
   onImport,
-  falEnabled,
-  falImageToVideoModel,
-  falDefaultDuration,
-  falEnhancePrompt,
-  onGenerateVideoFromImage,
+  onSelectAsset,
+  onOpenRecord,
 }) => {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
-  const [processingFor, setProcessingFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const updateAsset = useProjectStore((s) => s.updateAsset);
-  const addCaptions = useProjectStore((s) => s.addCaptions);
-
-  const handleGenerateCaptions = async (asset: MediaAsset) => {
-    if (!asset.path || asset.type !== "video") return;
-    setProcessingFor(asset.id);
-    try {
-      const segments = await api.generateCaptions(asset.path);
-      addCaptions(segments);
-    } catch (e) {
-      console.error("Caption generation failed", e);
-      alert("Caption generation failed. Make sure a Whisper CLI binary is available.");
-    } finally {
-      setProcessingFor(null);
-    }
-  };
-
-  const handleGenerateProxy = async (asset: MediaAsset) => {
-    if (!asset.path) return;
-    setProcessingFor(asset.id);
-    try {
-      const proxyPath = asset.path.replace(/\.([^.]+)$/, "_proxy.$1");
-      await api.generateProxy(asset.path, proxyPath, 540);
-      updateAsset(asset.id, { proxyPath });
-      setAssets((prev) =>
-        prev.map((a) => (a.id === asset.id ? { ...a, proxyPath } : a)),
-      );
-      alert(`Proxy created: ${proxyPath}`);
-    } catch (e) {
-      console.error("Proxy generation failed", e);
-    } finally {
-      setProcessingFor(null);
-    }
-  };
-
-  const handleRemoveBackground = async (asset: MediaAsset) => {
-    if (!asset.path || asset.type !== "video") return;
-    setProcessingFor(asset.id);
-    try {
-      const outputPath = asset.path.replace(/\.([^.]+)$/, "_nogreen.webm");
-      await api.removeBackground(asset.path, outputPath);
-      alert(`Background removed: ${outputPath}`);
-    } catch (e) {
-      console.error("Background removal failed", e);
-    } finally {
-      setProcessingFor(null);
-    }
-  };
-
-  const handleGenerateVideoFromImage = async (asset: MediaAsset) => {
-    if (!asset.path || asset.type !== "image") return;
-    if (!falEnabled) {
-      alert("Enable fal.ai generation in AI Director Settings first.");
-      return;
-    }
-    const prompt = window.prompt(
-      "Describe how the image should animate into a video:",
-      "Cinematic motion, gentle camera movement",
-    );
-    if (!prompt) return;
-
-    setProcessingFor(asset.id);
-    try {
-      const outputPath = await api.generateFalVideo({
-        prompt,
-        mode: "image_to_video",
-        duration: falDefaultDuration ?? 5,
-        imagePath: asset.path,
-        enhancePrompt: falEnhancePrompt ?? true,
-        model: falImageToVideoModel ?? "fal-ai/luma-dream-machine",
-      });
-
-      const metadata = (await api.fetchMediaMetadata(outputPath)) as MediaMetadata;
-      const newAsset: MediaAsset = {
-        id: Math.random().toString(36).substr(2, 9),
-        path: outputPath,
-        name: outputPath.split(/[\\/]/).pop() || outputPath,
-        duration: metadata.format?.duration || (falDefaultDuration ?? 5),
-        type: "video",
-        resolution: {
-          width: metadata.streams?.[0]?.width || 0,
-          height: metadata.streams?.[0]?.height || 0,
-        },
-      };
-
-      setAssets((prev) => [...prev, newAsset]);
-      onImport?.([newAsset]);
-      onGenerateVideoFromImage?.(newAsset);
-      alert(`Generated video: ${newAsset.name}`);
-    } catch (e) {
-      console.error("Image-to-video generation failed", e);
-      alert(`Image-to-video generation failed: ${e}`);
-    } finally {
-      setProcessingFor(null);
-    }
-  };
+  const mediaBinRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,25 +57,13 @@ export const MediaBin: React.FC<MediaBinProps> = ({
     for (const file of Array.from(files)) {
       const path = file.name;
       try {
-        const metadata = (await api.fetchMediaMetadata(path)) as MediaMetadata;
+        const metadata = (await api.fetchMediaMetadata(path)) as RawMediaMetadata;
         const type = file.type.startsWith("video")
           ? "video"
           : file.type.startsWith("audio")
-          ? "audio"
-          : "image";
-
-        const asset: MediaAsset = {
-          id: Math.random().toString(36).substr(2, 9),
-          path,
-          name: file.name,
-          duration: metadata.format?.duration || 0,
-          type,
-          resolution: {
-            width: metadata.streams?.[0]?.width || 0,
-            height: metadata.streams?.[0]?.height || 0,
-          },
-        };
-        newAssets.push(asset);
+            ? "audio"
+            : assetTypeFromName(file.name);
+        newAssets.push(createMediaAsset(path, metadata, { name: file.name, type }));
       } catch (e) {
         console.error(`Failed to load ${file.name}`, e);
       }
@@ -200,28 +89,9 @@ export const MediaBin: React.FC<MediaBinProps> = ({
 
       for (const path of paths) {
         try {
-          const metadata = (await api.fetchMediaMetadata(path)) as MediaMetadata;
-          const ext = path.split(".").pop()?.toLowerCase() || "";
-          const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
-            ? "video"
-            : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
-            ? "audio"
-            : "image";
-
+          const metadata = (await api.fetchMediaMetadata(path)) as RawMediaMetadata;
           const name = path.split(/[\\/]/).pop() || path;
-
-          const asset: MediaAsset = {
-            id: Math.random().toString(36).substr(2, 9),
-            path,
-            name,
-            duration: metadata.format?.duration || 0,
-            type,
-            resolution: {
-              width: metadata.streams?.[0]?.width || 0,
-              height: metadata.streams?.[0]?.height || 0,
-            },
-          };
-          newAssets.push(asset);
+          newAssets.push(createMediaAsset(path, metadata, { name }));
         } catch (e) {
           console.error(`Failed to load ${path}`, e);
         }
@@ -234,17 +104,69 @@ export const MediaBin: React.FC<MediaBinProps> = ({
     }
   };
 
-  const addAssets = (newAssets: MediaAsset[]) => {
+  const addAssets = useCallback((newAssets: MediaAsset[]) => {
     if (newAssets.length > 0) {
       setAssets((prev) => [...prev, ...newAssets]);
       onImport?.(newAssets);
     }
-  };
+  }, [onImport]);
 
-  const handleDragStart = (e: React.DragEvent, assetId: string) => {
-    e.dataTransfer.setData("assetId", assetId);
-    e.dataTransfer.effectAllowed = "copy";
-  };
+  const importPaths = useCallback(async (paths: string[]) => {
+    const newAssets: MediaAsset[] = [];
+    const failedPaths: string[] = [];
+
+    for (const path of paths) {
+      try {
+        const metadata = (await api.fetchMediaMetadata(path)) as RawMediaMetadata;
+        const name = path.split(/[\\/]/).pop() || path;
+        newAssets.push(createMediaAsset(path, metadata, { name }));
+      } catch (error) {
+        console.error(`Failed to load ${path}`, error);
+        failedPaths.push(path);
+      }
+    }
+
+    addAssets(newAssets);
+    setImportError(
+      failedPaths.length > 0
+        ? `Could not import: ${failedPaths.map((path) => path.split(/[\\/]/).pop() || path).join(", ")}`
+        : null,
+    );
+  }, [addAssets]);
+
+  const [importError, setImportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void getCurrentWebview()
+      .onDragDropEvent(({ payload }) => {
+        if (payload.type !== "drop") return;
+        const bounds = mediaBinRef.current?.getBoundingClientRect();
+        if (!bounds) return;
+
+        const scale = window.devicePixelRatio || 1;
+        const x = payload.position.x / scale;
+        const y = payload.position.y / scale;
+        if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+
+        void importPaths(payload.paths);
+      })
+      .then((stopListening) => {
+        if (disposed) stopListening();
+        else unlisten = stopListening;
+      }, (error: unknown) => {
+        console.error("Failed to register native media drop listener", error);
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [importPaths]);
 
   const filteredAssets = assets.filter((a) =>
     a.name.toLowerCase().includes(search.toLowerCase()),
@@ -258,13 +180,28 @@ export const MediaBin: React.FC<MediaBinProps> = ({
         return <Music size={14} className="text-green-400" />;
       case "image":
         return <ImageIcon size={14} className="text-purple-400" />;
+      case "text":
+        return <Type size={14} className="text-yellow-400" />;
       default:
         return <Film size={14} className="text-blue-400" />;
     }
   };
 
   return (
-    <div data-testid="media-bin" className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
+    <div
+      ref={mediaBinRef}
+      data-testid="media-bin"
+      className="flex flex-col h-full bg-[#121212] text-white overflow-hidden"
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        if (isTauri()) return;
+        const files = event.dataTransfer.files;
+        if (files.length > 0) {
+          void importPaths(Array.from(files, (file) => file.name));
+        }
+      }}
+    >
       {/* Header */}
       <div className="p-3 border-b border-[#222]">
         <h2 className="text-sm font-bold text-[#ddd] mb-3">Project Media</h2>
@@ -286,8 +223,12 @@ export const MediaBin: React.FC<MediaBinProps> = ({
             className="hidden"
             onChange={handleFileImport}
           />
-          <button className="bg-[#cc3333] hover:bg-[#dd4444] text-white text-xs font-semibold py-1.5 px-3 rounded flex items-center gap-1.5 transition"
-          title="Record">
+          <button
+            data-testid="media-record-button"
+            onClick={() => onOpenRecord?.()}
+            className="bg-[#cc3333] hover:bg-[#dd4444] text-white text-xs font-semibold py-1.5 px-3 rounded flex items-center gap-1.5 transition"
+            title="Record screen"
+          >
             <FolderOpen size={14} />
             Rec
           </button>
@@ -307,6 +248,11 @@ export const MediaBin: React.FC<MediaBinProps> = ({
 
       {/* Media list */}
       <div className="flex-1 overflow-y-auto p-3">
+        {importError && (
+          <div role="alert" className="mb-3 rounded border border-red-800 bg-red-950/50 p-2 text-xs text-red-300">
+            {importError}
+          </div>
+        )}
         {assets.length === 0 ? (
           <button
             data-testid="media-empty-import"
@@ -334,19 +280,34 @@ export const MediaBin: React.FC<MediaBinProps> = ({
             {filteredAssets.map((asset) => (
               <div
                 key={asset.id}
+                data-testid="media-asset"
+                data-asset-id={asset.id}
                 draggable
-                onDragStart={(e) => handleDragStart(e, asset.id)}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("assetId", asset.id);
+                  event.dataTransfer.effectAllowed = "copy";
+                  setDraggedAssetId(asset.id);
+                }}
+                onDragEnd={clearDraggedAssetId}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.preventDefault();
+                  setDraggedAssetId(asset.id);
+                }}
+                onPointerCancel={clearDraggedAssetId}
                 className="group bg-[#1a1a1a] rounded border border-[#2a2a2a] hover:border-[#3a7a9a] transition cursor-grab active:cursor-grabbing overflow-hidden"
               >
-                <div className="aspect-video bg-[#0d0d0d] relative flex items-center justify-center">
-                    {asset.type === "video" && asset.duration > 0 ? (
-                      thumbnails[asset.id] ? (
-                        <img
-                          src={thumbnails[asset.id] ?? undefined}
-                          alt=""
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-
+                <div className="aspect-video bg-[#0d0d0d] relative flex items-center justify-center cursor-pointer"
+                     onClick={() => {
+                       onSelectAsset?.(asset.id);
+                     }}>
+                  {asset.type === "video" && asset.duration > 0 ? (
+                    thumbnails[asset.id] ? (
+                      <img
+                        src={thumbnails[asset.id] ?? undefined}
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-cover"
+                      />
                     ) : (
                       <div className="absolute inset-0 flex animate-pulse">
                         {Array.from({ length: 3 }).map((_, i) => (
@@ -364,58 +325,6 @@ export const MediaBin: React.FC<MediaBinProps> = ({
                   <div className="absolute top-1 right-1 bg-black/60 text-[9px] text-white px-1 py-0.5 rounded">
                     {asset.duration > 0 ? formatDuration(asset.duration) : "--:--"}
                   </div>
-                  {asset.type === "video" && (
-                    <div className="absolute bottom-1 right-1 flex gap-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleGenerateCaptions(asset);
-                        }}
-                        disabled={processingFor === asset.id}
-                        className="p-1 rounded bg-black/60 hover:bg-blue-600/80 text-white transition disabled:opacity-50"
-                        title="Generate captions"
-                      >
-                        <Subtitles size={10} />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleGenerateProxy(asset);
-                        }}
-                        disabled={processingFor === asset.id}
-                        className="p-1 rounded bg-black/60 hover:bg-yellow-600/80 text-white transition disabled:opacity-50"
-                        title="Generate proxy"
-                      >
-                        <Zap size={10} />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleRemoveBackground(asset);
-                        }}
-                        disabled={processingFor === asset.id}
-                        className="p-1 rounded bg-black/60 hover:bg-green-600/80 text-white transition disabled:opacity-50"
-                        title="Remove background"
-                      >
-                        <User size={10} />
-                      </button>
-                    </div>
-                  )}
-                  {asset.type === "image" && falEnabled && (
-                    <div className="absolute bottom-1 right-1 flex gap-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleGenerateVideoFromImage(asset);
-                        }}
-                        disabled={processingFor === asset.id}
-                        className="p-1 rounded bg-black/60 hover:bg-purple-600/80 text-white transition disabled:opacity-50"
-                        title="Generate video from image (fal.ai)"
-                      >
-                        <Film size={10} />
-                      </button>
-                    </div>
-                  )}
                 </div>
                 <div className="p-2">
                   <p className="text-[10px] font-medium text-[#ccc] truncate">{asset.name}</p>

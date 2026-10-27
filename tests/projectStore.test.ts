@@ -8,22 +8,23 @@ describe("ProjectStore", () => {
       resolution: { width: 1920, height: 1080, fps: 30 },
       timeline: {
         tracks: [
-          { id: "v1", type: "video", clips: [] },
-          { id: "v2", type: "video", clips: [] },
-          { id: "a1", type: "audio", clips: [] },
-          { id: "c1", type: "caption", clips: [] },
+          { id: "v1", type: "video", clips: [], volume: 1 },
+          { id: "v2", type: "video", clips: [], volume: 1 },
+          { id: "a1", type: "audio", clips: [], volume: 1 },
+          { id: "c1", type: "caption", clips: [], volume: 1 },
         ],
         duration: 0,
       },
       mediaBin: [],
       captions: [],
       transitions: [],
+      masterVolume: 1,
       playheadPosition: 0,
       _history: [{ name: "Untitled Project", timeline: { tracks: [
-        { id: "v1", type: "video", clips: [] },
-        { id: "v2", type: "video", clips: [] },
-        { id: "a1", type: "audio", clips: [] },
-        { id: "c1", type: "caption", clips: [] },
+        { id: "v1", type: "video", clips: [], volume: 1 },
+        { id: "v2", type: "video", clips: [], volume: 1 },
+        { id: "a1", type: "audio", clips: [], volume: 1 },
+        { id: "c1", type: "caption", clips: [], volume: 1 },
       ], duration: 0 }, mediaBin: [], captions: [], transitions: [] }],
       _historyIndex: 0,
       canUndo: false,
@@ -108,6 +109,7 @@ describe("ProjectStore", () => {
           {
             id: "v1",
             type: "video" as const,
+            volume: 1,
             clips: [
               {
                 id: "clip-loaded",
@@ -120,13 +122,14 @@ describe("ProjectStore", () => {
               },
             ],
           },
-          { id: "a1", type: "audio" as const, clips: [] },
+          { id: "a1", type: "audio" as const, volume: 1, clips: [] },
         ],
         duration: 0,
       },
       mediaBin: [],
       captions: [],
       transitions: [],
+      masterVolume: 1,
     };
 
     useProjectStore.getState().loadProject(project);
@@ -446,6 +449,7 @@ describe("ProjectStore", () => {
           {
             id: "v1",
             type: "video" as const,
+            volume: 1,
             clips: [
               {
                 id: "clip-loaded",
@@ -458,13 +462,14 @@ describe("ProjectStore", () => {
               },
             ],
           },
-          { id: "a1", type: "audio" as const, clips: [] },
+          { id: "a1", type: "audio" as const, volume: 1, clips: [] },
         ],
         duration: 0,
       },
       mediaBin: [],
       captions: [],
       transitions: [],
+      masterVolume: 1,
     };
 
     useProjectStore.getState().loadProject(project);

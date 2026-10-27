@@ -37,7 +37,8 @@ export const TransportControls: React.FC<TransportControlsProps> = ({
 
       <button
         onClick={onPlayPause}
-        className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center hover:scale-105 active:scale-95 transition"
+        aria-label={isPlaying ? "Pause" : "Play"}
+        className="px-2 py-1 rounded bg-white text-black flex items-center justify-center hover:scale-105 active:scale-95 transition"
       >
         {isPlaying ? <Pause size={18} /> : <Play size={18} className="ml-0.5" />}
       </button>

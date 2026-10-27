@@ -10,6 +10,7 @@ pub use openai_provider::OpenAiCompatibleProvider;
 
 /// Configuration for an AI provider.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderConfig {
     pub provider: String, // "ollama" | "openai"
     pub base_url: String,
@@ -131,10 +132,10 @@ pub fn tool_response_schema() -> Value {
 /// Create a concrete provider from a user configuration.
 pub fn provider_from_config(config: ProviderConfig) -> Box<dyn AiProvider> {
     match config.provider.as_str() {
-        "openai" => Box::new(OpenAiCompatibleProvider::new(
+        "ollama" => Box::new(OllamaProvider::new(config.base_url)),
+        _ => Box::new(OpenAiCompatibleProvider::new(
             config.base_url,
             config.api_key,
         )),
-        _ => Box::new(OllamaProvider::new(config.base_url)),
     }
 }

@@ -20,12 +20,15 @@
 #### A. Media Management (`MediaBin`)
 
 - Asset indexing, proxy generation (low-res versions for editing), metadata extraction, and thumbnail generation.
+- Drag-and-drop import from the OS file system directly into the bin.
+- Source selection for the source preview viewer.
 
 #### B. The Timeline (`NLECore`)
 
 - A state-driven model for layers, clips, transitions, keyframes, and markers.
 - Format: `project.json` → `Timeline` → `Track` → `Clip`.
 - Supports multi-selection, grouping, snapping, locked/solo/mute/visible tracks, and speed ramps.
+- Draggable playhead scrubbing across the ruler and track background.
 
 #### C. Processing Pipeline (`RenderEngine`)
 
@@ -39,6 +42,11 @@
 - **BG Removal**: Frame → MediaPipe ONNX → mask, or chroma-key fallback.
 - **AI Director**: LLM provider abstraction → structured tool calls → project edits, media generation, and export.
 - **fal.ai Generation**: Text/image-to-video and text-to-image inside the Director, with secure credential storage.
+
+#### E. Library Panels (`LibraryPanel`)
+
+- Shared searchable, collapsible grid for Effects, Transitions, Titles, Audio, Filters, Stickers, and Templates.
+- One-click application of presets to the selected timeline clip or playhead position.
 
 ## 📅 Development Milestones
 
@@ -61,15 +69,22 @@
 - [x] AI Director with selectable LLM provider and structured tool calling.
 - [x] Selected-clip awareness for natural-language per-clip edits.
 - [x] fal.ai video/image generation integrated into the Director.
+- [x] AI provider picker with model search, custom model IDs, and localStorage persistence.
 
-### Phase 4: Polish, MCP, & Distribution ✅ / In Progress
+### Phase 4: UI Rework, Libraries, MCP, & Distribution ✅ / In Progress
 
 - [x] Hardware acceleration (NVENC/AMF/QuickSync) for export.
 - [x] Proxy video system for high-res files.
 - [x] Track controls (lock, solo, mute, visible) and keyframe animation.
+- [x] Consolidated Editor Toolbar with timeline actions and relocated per-asset AI/proxy/caption/remove-background/img2vid actions.
+- [x] Dual-viewer mode with independent source and timeline transports.
+- [x] Mixer toggle in the top header.
+- [x] Library panels for Effects, Transitions, Titles, Audio, Filters, Stickers, and Templates.
+- [x] Draggable playhead across the ruler and track background.
 - [x] MCP server binary with stdio JSON-RPC transport and tool proxying.
 - [x] E2E engine tests and E2E UI tests with Playwright.
 - [x] CI pipeline, code signing, installer packaging, and release workflow.
 - [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll.
 - [ ] Performance optimizations for 4K+ sources.
 - [ ] Multi-project dashboard and template library.
+- [ ] Real sticker/template asset generation or import.

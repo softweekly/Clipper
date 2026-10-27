@@ -12,10 +12,10 @@
 - **Host**: Tauri (for native OS integration and performance).
 - **State Management**: Zustand (centralized store for project state, timeline, selection, and playhead).
 - **Interface** (Filmora 15-inspired layout):
-  - **Top bar**: menu, resource tabs, AI Director toggle, settings, green Export button.
-  - **Media Bin**: native file dialog import, thumbnail grid, search, drag-and-drop.
-  - **Timeline**: full-width multi-track workspace with filmstrip clips, time ruler, playhead, trim handles, selection, grouping, snapping, and icon toolbar.
-  - **Preview Player**: frame-accurate sync between timeline playhead and video playback.
+  - **Top bar**: menu, resource tabs, AI Director toggle, mixer toggle, settings, green Export button.
+  - **Left panel tabs**: Media Bin, Audio Library, Titles Library, Transitions Library, Effects Library, Filters Library, Stickers Library, Templates Library, and Record.
+  - **Center**: dual/single viewer preview with independent source and timeline transports.
+  - **Timeline**: full-width multi-track workspace with filmstrip clips, draggable playhead, time ruler, trim handles, selection, grouping, snapping, and a consolidated icon toolbar.
 
 ### 2. The Backend (Engine)
 
@@ -33,29 +33,39 @@
 - **Standalone MCP server**: A stdio-based MCP server binary (`mcp_server`) exposes `tools/list` and `tools/call` for metadata, asset/clip management, export, captions, and fal generation. It can be registered with MCP clients such as Claude Desktop.
 - **fal.ai integration**: Text-to-video, image-to-video, and text-to-image generation with secure API-key storage, prompt enhancement, progress events, cost confirmation, preferred model selection for each service, and automatic import of generated media. Image-to-video can be triggered directly from an image asset in the Media Bin.
 - **Selected-clip awareness**: The Director knows which timeline clip is selected and can apply commands like "shorten this", "add a zoom here", or "lower the volume" directly to it.
+- **Provider picker**: A searchable model dropdown supports Ollama, OpenAI, OpenRouter, Anthropic, and arbitrary custom model IDs, with provider-specific base URL and API key prompts. Settings persist in localStorage and sync to the Tauri backend.
 
 ## ✅ Key Features Implemented
 
-- [x] Filmora-style UI with global tabs, left source panel, preview, and full-width timeline.
+- [x] Filmora-style UI with global tabs, left source panel, dual/single viewer, and full-width timeline.
 - [x] Native file dialog import with real absolute paths.
 - [x] Interactive Timeline: drag-and-drop, move, trim start/end, playhead scrub, split, delete, multi-selection, grouping, and magnetic snapping.
 - [x] Track controls: lock, solo, mute, and visibility toggles.
 - [x] Sync-Preview: playhead drives video seek; video time updates playhead during playback.
 - [x] Transport controls: play/pause, frame step, loop.
+- [x] Dual-viewer mode with independent source and timeline transports.
+- [x] Consolidated toolbar with timeline actions and relocated per-asset AI/proxy/caption/remove-background/img2vid actions.
+- [x] Library panels: Effects, Transitions, Titles, Audio, Filters, Stickers, and Templates.
+- [x] **Stickers library with real assets**: 21 geometric sticker shapes rasterised locally to transparent PNGs (no network, no fonts), colour swatches, import of your own PNG/WebP/GIF stickers, delete, and one-click placement above the video.
+- [x] **Templates library with real templates**: 9 multi-layer intro/lower-third/outro/social templates that materialise editable text clips with entrance animations (fade, slide-up, zoom) as keyframes.
+- [x] Still-image clips (stickers, images, titles) render in the preview and export as looped video with alpha-aware compositing.
+- [x] Text clip titles with preview and timeline placement.
 - [x] Export with presets, background render queue, progress, and cancel support.
 - [x] Hardware encoder auto-detection (NVENC/AMF/QuickSync → libx264 fallback).
-- [x] Multi-track compositing with opacity, transform, blend modes, and per-clip filters.
+- [x] Multi-track compositing with opacity, transform, blend modes, and per-clip filters (overlapping layers were previously dropped on export — fixed and covered by tests).
 - [x] Real audio waveforms and Web Audio API playback/mixing with volume automation.
 - [x] Thumbnails, filmstrips, and proxy generation for high-res sources.
 - [x] Effects panel: color filters, opacity, transform, chroma key, audio effects, volume keyframes, and speed control.
-- [x] Transitions: 21 transition types between adjacent clips via FFmpeg `xfade`/`acrossfade`.
+- [x] Effects and Filters libraries with one-click presets for the selected clip.
+- [x] Transitions: 21 transition types between adjacent clips via FFmpeg `xfade`/`acrossfade`, plus a transitions preset library.
 - [x] Keyframe animation for opacity, transform, and effects in preview and export.
 - [x] Undo/redo history with keyboard shortcuts.
 - [x] Project save/load, recent projects, and autosave.
 - [x] Screen recording via `ffmpeg gdigrab`.
 - [x] Real Whisper captions with model download and SRT burn-in.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.
-- [x] AI Director with configurable provider (Ollama or OpenAI-compatible).
+- [x] AI Director with configurable provider (Ollama, OpenAI, OpenRouter, Anthropic, or any custom OpenAI-compatible endpoint).
+- [x] AI settings persist in localStorage and sync to the Rust backend; the save button no longer hangs if backend commands are absent.
 - [x] fal.ai video, image, and image-to-video generation integrated into the AI Director and Media Bin.
 - [x] Standalone MCP server binary with stdio JSON-RPC transport.
 - [x] Jest unit tests and Playwright E2E UI tests.
@@ -65,7 +75,8 @@
 
 - [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll.
 - [ ] Performance optimizations for 4K+ sources.
-- [ ] Multi-project dashboard and template library.
+- [ ] Multi-project dashboard.
+- [ ] Real sound-effect assets (the Audio library still lists placeholders).
 
 ## 📦 Tech Stack Summary
 

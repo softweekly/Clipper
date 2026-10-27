@@ -51,3 +51,7 @@ Filmora-15-Trimming.jpg
 /playwright/.cache/
 /blob-report/
 
+# Scratch artifacts (thumbnail/filmstrip caches) if they land next to the source
+src-tauri/clipper-thumbs-*/
+src-tauri/clipper-film-*/
+src-tauri/nul

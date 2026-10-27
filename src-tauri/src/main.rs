@@ -14,6 +14,7 @@ use app::mcp_commands;
 use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
 use app::project_manager::{ProjectManager, RecordingArea};
 use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
+use app::sticker_engine::{StickerEntry, StickerSpec};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -183,9 +184,12 @@ async fn extract_thumbnails(
     duration: f64,
     count: usize,
 ) -> Result<Vec<String>, String> {
+    // Relative output dirs are redirected into the app cache so thumbnails never
+    // land in the working directory (or the repository).
+    let output_dir = app::media_engine::resolve_scratch_dir(&output_dir)?;
     let paths = MediaEngine::extract_filmstrip(
         Path::new(&input_path),
-        Path::new(&output_dir),
+        &output_dir,
         duration,
         count,
     )
@@ -256,6 +260,28 @@ async fn download_model(name: String) -> Result<String, String> {
         }
         _ => Err(format!("Unknown model: {}", name)),
     }
+}
+
+#[command]
+async fn generate_sticker(spec: StickerSpec) -> Result<String, String> {
+    app::sticker_engine::generate(&spec)
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+#[command]
+async fn list_stickers() -> Result<Vec<StickerEntry>, String> {
+    app::sticker_engine::list()
+}
+
+#[command]
+async fn import_sticker_file(source_path: String) -> Result<String, String> {
+    app::sticker_engine::import(Path::new(&source_path))
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+#[command]
+async fn delete_sticker_file(path: String) -> Result<(), String> {
+    app::sticker_engine::delete(Path::new(&path))
 }
 
 #[command]
@@ -671,9 +697,9 @@ fn main() {
         .manage(ProjectManager::new())
         .manage(AiProviderState::new(ProviderConfig {
             provider: "ollama".to_string(),
-            base_url: "http://10.0.0.252:11434".to_string(),
+            base_url: "http://localhost:11434".to_string(),
             api_key: None,
-            model: "llama3".to_string(),
+            model: "llama3.2".to_string(),
         }))
         .manage(Arc::new(AtomicBool::new(false)))
         .setup(|app| {
@@ -706,6 +732,10 @@ fn main() {
             remove_background,
             download_model,
             check_whisper_status,
+            generate_sticker,
+            list_stickers,
+            import_sticker_file,
+            delete_sticker_file,
             start_recording,
             stop_recording,
             chat_with_ai,

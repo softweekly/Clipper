@@ -1,12 +1,17 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { MediaBin } from "./components/MediaBin";
 import { FilmoraTimeline } from "./components/FilmoraTimeline";
-import { VideoPreview } from "./components/VideoPreview";
-import { TransportControls } from "./components/TransportControls";
-import { SettingsModal } from "./components/SettingsModal";
+import { DualViewer } from "./components/DualViewer";
+import { EditorToolbar } from "./components/EditorToolbar";
+import { SettingsModal, type AiSettings } from "./components/SettingsModal";
 import { EffectsPanel } from "./components/EffectsPanel";
 import { RecordingPanel } from "./components/RecordingPanel";
 import { TransitionsPanel } from "./components/TransitionsPanel";
+import { TitlesLibrary } from "./components/TitlesLibrary";
+import { AudioLibrary } from "./components/AudioLibrary";
+import { FiltersLibrary } from "./components/FiltersLibrary";
+import { StickersLibrary } from "./components/StickersLibrary";
+import { TemplatesLibrary } from "./components/TemplatesLibrary";
 import { AiChat } from "./components/AiChat";
 import { AudioMixer } from "./components/AudioMixer";
 import { ExportDialog } from "./components/ExportDialog";
@@ -15,9 +20,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { RenderSegment, RenderLayer } from "./services/api";
 import { api } from "./services/api";
+import { importMediaPath } from "./services/mediaImport";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
-import { MediaAsset, type ProjectState } from "./types/project";
+import type { MediaAsset, ProjectState } from "./types/project";
 import {
   Film,
   Music,
@@ -33,36 +39,75 @@ import {
   Save,
   FolderOpen,
   Monitor,
+  Volume2,
 } from "lucide-react";
 
 type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates" | "record";
-type PreviewTab = "timeline" | "source";
 
 export const App: React.FC = () => {
   const [activeTopTab, setActiveTopTab] = useState<TopTab>("media");
-  const [activePreviewTab, setActivePreviewTab] = useState<PreviewTab>("timeline");
+  const [viewerMode, setViewerMode] = useState<"single" | "dual">("single");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [isMixerOpen, setIsMixerOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
-  const [aiSettings, setAiSettings] = useState({
-    provider: "ollama" as "ollama" | "openai",
-    ollamaUrl: "http://10.0.0.252:11434",
-    openAiBaseUrl: "https://api.openai.com/v1",
-    openAiApiKey: null as string | null,
-    model: "llama3",
-    falEnabled: false,
-    falModel: "fal-ai/luma-dream-machine",
-    falImageModel: "fal-ai/flux/dev",
-    falImageToVideoModel: "fal-ai/luma-dream-machine",
-    falEnhancePrompt: true,
-    falDefaultDuration: 5,
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [aiSettings, setAiSettings] = useState<AiSettings>(() => {
+    try {
+      const raw = localStorage.getItem("clipper-ai-settings");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AiSettings>;
+        return {
+          provider: parsed.provider ?? "ollama",
+          baseUrl: parsed.baseUrl ?? "http://localhost:11434",
+          apiKey: parsed.apiKey ?? null,
+          model: parsed.model ?? "llama3.2",
+          ollamaUrl: parsed.ollamaUrl ?? parsed.baseUrl ?? "http://localhost:11434",
+          falEnabled: parsed.falEnabled ?? false,
+          falModel: parsed.falModel ?? "fal-ai/luma-dream-machine",
+          falImageModel: parsed.falImageModel ?? "fal-ai/flux/dev",
+          falImageToVideoModel: parsed.falImageToVideoModel ?? "fal-ai/luma-dream-machine",
+          falEnhancePrompt: parsed.falEnhancePrompt ?? true,
+          falDefaultDuration: parsed.falDefaultDuration ?? 5,
+        };
+      }
+    } catch {
+      // Ignore parse errors.
+    }
+    return {
+      provider: "ollama",
+      baseUrl: "http://localhost:11434",
+      apiKey: null,
+      model: "llama3.2",
+      ollamaUrl: "http://localhost:11434",
+      falEnabled: false,
+      falModel: "fal-ai/luma-dream-machine",
+      falImageModel: "fal-ai/flux/dev",
+      falImageToVideoModel: "fal-ai/luma-dream-machine",
+      falEnhancePrompt: true,
+      falDefaultDuration: 5,
+    };
   });
+
+  // Sync AI provider config to the Tauri backend whenever settings change.
+  useEffect(() => {
+    void api.setAiProviderConfig({
+      provider: aiSettings.provider,
+      baseUrl: aiSettings.baseUrl,
+      apiKey: aiSettings.apiKey,
+      model: aiSettings.model,
+    });
+  }, [aiSettings.provider, aiSettings.baseUrl, aiSettings.apiKey, aiSettings.model]);
+
   const [recentProjects, setRecentProjects] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);
   const [previewQuality, setPreviewQuality] = useState<"full" | "half" | "quarter">("full");
+  const [encoder, setEncoder] = useState<string | null>(null);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [gridEnabled, setGridEnabled] = useState(true);
+  const [timelineZoom, setTimelineZoom] = useState(1);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isRenderQueueOpen, setIsRenderQueueOpen] = useState(false);
   const [exportSegments, setExportSegments] = useState<RenderSegment[]>([]);
@@ -70,7 +115,6 @@ export const App: React.FC = () => {
   const {
     timeline,
     playheadPosition,
-    setPlayheadPosition,
     addAsset,
     addClipToTrack,
     addCaptions,
@@ -84,45 +128,23 @@ export const App: React.FC = () => {
     transitions,
   } = useProjectStore();
 
-  const playbackRef = useRef<number | null>(null);
-  const lastFrameRef = useRef<number>(0);
-
+  // Report the encoder FFmpeg would actually pick, instead of a hardcoded label.
   useEffect(() => {
-    setCurrentTime(playheadPosition);
-  }, [playheadPosition]);
-
-  useEffect(() => {
-    setRecentProjects(projectService.getRecentProjects());
-  }, []);
-
-  useEffect(() => {
-    if (isPlaying) {
-      lastFrameRef.current = performance.now();
-      const tick = (now: number) => {
-        const delta = (now - lastFrameRef.current) / 1000;
-        lastFrameRef.current = now;
-        setPlayheadPosition((prev) => {
-          const next = prev + delta;
-          if (isLooping && next > timeline.duration) {
-            return 0;
-          }
-          if (next >= timeline.duration) {
-            setIsPlaying(false);
-            return timeline.duration;
-          }
-          return next;
-        });
-        playbackRef.current = requestAnimationFrame(tick);
-      };
-      playbackRef.current = requestAnimationFrame(tick);
-    } else if (playbackRef.current) {
-      cancelAnimationFrame(playbackRef.current);
-      playbackRef.current = null;
-    }
+    let cancelled = false;
+    void api
+      .detectHwEncoders()
+      .then((encoders) => {
+        if (cancelled) return;
+        const list = Array.isArray(encoders) ? encoders : [];
+        setEncoder(list[0] ?? "libx264");
+      })
+      .catch(() => {
+        if (!cancelled) setEncoder("libx264");
+      });
     return () => {
-      if (playbackRef.current) cancelAnimationFrame(playbackRef.current);
+      cancelled = true;
     };
-  }, [isPlaying, isLooping, timeline.duration, setPlayheadPosition]);
+  }, []);
 
   useEffect(() => {
     const sync = async () => {
@@ -134,6 +156,7 @@ export const App: React.FC = () => {
         mediaBin,
         captions,
         transitions,
+        masterVolume: 1,
       };
       try {
         await invoke("sync_mcp_state", { state: JSON.stringify(state) });
@@ -168,29 +191,9 @@ export const App: React.FC = () => {
             }
             case "add_asset": {
               const path = String(args.path ?? "");
-              const metadata = (await api.fetchMediaMetadata(path)) as {
-                format?: { duration?: number };
-                streams?: { width?: number; height?: number }[];
-              };
-              const ext = path.split(".").pop()?.toLowerCase() || "";
-              const type = ["mp4", "mov", "avi", "mkv", "webm"].includes(ext)
-                ? "video"
-                : ["mp3", "wav", "aac", "flac", "ogg"].includes(ext)
-                ? "audio"
-                : "image";
-              const asset: MediaAsset = {
-                id: Math.random().toString(36).substr(2, 9),
-                path,
-                name: path.split(/[\\/]/).pop() || path,
-                duration: metadata.format?.duration || 0,
-                type,
-                resolution: {
-                  width: metadata.streams?.[0]?.width || 0,
-                  height: metadata.streams?.[0]?.height || 0,
-                },
-              };
+              const asset = await importMediaPath(path);
               addAsset(asset);
-              result = { asset_id: asset.id, name: asset.name };
+              result = { asset_id: asset.id, name: asset.name, duration: asset.duration };
               break;
             }
             case "add_clip": {
@@ -210,6 +213,7 @@ export const App: React.FC = () => {
                 opacity: 1,
                 volume: 1,
                 transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+                keyframes: {},
               });
               result = { added: true };
               break;
@@ -282,6 +286,7 @@ export const App: React.FC = () => {
         mediaBin,
         captions,
         transitions,
+        masterVolume: 1,
       };
       void projectService.autosave(state);
     }, 60000);
@@ -289,19 +294,14 @@ export const App: React.FC = () => {
     return () => clearInterval(id);
   }, [timeline, mediaBin, resolution, name, captions]);
 
-  const handleImport = (assets: MediaAsset[]) => {
+  const handleImport = useCallback((assets: MediaAsset[]) => {
     for (const asset of assets) {
       addAsset(asset);
     }
-  };
+  }, [addAsset]);
 
   const handlePlayPause = () => {
-    setIsPlaying(!isPlaying);
-  };
-
-  const handleStep = (direction: number) => {
-    const frameStep = 1 / 30;
-    setPlayheadPosition(Math.max(0, playheadPosition + direction * frameStep));
+    setIsPlaying((p) => !p);
   };
 
   useEffect(() => {
@@ -353,7 +353,7 @@ export const App: React.FC = () => {
     }
 
     // Multi-track interval compositing.
-    return buildMultiTrackSegments(videoTracks, assets, filterFn);
+    return buildMultiTrackSegments(videoTracks, assets, allTransitions, filterFn);
   };
 
   const buildSingleTrackSegments = (
@@ -521,18 +521,18 @@ export const App: React.FC = () => {
           );
           const activeTransition = nextOnTrack
             ? allTransitions.find(
-                (t) => t.trackId === track.id && t.fromClipId === clipAtStart.id && t.toClipId === nextOnTrack.id,
+                (t) => t.trackId === track.id && t.fromClipId === clipAtStart.id && t.toClipId === nextOnTrack?.id,
               )
             : undefined;
 
-          if (activeTransition && start + intervalDuration > clipEnd - activeTransition.duration / 2) {
+          if (activeTransition && nextOnTrack && start + intervalDuration > clipEnd - activeTransition.duration / 2) {
             const half = Math.min(
               activeTransition.duration / 2,
               clipAtStart.duration,
               nextOnTrack.duration,
             );
             if (half > 0.05) {
-              const nextAsset = assets.find((a) => a.id === nextOnTrack.assetId);
+              const nextAsset = nextOnTrack && assets.find((a) => a.id === nextOnTrack.assetId);
               if (nextAsset?.path) {
                 const layerOffsetInClipTime = clipAtStart.duration - half;
                 const layerDuration = intervalDuration * (clipAtStart.speed ?? 1);
@@ -715,6 +715,7 @@ export const App: React.FC = () => {
         mediaBin,
         captions,
         transitions,
+        masterVolume: 1,
       };
       await projectService.saveProject(state);
     } catch (e) {
@@ -746,17 +747,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const formatTime = (seconds: number) => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    const frames = Math.floor((seconds % 1) * 30);
-    if (h > 0) {
-      return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
-    }
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
-  };
-
   const topTabs: { id: TopTab; label: string; icon: React.ElementType }[] = [
     { id: "media", label: "Media", icon: Film },
     { id: "audio", label: "Audio", icon: Music },
@@ -783,7 +773,16 @@ export const App: React.FC = () => {
               <div className="w-5 h-5 bg-gradient-to-br from-[#1a7a4a] to-[#0f4a2a] rounded-sm rotate-45" />
               <span className="font-bold text-sm tracking-tight text-[#eee]">CLIPPER</span>
             </div>
-            <nav className="flex items-center gap-3 text-[10px] text-[#999]">
+            <button
+              onClick={() => setIsMixerOpen(!isMixerOpen)}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition ml-4 ${
+                isMixerOpen ? "bg-[#1a3a5a] text-blue-300" : "text-[#aaa] hover:text-white hover:bg-[#222]"
+              }`}
+            >
+              <Volume2 size={12} />
+              Mixer
+            </button>
+            <nav className="flex items-center gap-3 text-[10px] text-[#999] ml-2">
               <button className="hover:text-white">File</button>
               <button className="hover:text-white">Edit</button>
               <button className="hover:text-white">Tools</button>
@@ -900,104 +899,57 @@ export const App: React.FC = () => {
           {activeTopTab === "media" && (
             <MediaBin
               onImport={handleImport}
-              falEnabled={aiSettings.falEnabled}
-              falImageToVideoModel={aiSettings.falImageToVideoModel}
-              falDefaultDuration={aiSettings.falDefaultDuration}
-              falEnhancePrompt={aiSettings.falEnhancePrompt}
+              onSelectAsset={setSelectedAssetId}
+              onOpenRecord={() => setActiveTopTab("record")}
             />
           )}
-          {activeTopTab === "audio" && <PlaceholderPanel title="Audio" icon={Music} />}
-          {activeTopTab === "titles" && <PlaceholderPanel title="Titles" icon={Type} />}
+          {activeTopTab === "audio" && <AudioLibrary selectedClipId={selectedClipId} />}
+          {activeTopTab === "titles" && <TitlesLibrary />}
           {activeTopTab === "transitions" && <TransitionsPanel />}
           {activeTopTab === "effects" && <EffectsPanel selectedClipId={selectedClipId} />}
-          {activeTopTab === "filters" && <PlaceholderPanel title="Filters" icon={Image} />}
-          {activeTopTab === "stickers" && <PlaceholderPanel title="Stickers" icon={Clapperboard} />}
-          {activeTopTab === "templates" && <PlaceholderPanel title="Templates" icon={Layers} />}
+          {activeTopTab === "filters" && <FiltersLibrary selectedClipId={selectedClipId} />}
+          {activeTopTab === "stickers" && <StickersLibrary />}
+          {activeTopTab === "templates" && <TemplatesLibrary />}
           {activeTopTab === "record" && <RecordingPanel />}
         </aside>
 
         {/* Center preview + timeline */}
         <div className="flex-1 flex flex-col overflow-hidden bg-[#0a0a0a]">
-          {/* Preview area */}
-          <div className="flex-1 flex flex-col min-h-0">
-            {/* Preview header tabs */}
-            <div className="h-8 bg-[#121212] border-b border-[#222] flex items-center justify-between px-3">
-              <div className="flex items-center h-full">
-                {(["timeline", "source"] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setActivePreviewTab(tab)}
-                    className={`h-full px-3 text-[11px] font-medium capitalize transition border-b-2 ${
-                      activePreviewTab === tab
-                        ? "text-white border-[#1a7a4a]"
-                        : "text-[#777] border-transparent hover:text-[#aaa]"
-                    }`}
-                  >
-                    {tab}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <select
-                  value={previewQuality}
-                  onChange={(e) => setPreviewQuality(e.target.value as "full" | "half" | "quarter")}
-                  className="bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-2 py-0.5 text-[#aaa] focus:outline-none"
-                >
-                  <option value="full">Full Quality</option>
-                  <option value="half">1/2</option>
-                  <option value="quarter">1/4</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Video preview */}
-            <div className="flex-1 relative bg-black">
-              <VideoPreview
-                isPlaying={isPlaying}
-                previewQuality={previewQuality}
-                onTimeUpdate={(time) => {
-                  if (isPlaying) {
-                    setCurrentTime(time);
-                    setPlayheadPosition(time);
-                  }
-                }}
-              />
-
-              {/* Filmora watermark-style overlay for empty state */}
-              <div className="absolute top-3 right-3 text-[10px] text-[#444] font-medium">
-                v0.1.0-alpha
-              </div>
-            </div>
-
-            {/* Transport bar */}
-            <div className="h-11 bg-[#121212] border-t border-[#222] flex items-center justify-between px-4">
-              <div className="flex items-center gap-3">
-                <TransportControls
-                  isPlaying={isPlaying}
-                  onPlayPause={handlePlayPause}
-                  onStepBack={() => handleStep(-1)}
-                  onStepForward={() => handleStep(1)}
-                  onToggleLoop={() => setIsLooping(!isLooping)}
-                  isLooping={isLooping}
-                />
-              </div>
-
-              <div className="flex items-center gap-4 text-[11px] font-mono text-[#aaa]">
-                <span className="text-white">{formatTime(currentTime)}</span>
-                <span className="text-[#555]">/</span>
-                <span>{formatTime(timeline.duration)}</span>
-              </div>
-            </div>
-          </div>
+          <DualViewer
+            viewerMode={viewerMode}
+            onToggleViewerMode={() => setViewerMode((m) => (m === "single" ? "dual" : "single"))}
+            selectedAssetId={selectedAssetId}
+            previewQuality={previewQuality}
+            onPreviewQualityChange={setPreviewQuality}
+            isPlaying={isPlaying}
+            setIsPlaying={setIsPlaying}
+            isLooping={isLooping}
+            onToggleLoop={() => setIsLooping((l) => !l)}
+          />
 
           {/* Timeline area */}
+          <EditorToolbar
+            selectedAssetId={selectedAssetId}
+            onActiveTabChange={(tab) => setActiveTopTab(tab as TopTab)}
+            snapEnabled={snapEnabled}
+            onToggleSnap={() => setSnapEnabled((s) => !s)}
+            gridEnabled={gridEnabled}
+            onToggleGrid={() => setGridEnabled((g) => !g)}
+            onZoomIn={() => setTimelineZoom((z) => Math.min(z * 1.25, 8))}
+            onZoomOut={() => setTimelineZoom((z) => Math.max(z / 1.25, 0.25))}
+            falEnabled={aiSettings.falEnabled}
+            falImageToVideoModel={aiSettings.falImageToVideoModel}
+            falDefaultDuration={aiSettings.falDefaultDuration}
+            falEnhancePrompt={aiSettings.falEnhancePrompt}
+          />
+
           <div data-testid="timeline-area" className="h-[260px] flex-shrink-0 border-t border-[#222]">
             <FilmoraTimeline
               onClipSelect={(id) => setSelectedClipId(id)}
-              onPlayheadDrag={(time) => {
-                setCurrentTime(time);
-              }}
+              onPlayheadDrag={() => {}}
+              snapEnabled={snapEnabled}
+              gridEnabled={gridEnabled}
+              zoom={timelineZoom}
             />
           </div>
         </div>
@@ -1012,7 +964,11 @@ export const App: React.FC = () => {
         </aside>
       </div>
 
-      <AudioMixer isPlaying={isPlaying} playheadPosition={playheadPosition} />
+      <AudioMixer
+        isPlaying={isPlaying}
+        playheadPosition={playheadPosition}
+        isOpen={isMixerOpen}
+      />
 
       <ExportDialog
         isOpen={isExportOpen}
@@ -1032,9 +988,13 @@ export const App: React.FC = () => {
       <footer className="h-5 bg-[#0f0f0f] border-t border-[#1a1a1a] flex items-center px-3 justify-between text-[9px] text-[#666]">
         <div className="flex gap-4">
           <span>Ready</span>
-          <span>GPU: RTX 4090 (Active)</span>
+          <span>
+            Encoder: {encoder ? (encoder.includes("nvenc") ? "NVENC" : encoder.includes("amf") ? "AMF" : encoder.includes("qsv") ? "QuickSync" : "CPU (libx264)") : "detecting…"}
+          </span>
         </div>
-        <span>1920x1080 @ 30fps</span>
+        <span>
+          {resolution.width}x{resolution.height} @ {resolution.fps}fps
+        </span>
       </footer>
 
       <SettingsModal
@@ -1043,26 +1003,6 @@ export const App: React.FC = () => {
         settings={aiSettings}
         onSave={(s) => setAiSettings(s)}
       />
-    </div>
-  );
-};
-
-const PlaceholderPanel: React.FC<{
-  title: string;
-  icon: React.ElementType;
-}> = ({ title, icon: Icon }) => {
-  return (
-    <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
-      <div className="p-3 border-b border-[#222]">
-        <h2 className="text-sm font-bold text-[#ddd] flex items-center gap-2">
-          <Icon size={14} />
-          {title}
-        </h2>
-      </div>
-      <div className="flex-1 flex flex-col items-center justify-center text-[#555] p-6">
-        <Icon size={32} className="mb-3 opacity-30" />
-        <p className="text-xs text-center">{title} library coming soon</p>
-      </div>
     </div>
   );
 };

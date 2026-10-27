@@ -33,9 +33,14 @@ npm run tauri dev
 
 ### Importing Media
 
-1. Click the **"Import Media"** button in the Media Bin.
-2. Select your video, audio, or image files.
+1. Make sure the **Media** tab is selected in the top-left panel.
+2. Click **Import** in the Media Bin (or drag files from your OS directly into the bin).
 3. The app will automatically extract the duration and resolution using `ffprobe`.
+
+### Source Preview
+
+- Click any asset in the **Media Bin** to preview it in the source viewer.
+- Use the source viewer's transport controls to play, pause, and scrub the source independently of the timeline.
 
 ### Editing the Timeline
 
@@ -44,20 +49,26 @@ npm run tauri dev
 - **Trimming**: Grab the **left or right edge** of a clip to adjust its start/end points.
 - **Selection**: Click a clip to select it. Use **Ctrl/Cmd+click** for multi-selection or **Shift+click** for range selection.
 - **Group/Ungroup**: Use the timeline toolbar buttons to group selected clips so they move together.
-- **Navigation**: Click anywhere on the **Time Ruler** to jump the playhead to that position.
+- **Navigation**: Click **or drag** anywhere on the **Time Ruler** or empty track background to jump/scrub the playhead.
 - **Track controls**: Lock a track, mute/solo audio tracks, or hide video tracks from the preview.
+- **Split**: Select a clip and click the split button in the toolbar to split it at the playhead.
 
-### Effects, Transitions, and Keyframes
+### Effects, Filters, Transitions, and Titles
 
-- Open the **Effects** panel to change clip opacity, transform, volume, speed, color filters, chroma key, and audio normalization/noise reduction.
-- Add **keyframes** to animate opacity, transform, and effects over time.
-- Select two adjacent clips and use the **Transitions** panel to add a dissolve, wipe, slide, zoom, or other transition.
+- **Effects** tab: choose a color filter, audio filter, blend mode, or chroma key from the library to apply to the selected clip, then adjust its parameters below.
+- **Filters** tab: apply one-click cinematic/B&W/vintage presets to the selected clip.
+- **Transitions** tab: move the playhead to the boundary of two adjacent clips, pick a transition preset, then edit its type and duration in the active list.
+- **Titles** tab: choose a title template, enter your text, and a text clip is added to the timeline at the playhead.
+- **Audio** tab: apply normalize, noise reduction, fade-in, or fade-out to the selected clip.
+- **Stickers** tab: pick a colour, then click any built-in shape to place it above the video at the playhead. **Import Sticker** copies your own PNG/WebP/GIF/JPG into the library; imported stickers can be removed with the trash button on hover.
+- **Templates** tab: choose an intro, lower third, outro, or social template. Clipper prompts for the text of each layer and creates editable text clips with entrance animations at the playhead.
 
 ### Previewing and Exporting
 
-- Use the **Preview Player** to see your edits in real-time.
+- Use the **center preview** to see your edits in real-time. Toggle between **Single** and **Dual** viewer modes with the button above the preview.
 - Choose a preview-quality preset (full/half/quarter) for better performance on high-res sources.
 - Click **Export** to open the render queue dialog, pick a preset, and queue the project for background rendering.
+- Continue editing while exports process in the background.
 
 ---
 
@@ -68,25 +79,26 @@ The **AI Director** is a chat panel that can edit your timeline, generate media,
 ### 1. Supported Providers
 
 - **Ollama** (default, local) — `http://localhost:11434`
-- **OpenAI-compatible** — OpenAI, Groq, OpenRouter, local vLLM/llama.cpp, etc.
+- **OpenAI-compatible** — OpenAI, Groq, OpenRouter, Anthropic, local vLLM/llama.cpp, etc.
 
 ### 2. Provider Configuration
 
 1. Open **Settings** → **AI Director Settings**.
 2. Select the provider:
-   - **Ollama (local)**: enter your Ollama server URL and model name (e.g. `llama3`).
-   - **OpenAI-compatible**: enter the base URL (e.g. `https://api.openai.com/v1`), paste your API key, and enter the model name (e.g. `gpt-4o-mini`).
-3. Click **Save Settings**.
+   - **Ollama (local)**: enter your Ollama server URL and model name (e.g. `llama3.2`).
+   - **OpenAI-compatible**: enter the base URL (e.g. `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`), paste your API key, and enter the model name (e.g. `gpt-4o-mini`, `openai/gpt-4o-mini`, or any custom ID).
+3. If the model you want is not in the dropdown, type the exact model ID and press **Enter**.
+4. Click **Save Settings**.
 
-API keys are stored in your operating system's credential manager.
+Settings are saved to `localStorage` and also synced to the Tauri backend when the Rust commands are available.
 
 ### 3. Install Ollama (if using Ollama)
 
 1. Download and install Ollama from [ollama.com](https://ollama.com).
-2. Pull a capable model (Llama-3 is recommended for tool use):
+2. Pull a capable model (Llama 3.x is recommended for tool use):
 
    ```bash
-   ollama pull llama3
+   ollama pull llama3.2
    ```
 
 3. Verify the server is reachable:
@@ -147,5 +159,13 @@ You can also turn any imported image into a video without typing in the chat:
 - **Media Logic**: `src-tauri/src/media_engine.rs` and `src-tauri/src/ai_engine.rs`
 - **AI Provider Abstraction**: `src-tauri/src/ai_provider.rs`
 - **MCP Server**: `src-tauri/src/bin/mcp_server.rs`
+- **Type check**: `npm run typecheck` (`tsc --noEmit`, uses the root `tsconfig.json`)
 - **Tests**: `npm test` (frontend), `cargo test --all-targets` (backend)
 - **Build**: `npm run tauri build`
+- **Sticker generation**: `src-tauri/src/sticker_engine.rs` (shapes are drawn with signed-distance geometry and supersampled; no fonts or network required)
+- **Template definitions**: `src/lib/templatesCatalog.ts`; applied by `src/services/libraryActions.ts`
+- **Key UI Components**:
+  - `src/components/DualViewer.tsx`
+  - `src/components/EditorToolbar.tsx`
+  - `src/components/LibraryPanel.tsx`
+  - `src/components/FilmoraTimeline.tsx`

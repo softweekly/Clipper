@@ -1,6 +1,8 @@
 import type React from "react";
 import { useProjectStore } from "../store/projectStore";
-import type { Transform } from "../types/project";
+import type { Transform, Effect } from "../types/project";
+import { EFFECT_CATALOG } from "../lib/effectsCatalog";
+import { LibraryPanel, type LibraryItem, type LibraryCategory } from "./LibraryPanel";
 import { KeyframesEditor } from "./KeyframesEditor";
 
 interface EffectsPanelProps {
@@ -44,6 +46,16 @@ const AUDIO_FILTERS = [
   { id: "audio-normalize", label: "Normalize Loudness" },
   { id: "audio-noise-reduction", label: "Noise Reduction" },
 ];
+
+function effectFromItem(item: LibraryItem): Effect {
+  if (item.id.startsWith("audio-")) {
+    return { id: item.id, type: "audio_filter", params: { ...(item.params || {}) }, enabled: item.enabled ?? true };
+  }
+  if (item.id === "chroma-key") {
+    return { id: "chroma-key", type: "ai_segmentation", params: { ...(item.params || {}) }, enabled: item.enabled ?? true };
+  }
+  return { id: item.id, type: "color", params: { ...(item.params || {}) }, enabled: item.enabled ?? true };
+}
 
 export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) => {
   const {
@@ -120,14 +132,31 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
     blend: Number(chromaKeyEffect?.params.blend ?? 0.1),
   };
 
+  const effectCategories: LibraryCategory[] = EFFECT_CATALOG.map((category) => ({
+    ...category,
+    items: category.items.map((item) => ({
+      ...item,
+      disabled: !selectedClipId,
+    })),
+  }));
+
   if (!selectedClip || !selectedClipId) {
     return (
       <div className="flex flex-col h-full bg-[#121212] text-white overflow-hidden">
         <div className="p-3 border-b border-[#222]">
-          <h2 className="text-sm font-bold text-[#ddd]">Effects</h2>
+          <h2 className="text-sm font-bold text-[#ddd]">Effects Library</h2>
         </div>
-        <div className="flex-1 flex flex-col items-center justify-center text-[#555] p-6">
-          <p className="text-xs text-center">Select a clip on the timeline to adjust effects.</p>
+        <div className="flex-1 overflow-y-auto">
+          <LibraryPanel
+            title=""
+            categories={effectCategories}
+            onItemClick={(item) => {
+              if (!selectedClipId) return;
+              updateClipEffects(selectedClipId, effectFromItem(item));
+            }}
+            emptyMessage="No effects available."
+          />
+          <div className="p-4 text-[10px] text-center text-[#555]">Select a clip on the timeline to apply effects.</div>
         </div>
       </div>
     );
@@ -139,6 +168,16 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
         <h2 className="text-sm font-bold text-[#ddd]">Effects: {selectedClip.assetId}</h2>
       </div>
       <div className="flex-1 overflow-y-auto p-3 space-y-5">
+        {/* Effects Library */}
+        <div className="space-y-2">
+          <LibraryPanel
+            title="Library"
+            categories={effectCategories}
+            onItemClick={(item) => updateClipEffects(selectedClipId, effectFromItem(item))}
+            emptyMessage="No effects available."
+          />
+        </div>
+
         {/* Opacity */}
         <div className="space-y-1">
           <label className="text-[11px] font-medium text-[#aaa]">Opacity</label>

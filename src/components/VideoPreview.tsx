@@ -8,12 +8,19 @@ interface VideoPreviewProps {
   isPlaying: boolean;
   previewQuality?: "full" | "half" | "quarter";
   onTimeUpdate?: (time: number) => void;
+  sourceAssetId?: string | null;
+  onSourcePlaybackState?: (isPlaying: boolean) => void;
+  isLooping?: boolean;
 }
 
 interface ActiveLayer {
   clip: Clip;
   asset: MediaAsset;
-  src: string;
+  src?: string;
+  isText?: boolean;
+  isImage?: boolean;
+  text?: string;
+  textStyle?: { fontSize: number; fontWeight: string; color: string; background: string; position: "center" | "lower_third" | "top" };
 }
 
 function getVideoSrc(asset: MediaAsset, quality: "full" | "half" | "quarter" = "full"): string | undefined {
@@ -22,7 +29,7 @@ function getVideoSrc(asset: MediaAsset, quality: "full" | "half" | "quarter" = "
     path = asset.proxyPath;
   }
   if (!path) return undefined;
-  if (path.includes(":\\") || path.startsWith("/")) {
+  if (/^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("/") || path.startsWith("\\\\")) {
     try {
       return convertFileSrc(path);
     } catch {
@@ -115,34 +122,90 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   isPlaying,
   previewQuality = "full",
   onTimeUpdate,
+  sourceAssetId,
+  onSourcePlaybackState,
+  isLooping = false,
 }) => {
   const { timeline, playheadPosition, mediaBin, captions } = useProjectStore();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const sourceMediaRef = useRef<HTMLMediaElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number | null>(null);
   const [activeLayers, setActiveLayers] = useState<ActiveLayer[]>([]);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const sourceAsset = sourceAssetId
+    ? mediaBin.find((asset) => asset.id === sourceAssetId)
+    : undefined;
+  const sourceSrc = sourceAsset ? getVideoSrc(sourceAsset, previewQuality) : undefined;
 
-  // Determine active clips per video track at the current playhead.
+  useEffect(() => {
+    setPlaybackError(null);
+  }, [sourceSrc]);
+
+  // Determine active clips per video track at the current playhead,
+  // or a single source asset if in source preview mode.
   useEffect(() => {
     const layers: ActiveLayer[] = [];
-    for (const track of timeline.tracks) {
-      if (track.type !== "video" || track.visible === false) continue;
-      const clip = track.clips.find(
-        (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
-      );
-      if (!clip) continue;
-      const asset = mediaBin.find((a) => a.id === clip.assetId);
-      if (!asset?.path) continue;
-      const src = getVideoSrc(asset, previewQuality);
-      if (!src) continue;
-      layers.push({ clip, asset, src });
+    if (sourceAssetId) {
+      const asset = mediaBin.find((a) => a.id === sourceAssetId);
+      if (asset?.path) {
+        const src = getVideoSrc(asset, previewQuality);
+        if (src) {
+          layers.push({
+            clip: {
+              id: `source-${sourceAssetId}`,
+              assetId: asset.id,
+              startTime: 0,
+              duration: asset.duration,
+              offset: 0,
+              layer: 0,
+              effects: [],
+              opacity: 1,
+              volume: 1,
+              transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+              keyframes: {},
+              speed: 1,
+            } as Clip,
+            asset,
+            src,
+          });
+        }
+      }
+    } else {
+      for (const track of timeline.tracks) {
+        if (track.type !== "video" || track.visible === false) continue;
+        const clip = track.clips.find(
+          (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
+        );
+        if (!clip) continue;
+        const asset = mediaBin.find((a) => a.id === clip.assetId);
+        if (!asset) continue;
+
+        if (asset.type === "text") {
+          const textEffect = clip.effects.find((e) => e.id === "text-overlay" && e.enabled !== false);
+          layers.push({
+            clip,
+            asset,
+            isText: true,
+            text: (textEffect?.params.text as string) || asset.name,
+            textStyle: textEffect?.params.style as ActiveLayer["textStyle"],
+          });
+        } else if (asset.path) {
+          const src = getVideoSrc(asset, previewQuality);
+          if (src) {
+            layers.push({ clip, asset, src, isImage: asset.type === "image" });
+          }
+        }
+      }
     }
     setActiveLayers(layers);
-  }, [timeline, playheadPosition, mediaBin, previewQuality]);
+  }, [timeline, playheadPosition, mediaBin, previewQuality, sourceAssetId]);
 
   // Seek each active video to the correct relative time.
   useEffect(() => {
+    if (sourceAssetId) return;
+
     for (const layer of activeLayers) {
       const video = videoRefs.current.get(layer.clip.id);
       if (!video) continue;
@@ -152,10 +215,26 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         video.currentTime = Math.max(0, relativeTime);
       }
     }
-  }, [playheadPosition, activeLayers]);
+  }, [playheadPosition, activeLayers, sourceAssetId]);
 
   // Play/pause all active videos and keep playback rate in sync.
   useEffect(() => {
+    if (sourceAssetId) {
+      const media = sourceMediaRef.current;
+      if (!media) return;
+
+      if (isPlaying) {
+        void media.play().catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          setPlaybackError(`Playback failed: ${message}`);
+          onSourcePlaybackState?.(false);
+        });
+      } else {
+        media.pause();
+      }
+      return;
+    }
+
     for (const layer of activeLayers) {
       const video = videoRefs.current.get(layer.clip.id);
       if (!video) continue;
@@ -169,7 +248,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
         video.pause();
       }
     }
-  }, [isPlaying, activeLayers]);
+  }, [isPlaying, activeLayers, sourceAssetId, onSourcePlaybackState]);
 
   const needsCanvas = activeLayers.some((layer) => hasChromaKey(layer.clip.effects));
 
@@ -228,6 +307,10 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const handleTimeUpdate = (layer: ActiveLayer) => {
     const video = videoRefs.current.get(layer.clip.id);
     if (!video || !onTimeUpdate) return;
+    if (sourceAssetId) {
+      onTimeUpdate(video.currentTime);
+      return;
+    }
     const speed = layer.clip.speed ?? 1;
     const absoluteTime = layer.clip.startTime + (video.currentTime - layer.clip.offset) / speed;
     onTimeUpdate(absoluteTime);
@@ -243,7 +326,30 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden"
       style={{ willChange: "contents" }}
     >
-      {activeLayers.length > 0 ? (
+      {sourceAsset?.type === "image" && sourceSrc ? (
+        <img
+          data-testid="source-preview-image"
+          src={sourceSrc}
+          alt={sourceAsset.name}
+          className="max-w-full max-h-full object-contain"
+        />
+      ) : sourceAsset?.type === "audio" && sourceSrc ? (
+        <audio
+          data-testid="source-preview-audio"
+          ref={(element) => {
+            sourceMediaRef.current = element;
+          }}
+          src={sourceSrc}
+          controls
+          loop={isLooping}
+          onPlay={() => onSourcePlaybackState?.(true)}
+          onPause={() => onSourcePlaybackState?.(false)}
+          onEnded={() => onSourcePlaybackState?.(false)}
+          onTimeUpdate={(event) => onTimeUpdate?.(event.currentTarget.currentTime)}
+          onError={() => setPlaybackError("Unable to play this audio file. Check its format and file access.")}
+          className="w-4/5"
+        />
+      ) : activeLayers.length > 0 ? (
         <>
           <div className="relative w-full h-full" style={{ visibility: needsCanvas ? "hidden" : "visible" }}>
             {activeLayers.map((layer, index) => {
@@ -272,14 +378,79 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
               const filter = cssFilterFromEffects(clip.effects, keyframes, localTime);
               const mixBlendMode = blendModeFromEffects(clip.effects);
 
+              if (layer.isText) {
+                const style = layer.textStyle ?? {
+                  fontSize: 48,
+                  fontWeight: "bold",
+                  color: "#ffffff",
+                  background: "transparent",
+                  position: "center",
+                };
+                let alignClass = "items-center justify-center";
+                if (style.position === "top") alignClass = "items-start justify-center pt-12";
+                if (style.position === "lower_third") alignClass = "items-end justify-center pb-12";
+                return (
+                  <div
+                    key={`text-${layer.clip.id}`}
+                    className={`absolute inset-0 flex ${alignClass} pointer-events-none`}
+                    style={{
+                      opacity,
+                      mixBlendMode: mixBlendMode === "normal" ? undefined : (mixBlendMode as React.CSSProperties["mixBlendMode"]),
+                      transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scaleX}, ${transform.scaleY}) rotate(${transform.rotation}deg)`,
+                      zIndex: index + 10,
+                    }}
+                  >
+                    <span
+                      className="text-center px-4 py-2"
+                      style={{
+                        fontSize: style.fontSize,
+                        fontWeight: style.fontWeight,
+                        color: style.color,
+                        background: style.background,
+                        textShadow: "0 1px 4px rgba(0,0,0,0.8)",
+                        lineHeight: 1.1,
+                      }}
+                    >
+                      {layer.text}
+                    </span>
+                  </div>
+                );
+              }
+
+              if (layer.isImage) {
+                return (
+                  <img
+                    key={`image-${layer.clip.id}`}
+                    data-testid="preview-image-layer"
+                    src={layer.src}
+                    alt={layer.asset.name}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                    style={{
+                      filter,
+                      opacity,
+                      mixBlendMode:
+                        mixBlendMode === "normal"
+                          ? undefined
+                          : (mixBlendMode as React.CSSProperties["mixBlendMode"]),
+                      transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scaleX}, ${transform.scaleY}) rotate(${transform.rotation}deg)`,
+                      zIndex: index + 1,
+                    }}
+                  />
+                );
+              }
+
               return (
                 <video
                   key={layer.clip.id}
+                  data-testid={sourceAssetId ? "source-preview-video" : undefined}
                   ref={(el) => {
                     if (el) videoRefs.current.set(layer.clip.id, el);
                     else videoRefs.current.delete(layer.clip.id);
+                    if (sourceAssetId) sourceMediaRef.current = el;
                   }}
                   src={layer.src}
+                  controls={Boolean(sourceAssetId)}
+                  loop={Boolean(sourceAssetId) && isLooping}
                   className="absolute inset-0 w-full h-full object-contain"
                   style={{
                     filter,
@@ -288,9 +459,13 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                     transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scaleX}, ${transform.scaleY}) rotate(${transform.rotation}deg)`,
                     willChange: "transform, opacity",
                     zIndex: index,
-                    pointerEvents: "none",
+                    pointerEvents: sourceAssetId ? "auto" : "none",
                   }}
                   onTimeUpdate={() => handleTimeUpdate(layer)}
+                  onPlay={sourceAssetId ? () => onSourcePlaybackState?.(true) : undefined}
+                  onPause={sourceAssetId ? () => onSourcePlaybackState?.(false) : undefined}
+                  onEnded={sourceAssetId ? () => onSourcePlaybackState?.(false) : undefined}
+                  onError={sourceAssetId ? () => setPlaybackError("Unable to play this video. Check its format and file access.") : undefined}
                   muted={index > 0}
                   playsInline
                 />
@@ -307,6 +482,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           {currentCaption && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 bg-black/70 text-white px-4 py-1.5 rounded text-sm font-medium max-w-[80%] text-center z-50">
               {currentCaption.text}
+            </div>
+          )}
+          {sourceAssetId && playbackError && (
+            <div role="alert" className="absolute bottom-3 left-3 right-3 z-50 rounded bg-red-950/90 px-3 py-2 text-xs text-red-200">
+              {playbackError}
             </div>
           )}
         </>

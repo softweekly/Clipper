@@ -5,7 +5,121 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Extensions FFmpeg can treat as a still image input (`-loop 1`).
+const STILL_IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif", "apng",
+];
+
+/// Cache of "does this input have an audio stream?" probes, keyed by path.
+fn audio_probe_cache() -> &'static Mutex<HashMap<String, bool>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// True when the path is a still image that must be looped to produce video.
+pub fn is_still_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| STILL_IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// True when FFmpeg would find an audio stream in this input.
+///
+/// Results are cached because a single export probes the same source many times.
+pub fn input_has_audio(path: &Path) -> bool {
+    if is_still_image(path) {
+        return false;
+    }
+    let key = path.to_string_lossy().to_string();
+    if let Ok(cache) = audio_probe_cache().lock() {
+        if let Some(cached) = cache.get(&key) {
+            return *cached;
+        }
+    }
+
+    let has_audio = path
+        .to_str()
+        .map(|p| {
+            Command::new("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=codec_type",
+                    "-of",
+                    "csv=p=0",
+                    p,
+                ])
+                .output()
+                .map(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+
+    if let Ok(mut cache) = audio_probe_cache().lock() {
+        cache.insert(key, has_audio);
+    }
+    has_audio
+}
+
+/// Root directory for throwaway render/thumbnail artifacts.
+///
+/// Keeping these under the OS cache directory (instead of the process working
+/// directory, which used to litter the repository) means they are easy to prune
+/// and never end up committed.
+pub fn scratch_root() -> Result<PathBuf, String> {
+    let root = dirs::cache_dir()
+        .ok_or("could not resolve the cache directory")?
+        .join("clipper")
+        .join("scratch");
+    std::fs::create_dir_all(&root).map_err(|e| format!("could not create scratch dir: {}", e))?;
+    Ok(root)
+}
+
+/// Delete scratch folders that have not been touched for six hours.
+fn prune_scratch(root: &Path) {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else { continue };
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let stale = modified.elapsed().map(|age| age > MAX_AGE).unwrap_or(false);
+        if stale {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(path);
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// Resolve a scratch output directory by name.
+///
+/// Relative names are placed under [`scratch_root`]; absolute paths are used as
+/// given so callers can still target a specific folder.
+pub fn resolve_scratch_dir(name: &str) -> Result<PathBuf, String> {
+    let root = scratch_root()?;
+    prune_scratch(&root);
+    let path = if Path::new(name).is_absolute() {
+        PathBuf::from(name)
+    } else {
+        root.join(name)
+    };
+    std::fs::create_dir_all(&path)
+        .map_err(|e| format!("could not create scratch subdir '{}': {}", name, e))?;
+    Ok(path)
+}
 
 pub struct MediaEngine {
     recording: Mutex<Option<Child>>,
@@ -417,6 +531,52 @@ impl MediaEngine {
         Ok(())
     }
 
+    /// One FFmpeg input (video source or looped still image) plus whether it
+    /// carries audio.
+    fn build_input(path: &str, offset: f64, duration: f64, fps: u32) -> SegmentInput {
+        let mut args: Vec<String> = Vec::new();
+        let still = is_still_image(Path::new(path));
+        if still {
+            // Loop the still for the whole segment so it behaves like a video clip.
+            args.extend([
+                "-loop".to_string(),
+                "1".to_string(),
+                "-framerate".to_string(),
+                fps.to_string(),
+                "-t".to_string(),
+                duration.to_string(),
+                "-i".to_string(),
+                path.to_string(),
+            ]);
+        } else {
+            args.extend([
+                "-ss".to_string(),
+                offset.to_string(),
+                "-t".to_string(),
+                duration.to_string(),
+                "-i".to_string(),
+                path.to_string(),
+            ]);
+        }
+        SegmentInput {
+            args,
+            has_audio: !still && input_has_audio(Path::new(path)),
+        }
+    }
+
+    /// A silent stereo input, used when a layer has no audio so that every
+    /// segment keeps the same stream layout for the concat demuxer.
+    fn silence_input(duration: f64) -> Vec<String> {
+        vec![
+            "-f".to_string(),
+            "lavfi".to_string(),
+            "-t".to_string(),
+            duration.to_string(),
+            "-i".to_string(),
+            "anullsrc=channel_layout=stereo:sample_rate=48000".to_string(),
+        ]
+    }
+
     fn render_single_layer_segment(
         layer: &RenderLayer,
         _duration: f64,
@@ -463,6 +623,14 @@ impl MediaEngine {
                 filter_parts.extend(effect_keyframe_filters(effect_id, kfs, layer.duration));
             }
         }
+        // Transform (position/scale/rotation, static or keyframed) applies to the
+        // single-layer path too, so "add a zoom here" renders on export.
+        filter_parts.extend(transform_filters(
+            layer,
+            layer.duration,
+            resolution.0,
+            resolution.1,
+        ));
         let video_filter = filter_parts.join(",");
 
         let mut audio_parts = vec![Self::atempo_chain(speed)];
@@ -477,17 +645,23 @@ impl MediaEngine {
         }
         let audio_filter = audio_parts.join(",");
 
-        let mut args: Vec<String> = vec![
-            "-y".to_string(),
-            "-ss".to_string(),
-            layer.offset.to_string(),
-            "-i".to_string(),
-            Path::new(&layer.path)
-                .to_str()
-                .ok_or("Invalid input path")?
-                .to_string(),
-            "-t".to_string(),
-            layer.duration.to_string(),
+        let mut args: Vec<String> = vec!["-y".to_string()];
+        let input = Self::build_input(&layer.path, layer.offset, layer.duration, fps);
+        args.extend(input.args.iter().cloned());
+
+        let audio_map = if input.has_audio {
+            "0:a:0".to_string()
+        } else {
+            // Append a silent track so the segment always carries audio for the concat demuxer.
+            args.extend(Self::silence_input(layer.duration));
+            "1:a:0".to_string()
+        };
+
+        args.extend([
+            "-map".to_string(),
+            "0:v:0".to_string(),
+            "-map".to_string(),
+            audio_map,
             "-vf".to_string(),
             video_filter,
             "-af".to_string(),
@@ -502,7 +676,7 @@ impl MediaEngine {
             "aac".to_string(),
             "-b:a".to_string(),
             "192k".to_string(),
-        ];
+        ]);
         args.extend(quality_args.iter().cloned());
         args.push(output.to_str().ok_or("Invalid output path")?.to_string());
 
@@ -610,6 +784,7 @@ impl MediaEngine {
         // Add inputs. Layers with transitions require two inputs (from + to).
         // Transition inputs need extra content beyond the interval duration so xfade has enough frames.
         let mut input_indices: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut input_audio: Vec<bool> = Vec::new();
         let mut next_input = 0usize;
         for layer in layers {
             let from_duration = if layer.transition.is_some() {
@@ -617,34 +792,18 @@ impl MediaEngine {
             } else {
                 layer.duration
             };
-            args.extend([
-                "-ss".to_string(),
-                layer.offset.to_string(),
-                "-t".to_string(),
-                from_duration.to_string(),
-                "-i".to_string(),
-                Path::new(&layer.path)
-                    .to_str()
-                    .ok_or("Invalid input path")?
-                    .to_string(),
-            ]);
+            let from_input = Self::build_input(&layer.path, layer.offset, from_duration, fps);
+            args.extend(from_input.args.iter().cloned());
             let from_idx = next_input;
+            input_audio.push(from_input.has_audio);
             next_input += 1;
 
             let to_idx = if let Some(ref transition) = layer.transition {
-                let to_duration = layer.duration * 1.5;
-                args.extend([
-                    "-ss".to_string(),
-                    transition.to_offset.to_string(),
-                    "-t".to_string(),
-                    to_duration.to_string(),
-                    "-i".to_string(),
-                    Path::new(&transition.to_path)
-                        .to_str()
-                        .ok_or("Invalid to path")?
-                        .to_string(),
-                ]);
+                let to_input =
+                    Self::build_input(&transition.to_path, transition.to_offset, from_duration, fps);
+                args.extend(to_input.args.iter().cloned());
                 let idx = next_input;
+                input_audio.push(to_input.has_audio);
                 next_input += 1;
                 Some(idx)
             } else {
@@ -659,9 +818,7 @@ impl MediaEngine {
         // Scale/pad and apply per-layer filters, opacity, transform, and transitions.
         for (i, layer) in layers.iter().enumerate() {
             let (from_idx, to_idx) = input_indices[i];
-            let scaled_label = format!("[v{}]", i);
             let opacity = layer.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
-            let mut chain_parts: Vec<String>;
 
             let speed = layer.speed.unwrap_or(1.0) as f64;
             let setpts = if (speed - 1.0).abs() > 0.001 {
@@ -675,59 +832,77 @@ impl MediaEngine {
                 "".to_string()
             };
 
-            if let Some(ref transition) = layer.transition {
+            // `head` is the filter chain up to (but excluding) the output label.
+            let head = if let Some(ref transition) = layer.transition {
                 let to_idx = to_idx.ok_or("Missing transition to input")?;
                 let xfade_name = Self::xfade_name(&transition.transition_type);
                 let xfade_offset = transition.duration / 2.0;
-                chain_parts = vec![format!(
-                    "[{from}]setpts=PTS/{speed}[sp{idx}];[{to}]setpts=PTS/{speed}[sp2{idx}];[sp{idx}][sp2{idx}]xfade=transition={xfade}:duration={dur}:offset={offset}[lt{idx}]",
+                let normalized_speed = format!("{:.6}", speed)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string();
+                filter_chains.push(format!(
+                    "[{from}]setpts=PTS/{speed},fps={fps},settb=AVTB[sp{idx}];                     [{to}]setpts=PTS/{speed},fps={fps},settb=AVTB[sp2{idx}];                     [sp{idx}][sp2{idx}]xfade=transition={xfade}:duration={dur}:offset={offset}[lt{idx}]",
                     from = from_idx,
                     to = to_idx,
-                    speed = format!("{:.6}", speed).trim_end_matches('0').trim_end_matches('.'),
+                    speed = normalized_speed,
+                    fps = fps,
                     idx = i,
                     xfade = xfade_name,
                     dur = transition.duration,
                     offset = xfade_offset
-                )];
-                chain_parts.push(format!(
+                ));
+                format!(
                     "[lt{}]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
                     i, w, h, w, h
-                ));
-            } else {
-                chain_parts = vec![format!(
-                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black{setpts}[v{i}]",
+                )
+            } else if is_still_image(Path::new(&layer.path)) {
+                // Still images keep their alpha so stickers composite cleanly.
+                format!(
+                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,                     pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0{setpts}",
                     from = from_idx,
                     w = w,
                     h = h,
-                    setpts = setpts,
-                    i = i
-                )];
-            }
+                    setpts = setpts
+                )
+            } else {
+                format!(
+                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,                     pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black{setpts}",
+                    from = from_idx,
+                    w = w,
+                    h = h,
+                    setpts = setpts
+                )
+            };
 
+            let mut extras: Vec<String> = Vec::new();
             if let Some(ref f) = layer.filter {
                 if !f.is_empty() {
-                    chain_parts.push(f.clone());
+                    extras.push(f.clone());
                 }
             }
             if opacity < 1.0 - f32::EPSILON {
-                chain_parts.push(format!("format=yuva420p,colorchannelmixer=aa={}", opacity));
+                extras.push(format!("format=yuva420p,colorchannelmixer=aa={}", opacity));
             }
             if let Some(ref kfs) = layer.opacity_keyframes {
                 if opacity >= 1.0 - f32::EPSILON {
-                    chain_parts.push("format=yuva420p".to_string());
+                    extras.push("format=yuva420p".to_string());
                 }
-                chain_parts.extend(opacity_keyframe_filters(kfs, layer.duration));
+                extras.extend(opacity_keyframe_filters(kfs, layer.duration));
             }
             if let Some(ref effects) = layer.effect_keyframes {
                 for (effect_id, kfs) in effects {
-                    chain_parts.extend(effect_keyframe_filters(effect_id, kfs, layer.duration));
+                    extras.extend(effect_keyframe_filters(effect_id, kfs, layer.duration));
                 }
             }
-            chain_parts.extend(transform_keyframe_filters(layer, layer.duration, w, h));
-            // For non-transition paths chain_parts already ends with [v{i}]; for transitions append label.
-            if layer.transition.is_some() {
-                filter_chains.push(format!("{}{}", chain_parts.join(","), scaled_label));
-            }
+            extras.extend(transform_filters(layer, layer.duration, w, h));
+
+            let suffix = if extras.is_empty() {
+                String::new()
+            } else {
+                format!(",{}", extras.join(","))
+            };
+            filter_chains.push(format!("{}{}[v{}]", head, suffix, i));
         }
 
         // Build overlay chain from bottom to top.
@@ -752,9 +927,15 @@ impl MediaEngine {
                 _ => "".to_string(),
             };
             if blend_param.is_empty() {
+                // `format=auto` keeps RGBA overlays (stickers) blending correctly.
+                let overlay_format = if is_still_image(Path::new(&layers[i].path)) {
+                    "auto"
+                } else {
+                    "yuv420"
+                };
                 filter_chains.push(format!(
-                    "{}{}overlay=format=yuv420{}",
-                    current_label, top_label, out_label
+                    "{}{}overlay=format={}{}",
+                    current_label, top_label, overlay_format, out_label
                 ));
             } else {
                 filter_chains.push(format!(
@@ -770,7 +951,14 @@ impl MediaEngine {
         }
 
         // Map audio from the bottom layer. If it has a transition, both inputs carry audio; pick the from input.
-        let audio_input = input_indices[0].0.to_string();
+        let bottom_index = input_indices[0].0;
+        let audio_input = if input_audio.get(bottom_index).copied().unwrap_or(false) {
+            format!("{}:a", bottom_index)
+        } else {
+            // The bottom layer is silent (e.g. an image): add a silent source instead.
+            args.extend(Self::silence_input(layers[0].duration));
+            format!("{}:a", next_input)
+        };
         let bottom = &layers[0];
         let speed = bottom.speed.unwrap_or(1.0) as f64;
         let mut audio_parts = vec![Self::atempo_chain(speed)];
@@ -783,7 +971,7 @@ impl MediaEngine {
                 audio_parts.push(f.clone());
             }
         }
-        let audio_chain = format!("[{}:a]{}[audio]", audio_input, audio_parts.join(","));
+        let audio_chain = format!("[{}]{}[audio]", audio_input, audio_parts.join(","));
         filter_chains.push(audio_chain);
         args.extend([
             "-filter_complex".to_string(),
@@ -829,8 +1017,11 @@ impl MediaEngine {
         quality_args: &[String],
     ) -> Result<(), String> {
         let scale_pad = format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
-            resolution.0, resolution.1, resolution.0, resolution.1
+            // `fps` + `settb` normalise stills and mismatched source frame rates so
+            // xfade accepts both inputs (it requires an identical timebase).
+            "fps={fps},settb=AVTB,scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+            resolution.0, resolution.1, resolution.0, resolution.1,
+            fps = fps
         );
 
         // xfade offset is the point in the first input where the transition begins.
@@ -848,29 +1039,52 @@ impl MediaEngine {
             xfade_offset = xfade_offset
         );
 
+        let total_duration = duration + from_portion;
+        let from_input = Self::build_input(
+            &transition.from_path,
+            (transition.from_offset - from_portion).max(0.0),
+            total_duration,
+            fps,
+        );
+        let to_input = Self::build_input(
+            &transition.to_path,
+            transition.to_offset,
+            total_duration,
+            fps,
+        );
+
+        let mut args: Vec<String> = vec!["-y".to_string()];
+        args.extend(from_input.args.iter().cloned());
+        args.extend(to_input.args.iter().cloned());
+
+        // acrossfade needs audio on both sides, so substitute silence for stills
+        // and for clips that have no audio stream at all.
+        let mut next_input = 2usize;
+        let from_audio = if from_input.has_audio {
+            "0:a".to_string()
+        } else {
+            args.extend(Self::silence_input(total_duration));
+            next_input += 1;
+            format!("{}:a", next_input - 1)
+        };
+        let to_audio = if to_input.has_audio {
+            "1:a".to_string()
+        } else {
+            args.extend(Self::silence_input(total_duration));
+            next_input += 1;
+            format!("{}:a", next_input - 1)
+        };
+
         let audio_filter = format!(
-            "[0:a][1:a]acrossfade=d={duration}[audio]",
+            "[{from}][{to}]acrossfade=d={duration}[audio]",
+            from = from_audio,
+            to = to_audio,
             duration = duration
         );
 
-        let mut args: Vec<String> = vec![
-            "-y".to_string(),
-            "-ss".to_string(),
-            (transition.from_offset - from_portion).max(0.0).to_string(),
-            "-i".to_string(),
-            Path::new(&transition.from_path)
-                .to_str()
-                .ok_or("Invalid from path")?
-                .to_string(),
-            "-ss".to_string(),
-            transition.to_offset.to_string(),
-            "-i".to_string(),
-            Path::new(&transition.to_path)
-                .to_str()
-                .ok_or("Invalid to path")?
-                .to_string(),
+        args.extend([
             "-t".to_string(),
-            (duration + from_portion).to_string(),
+            total_duration.to_string(),
             "-filter_complex".to_string(),
             format!("{};{}", video_filter, audio_filter),
             "-map".to_string(),
@@ -887,7 +1101,7 @@ impl MediaEngine {
             "aac".to_string(),
             "-b:a".to_string(),
             "192k".to_string(),
-        ];
+        ]);
         args.extend(quality_args.iter().cloned());
         args.push(output.to_str().ok_or("Invalid output path")?.to_string());
 
@@ -1101,6 +1315,15 @@ impl MediaEngine {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// A single FFmpeg input for one layer of a segment.
+pub struct SegmentInput {
+    /// Ready-to-use input arguments (`-ss/-i`, or `-loop 1 ... -i`).
+    pub args: Vec<String>,
+    /// Whether the input exposes an audio stream we can map.
+    pub has_audio: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptionSegment {
     pub start: f64,
     pub end: f64,
@@ -1260,85 +1483,205 @@ fn effect_keyframe_filters(effect_id: &str, keyframes: &[Keyframe], duration: f6
     parts
 }
 
-fn transform_keyframe_filters(layer: &RenderLayer, duration: f64, w: u32, h: u32) -> Vec<String> {
-    let x_kf = layer.transform_x_keyframes.as_deref();
-    let y_kf = layer.transform_y_keyframes.as_deref();
-    let sx_kf = layer.transform_scale_x_keyframes.as_deref();
-    let sy_kf = layer.transform_scale_y_keyframes.as_deref();
-    let rot_kf = layer.transform_rotation_keyframes.as_deref();
-
-    let mut all_times: Vec<f64> = vec![0.0, duration];
-    for kfs in [x_kf, y_kf, sx_kf, sy_kf, rot_kf].iter().copied().flatten() {
-        for k in kfs {
-            all_times.push(k.time);
-        }
+/// Build a piecewise-linear expression over `tvar` that reproduces the
+/// keyframe curve, clamping outside the first/last keyframe. Commas are escaped
+/// for FFmpeg filter argument parsing.
+fn piecewise_keyframe_expr(keyframes: &[Keyframe], tvar: &str) -> String {
+    let mut sorted: Vec<&Keyframe> = keyframes.iter().collect();
+    sorted.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    if sorted.is_empty() {
+        return "0".to_string();
     }
-    all_times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    all_times.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    if sorted.len() == 1 {
+        return format!("{:.6}", sorted[0].value);
+    }
 
-    let mut parts = vec![];
-    for window in all_times.windows(2) {
-        let (start, end) = (window[0], window[1]);
-        if end - start < 0.001 {
-            continue;
+    let first = sorted[0];
+    let last = sorted[sorted.len() - 1];
+    // Default (after the final keyframe) is the last value.
+    let mut expr = format!("{:.6}", last.value);
+
+    for pair in sorted.windows(2).rev() {
+        let (a, b) = (pair[0], pair[1]);
+        let segment = if a.interpolation == "hold" || b.interpolation == "hold" {
+            format!("{:.6}", a.value)
+        } else {
+            format!(
+                "{:.6}+({:.6}-{:.6})*({tv}-{:.6})/{:.6}",
+                a.value,
+                b.value,
+                a.value,
+                a.time,
+                (b.time - a.time).max(1e-6),
+                tv = tvar
+            )
+        };
+        expr = format!(
+            "if(between({tv}\\,{:.6}\\,{:.6})\\,{}\\,{})",
+            a.time, b.time, segment, expr,
+            tv = tvar
+        );
+    }
+
+    format!(
+        "if(lt({tv}\\,{:.6})\\,{:.6}\\,{})",
+        first.time,
+        first.value,
+        expr,
+        tv = tvar
+    )
+}
+
+/// Translate a clip transform (static values plus optional keyframes) into
+/// FFmpeg filters.
+///
+/// Scaling uses `eval=frame`, and position uses `crop`, whose `x`/`y` accept
+/// per-frame expressions, so both animate correctly. Rotation is animated with
+/// `rotate`'s angle expression. FFmpeg's `scale`/`crop`/`pad` filters do not
+/// support the `enable` timeline option, so per-interval values are expressed as
+/// continuous expressions instead.
+fn transform_filters(layer: &RenderLayer, _duration: f64, w: u32, h: u32) -> Vec<String> {
+    let base = layer.transform.as_ref();
+    let sx_base = base.map(|t| t.scale_x).unwrap_or(1.0);
+    let sy_base = base.map(|t| t.scale_y).unwrap_or(1.0);
+    let x_base = base.map(|t| t.x).unwrap_or(0.0);
+    let y_base = base.map(|t| t.y).unwrap_or(0.0);
+    let rot_base = base.map(|t| t.rotation).unwrap_or(0.0);
+
+    let non_empty = |kfs: Option<&Vec<Keyframe>>| -> Option<Vec<Keyframe>> {
+        kfs.filter(|k| !k.is_empty()).cloned()
+    };
+    let sx_kf = non_empty(layer.transform_scale_x_keyframes.as_ref());
+    let sy_kf = non_empty(layer.transform_scale_y_keyframes.as_ref());
+    let x_kf = non_empty(layer.transform_x_keyframes.as_ref());
+    let y_kf = non_empty(layer.transform_y_keyframes.as_ref());
+    let rot_kf = non_empty(layer.transform_rotation_keyframes.as_ref());
+
+    let mut parts: Vec<String> = Vec::new();
+
+    let scale_is_animated = sx_kf.is_some() || sy_kf.is_some();
+    let has_scale = scale_is_animated
+        || (sx_base - 1.0).abs() > 1e-3
+        || (sy_base - 1.0).abs() > 1e-3;
+
+    // Conservative lower bound of the animated scale, used to decide whether the
+    // frame always provides enough overflow for crop-based panning.
+    let min_scale = |kfs: &Option<Vec<Keyframe>>, base_value: f32| -> f32 {
+        match kfs {
+            Some(k) => k
+                .iter()
+                .map(|kf| kf.value)
+                .fold(f32::INFINITY, f32::min)
+                * base_value,
+            None => base_value,
         }
-        let mid = (start + end) / 2.0;
+    };
+    let scale_floor = min_scale(&sx_kf, sx_base).min(min_scale(&sy_kf, sy_base));
 
-        let base = layer.transform.as_ref();
-        let x = evaluate_keyframes(x_kf.unwrap_or(&[]), mid) + base.map(|t| t.x).unwrap_or(0.0);
-        let y = evaluate_keyframes(y_kf.unwrap_or(&[]), mid) + base.map(|t| t.y).unwrap_or(0.0);
-        let sx =
-            evaluate_keyframes(sx_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_x).unwrap_or(1.0);
-        let sy =
-            evaluate_keyframes(sy_kf.unwrap_or(&[]), mid) * base.map(|t| t.scale_y).unwrap_or(1.0);
-        let rotation = evaluate_keyframes(rot_kf.unwrap_or(&[]), mid)
-            + base.map(|t| t.rotation).unwrap_or(0.0);
+    if has_scale {
+        let sx_expr = match &sx_kf {
+            Some(k) => format!("({})*{:.6}", piecewise_keyframe_expr(k, "t"), sx_base),
+            None => format!("{:.6}", sx_base),
+        };
+        let sy_expr = match &sy_kf {
+            Some(k) => format!("({})*{:.6}", piecewise_keyframe_expr(k, "t"), sy_base),
+            None => format!("{:.6}", sy_base),
+        };
+        parts.push(format!(
+            "scale=eval=frame:w='trunc(iw*({sx})/2)*2':h='trunc(ih*({sy})/2)*2':flags=lanczos",
+            sx = sx_expr,
+            sy = sy_expr
+        ));
+    }
 
-        if x != 0.0 || y != 0.0 {
-            let tx = x.round() as i32;
-            let ty = y.round() as i32;
+    let _position_is_animated = x_kf.is_some() || y_kf.is_some();
+    let has_offset = x_base.abs() > 1e-3 || y_base.abs() > 1e-3;
+
+    if has_scale && scale_floor >= 1.0 {
+        // Crop a canvas-sized window out of the scaled frame, panning with the
+        // (possibly animated) transform offsets.
+        let x_expr = match &x_kf {
+            Some(k) => format!(
+                "(iw-ow)/2+({})*({:.6})",
+                piecewise_keyframe_expr(k, "t"),
+                1.0
+            ),
+            None => format!("(iw-ow)/2+({:.6})", x_base),
+        };
+        let y_expr = match &y_kf {
+            Some(k) => format!(
+                "(ih-oh)/2+({})*({:.6})",
+                piecewise_keyframe_expr(k, "t"),
+                1.0
+            ),
+            None => format!("(ih-oh)/2+({:.6})", y_base),
+        };
+        let x_expr = if x_kf.is_none() && !has_offset {
+            "(iw-ow)/2".to_string()
+        } else {
+            x_expr
+        };
+        let y_expr = if y_kf.is_none() && !has_offset {
+            "(ih-oh)/2".to_string()
+        } else {
+            y_expr
+        };
+        parts.push(format!(
+            "crop={w}:{h}:x='{x}':y='{y}'",
+            w = w,
+            h = h,
+            x = x_expr,
+            y = y_expr
+        ));
+    } else if has_offset {
+        // No scale overflow: apply the offset statically inside a canvas pad.
+        let tx = x_base.round() as i32;
+        let ty = y_base.round() as i32;
+        if tx != 0 || ty != 0 {
             parts.push(format!(
-                "crop={}:{}:{}:{}:enable='between(t\\,{:.4}\\,{:.4})'",
-                w,
-                h,
-                -tx.min(0),
-                -ty.min(0),
-                start,
-                end
+                "crop={w}:{h}:{}:{}",
+                (-tx).max(0),
+                (-ty).max(0),
+                w = w,
+                h = h
             ));
             parts.push(format!(
-                "pad={}:{}:{}:{}:black:enable='between(t\\,{:.4}\\,{:.4})'",
-                w,
-                h,
+                "pad={w}:{h}:{}:{}:color=black@0",
                 tx.max(0),
                 ty.max(0),
-                start,
-                end
-            ));
-        }
-        if (sx - 1.0).abs() > 0.001 || (sy - 1.0).abs() > 0.001 {
-            parts.push(format!(
-                "scale=iw*{}:ih*{}:flags=lanczos:enable='between(t\\,{:.4}\\,{:.4})'",
-                sx, sy, start, end
-            ));
-            parts.push(format!(
-                "pad={}:{}:(ow-iw)/2:(oh-ih)/2:black:enable='between(t\\,{:.4}\\,{:.4})'",
-                w, h, start, end
-            ));
-        }
-        if rotation.abs() > 0.1 {
-            parts.push(format!(
-                "rotate=PI*{}:ow=ih:oh=ih:enable='between(t\\,{:.4}\\,{:.4})'",
-                rotation / 180.0,
-                start,
-                end
-            ));
-            parts.push(format!(
-                "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black:enable='between(t\\,{:.4}\\,{:.4})'",
-                w, h, w, h, start, end
+                w = w,
+                h = h
             ));
         }
     }
+
+    // Rotation: `rotate` accepts a per-frame angle expression.
+    let rotation_is_animated = rot_kf.is_some();
+    if rotation_is_animated || rot_base.abs() > 1e-3 {
+        let angle = match &rot_kf {
+            Some(k) => format!(
+                "({}+{:.6})*PI/180",
+                piecewise_keyframe_expr(k, "t"),
+                rot_base
+            ),
+            None => format!("{:.6}*PI/180", rot_base),
+        };
+        parts.push(format!(
+            "rotate='{angle}':ow=iw:oh=ih:c=black@0",
+            angle = angle
+        ));
+    }
+
+    // When the layer was scaled down, pad it back up to the canvas (centred).
+    // Scaled-up frames were already cropped back to canvas size above.
+    if has_scale && scale_floor < 1.0 {
+        parts.push(format!(
+            "pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0",
+            w = w,
+            h = h
+        ));
+    }
+
     parts
 }
 
