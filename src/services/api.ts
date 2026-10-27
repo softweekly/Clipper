@@ -91,6 +91,30 @@ export interface VoiceNoteTranscript {
   source: "whisper" | "elevenlabs";
 }
 
+export interface RecordingDeviceList {
+  video: string[];
+  audio: string[];
+  platform: string;
+}
+
+export type RecordingMode = "screen" | "webcam" | "audio";
+
+export interface RecordingRequest {
+  outputPath: string;
+  mode: RecordingMode;
+  crop?: { x: number; y: number; width: number; height: number } | null;
+  videoDevice?: string | null;
+  audioDevice?: string | null;
+  systemAudio?: boolean;
+  recordMic?: boolean;
+  fps?: number;
+  width?: number | null;
+  height?: number | null;
+}
+
+/** How a background was removed. */
+export type SegmentationMethod = "onnx" | "chroma_key";
+
 export interface SceneCut {
   time: number;
   score: number;
@@ -259,7 +283,8 @@ export const api = {
     return invoke("detect_hw_encoders");
   },
 
-  async removeBackground(inputPath: string, outputPath: string): Promise<void> {
+  /** Remove the background of a video (neural segmentation, with a key fallback). */
+  async removeBackground(inputPath: string, outputPath: string): Promise<SegmentationMethod> {
     return invoke("remove_background", { inputPath, outputPath });
   },
 
@@ -426,11 +451,18 @@ export const api = {
       handler(event.payload as { status: string; phase: string; kind?: string; path?: string });
     });
   },
-  async startRecording(outputPath: string, crop: unknown, recordMic: boolean): Promise<void> {
-    return invoke("start_recording", { outputPath, crop, recordMic });
+  /** Cameras and microphones available for recording. */
+  async listRecordingDevices(): Promise<RecordingDeviceList> {
+    return invoke("list_recording_devices");
   },
 
-  async stopRecording(): Promise<void> {
+  /** Start capturing the screen, a webcam, or the microphone. */
+  async startRecording(request: RecordingRequest): Promise<void> {
+    return invoke("start_recording", { request });
+  },
+
+  /** Stop the active recording and return the file that was written. */
+  async stopRecording(): Promise<string> {
     return invoke("stop_recording");
   },
 };

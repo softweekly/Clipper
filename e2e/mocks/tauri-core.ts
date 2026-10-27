@@ -10,6 +10,18 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         fps: 30,
       } as T);
     case "extract_thumbnails":
+    case "list_recording_devices":
+      return Promise.resolve({
+        video: ["Integrated Camera", "OBS Virtual Camera"],
+        audio: ["Microphone (Realtek(R) Audio)", "Stereo Mix (Realtek(R) Audio)"],
+        platform: "windows",
+      } as T);
+    case "start_recording":
+      return Promise.resolve(undefined as T);
+    case "stop_recording":
+      return Promise.resolve("C:/mock/recordings/clipper-recording.mp4" as T);
+    case "remove_background":
+      return Promise.resolve("onnx" as T);
     case "generate_captions":
       return Promise.resolve([
         { start: 0, end: 1.5, text: "hello world" },

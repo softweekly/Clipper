@@ -21,7 +21,7 @@
 ### 2. The Backend (Engine)
 
 - **Core**: Rust Tauri commands.
-- **Media Processing**: FFmpeg CLI for metadata, trimming, thumbnail extraction, export, proxy generation, screen recording, and audio waveform extraction.
+- **Media Processing**: FFmpeg CLI for metadata, trimming, thumbnail extraction, export, proxy generation, screen/webcam/microphone capture, background segmentation, and audio waveform extraction.
 - **Export**: renders each timeline clip segment with the best available video encoder (NVENC/AMF/QuickSync fallback to libx264), composites overlapping layers with `filter_complex`, and concatenates them; optional SRT caption burn-in.
 - **Voiceover Suite**: ElevenLabs text-to-speech with name-based voice resolution, per-account voice list caching, and model/voice-setting controls.
 - **AI Suite**:
@@ -67,7 +67,9 @@
 - [x] Keyframe animation for opacity, transform, and effects in preview and export.
 - [x] Undo/redo with **gesture-granular history** — a whole drag or slider sweep is one undo step; no-op edits are not recorded.
 - [x] Project save/load, recent projects, and autosave.
-- [x] Screen recording via `ffmpeg gdigrab`.
+- [x] **Recorder** with three modes: screen (full desktop or region, optional microphone or system-audio loopback), webcam (camera + resolution + optional mic, with a live preview), and microphone-only.
+- [x] **Webcam background removal** — green-screen keying applied to the imported clip, or neural segmentation run on the finished take (the UI reports which method ran).
+- [x] Device discovery for cameras and microphones, automatic import of every take into the media bin and timeline.
 - [x] Real Whisper captions with model download and SRT burn-in.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.
 - [x] AI Director with configurable provider (Ollama, OpenAI, OpenRouter, Anthropic, or any custom OpenAI-compatible endpoint).

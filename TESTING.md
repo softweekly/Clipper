@@ -209,6 +209,29 @@ cd src-tauri && cargo build --bin mcp_server
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeline_summary","arguments":{}}}' | cargo run --bin mcp_server
 ```
 
+### 5g. Recording Tests
+
+Command shape is unit-tested (no camera or desktop required); the UI flow is
+covered in the browser suite.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Device parsing | `cargo test --lib recording_tests` | Video/audio names extracted; "Alternative name" lines and duplicates ignored |
+| Screen + mic | `cargo test --lib recording_tests` | `gdigrab desktop`, `audio=<mic>`, `libx264`, output path last |
+| Screen, muted, cropped | `cargo test --lib recording_tests` | `-offset_x`/`-video_size` present and `-an` when no audio |
+| System audio | `cargo test --lib recording_tests` | Selected loopback device is used as the audio input |
+| Webcam + mic | `cargo test --lib recording_tests` | `video=<camera>`, requested size, audio stream present |
+| Webcam without mic | `cargo test --lib recording_tests` | `-an`, no `audio=` input |
+| Mic only | `cargo test --lib recording_tests` | `-vn`, AAC audio, no video encoder |
+| Missing devices | `cargo test --lib recording_tests` | Errors name the camera / microphone / audio device |
+| Unknown mode | `cargo test --lib recording_tests` | Falls back to screen capture |
+| Modes in the UI | Playwright E2E | Screen/Webcam/Mic buttons; audio-source picker with loopback option |
+| Record + import | Playwright E2E | Start → status shows recording → stop → clip added to the media bin and timeline |
+| Webcam UI | Playwright E2E | Camera list, resolution picker, preview element, three background options |
+| Green screen | Playwright E2E | Clip imported with the green-screen key enabled |
+| AI background | Playwright E2E | Segmentation runs on stop and the status reports neural segmentation |
+| Mic-only UI | Playwright E2E | No camera picker; output path ends in `.m4a` |
+
 ### 5f. Text-Based Editing Tests
 
 | Test | Command | Expected |
@@ -424,6 +447,8 @@ button is a silent no-op.
 | **21** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
 | **21b** | Import a 4K clip and wait a few seconds | A `*_proxy.mp4` is generated automatically and the preview switches to it (`Quality: Auto`) |
 | **21c** | Play a project with a 4K clip | The mixer plays the cached `.m4a` audio proxy instead of decoding the video again |
+| **21d** | Record the screen, then stop | The take appears in Project Media and on the timeline |
+| **21e** | Record from the webcam with “AI segmentation” selected | The background is removed on stop and the clip is imported |
 | **22** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
 | **22b** | Click a built-in sticker with a colour selected | A transparent PNG sticker is placed above the video at the playhead; it previews and exports with alpha |
 | **22c** | Import a PNG sticker, then click it | The image is copied into the sticker library and placed on the timeline |

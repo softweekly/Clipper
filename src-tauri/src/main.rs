@@ -15,8 +15,9 @@ use app::elevenlabs_client::{
 use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
 use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
-use app::project_manager::{ProjectManager, RecordingArea};
-use app::segmentation_engine::{SegmentationEngine, SegmentationModel};
+use app::media_engine::{RecordingDevices, RecordingRequest};
+use app::project_manager::ProjectManager;
+use app::segmentation_engine::{SegmentationEngine, SegmentationMethod, SegmentationModel};
 use app::sticker_engine::{StickerEntry, StickerSpec};
 use serde_json::Value;
 use std::path::Path;
@@ -260,7 +261,7 @@ async fn detect_hw_encoders() -> Result<Vec<String>, String> {
 }
 
 #[command]
-async fn remove_background(input_path: String, output_path: String) -> Result<(), String> {
+async fn remove_background(input_path: String, output_path: String) -> Result<SegmentationMethod, String> {
     SegmentationEngine::segment_human(
         Path::new(&input_path),
         Path::new(&output_path),
@@ -525,18 +526,22 @@ async fn render_sequence(input_paths: Vec<String>, output_path: String) -> Resul
 #[command]
 async fn start_recording(
     state: State<'_, MediaEngine>,
-    output_path: String,
-    crop: Option<RecordingArea>,
-    record_mic: bool,
+    request: RecordingRequest,
 ) -> Result<(), String> {
-    state
-        .start_recording(Path::new(&output_path), crop, record_mic)
-        .map_err(|e| e.to_string())
+    state.start_recording(&request)
 }
 
 #[command]
-async fn stop_recording(state: State<'_, MediaEngine>) -> Result<(), String> {
-    state.stop_recording().map_err(|e| e.to_string())
+async fn stop_recording(state: State<'_, MediaEngine>) -> Result<String, String> {
+    state
+        .stop_recording()
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+/// List cameras and microphones available for recording.
+#[command]
+async fn list_recording_devices() -> Result<RecordingDevices, String> {
+    Ok(MediaEngine::list_devices())
 }
 
 #[command]
@@ -963,6 +968,7 @@ fn main() {
             list_stickers,
             import_sticker_file,
             delete_sticker_file,
+            list_recording_devices,
             start_recording,
             stop_recording,
             chat_with_ai,

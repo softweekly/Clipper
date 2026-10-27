@@ -115,6 +115,40 @@ it, and sends it as your prompt:
 
 The **New** button at the top of the chat starts a fresh conversation.
 
+## 🎥 Recording
+
+The **Record** tab captures the screen, a webcam, or just the microphone. Each
+take is imported into **Project Media** and dropped on the timeline for you.
+
+### Modes
+
+- **Screen** — full desktop, or a 1280×720 region. Sound is optional:
+  **No audio**, **Microphone**, or **System audio**.
+  System audio needs a loopback device enabled in Windows (usually
+  **Stereo Mix**); pick it in the audio-device list.
+- **Webcam** — pick a camera, a resolution (720p / 1080p / device default), and
+  optionally a microphone. A live preview helps you frame the shot.
+- **Mic** — microphone only, saved as `.m4a`.
+
+Press the refresh button next to **Record** to re-scan cameras and microphones
+after plugging something in.
+
+### Removing the webcam background
+
+Choose **Background** in webcam mode:
+
+- **Keep background** — no processing.
+- **Green screen** — record in front of a green screen. The clip is imported with
+  the **Chroma Key** effect already enabled, so the preview and the export both
+  remove the green. This is the fast, real-time option.
+- **AI segmentation** — record normally; when you stop, Clipper runs the
+  segmentation model over the take and imports the version with the background
+  removed. The model is downloaded on first use, and a long take can take a
+  while to process; the status line tells you which method was used.
+
+> The camera preview is released as soon as recording starts (Windows only lets
+> one application hold a camera), and comes back when you stop.
+
 ## 🗂️ Menus
 
 The top bar has real menus, each showing the shortcut for the action:
@@ -122,7 +156,7 @@ The top bar has real menus, each showing the shortcut for the action:
 - **File** — New Project, Open Project…, Save Project, Export Video…, Render Queue.
 - **Edit** — Undo, Redo, Split at Playhead, Delete Clip (disabled when they would do nothing).
 - **View** — Show/hide the AI Director and audio mixer, toggle snapping, switch single/dual viewer.
-- **Tools** — Settings…, Keyboard Shortcuts…, Voiceover Studio, Record Screen.
+- **Tools** — Settings…, Keyboard Shortcuts…, Voiceover Studio, Record.
 - **Help** — Keyboard Shortcuts…, About Clipper.
 
 ### Undo behaves like a video editor

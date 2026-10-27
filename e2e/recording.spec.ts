@@ -1,0 +1,100 @@
+import { test, expect, type Page } from "@playwright/test";
+
+async function openRecorder(page: Page) {
+  await page.locator("header").getByRole("button", { name: "Record", exact: true }).click();
+  const panel = page.locator('[data-testid="recording-panel"]');
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+test.describe("Recorder", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("offers screen, webcam and microphone modes with device pickers", async ({ page }) => {
+    const panel = await openRecorder(page);
+
+    await expect(panel.locator('[data-testid="record-mode-screen"]')).toHaveClass(/border-\[#3a7a9a\]/);
+    await expect(panel.locator('[data-testid="record-mode-screen"]')).toBeVisible();
+    await expect(panel.locator('[data-testid="record-mode-webcam"]')).toBeVisible();
+    await expect(panel.locator('[data-testid="record-mode-audio"]')).toBeVisible();
+
+    // Screen mode exposes an audio source picker with a loopback option.
+    const source = panel.locator('[data-testid="record-audio-source"]');
+    await expect(source).toBeVisible();
+    await expect(source.locator("option")).toHaveCount(3);
+    await expect(panel.locator('[data-testid="record-audio-device"]')).toBeVisible();
+  });
+
+  test("records the screen and imports the capture onto the timeline", async ({ page }) => {
+    const panel = await openRecorder(page);
+
+    await panel.locator('[data-testid="record-start-stop"]').click();
+    await expect(panel.locator('[data-testid="record-status"]')).toContainText("Screen recording");
+
+    await panel.locator('[data-testid="record-start-stop"]').click();
+    await expect(panel.locator('[data-testid="record-status"]')).toContainText("Added");
+
+    // The capture is imported and placed on the video track.
+    await page.locator("header").getByRole("button", { name: "Media", exact: true }).click();
+    await expect(page.locator('[data-testid="media-bin"]')).toContainText(
+      "clipper-recording.mp4",
+    );
+    await expect(
+      page.locator('[data-testid="tracks-area"] [data-testid="timeline-clip"]'),
+    ).toHaveCount(1);
+  });
+
+  test("webcam mode lists cameras and background removal choices", async ({ page }) => {
+    const panel = await openRecorder(page);
+    await panel.locator('[data-testid="record-mode-webcam"]').click();
+
+    const camera = panel.locator('[data-testid="record-video-device"]');
+    await expect(camera).toBeVisible();
+    await expect(camera.locator("option")).toHaveCount(2);
+    await expect(camera).toHaveValue("Integrated Camera");
+    await expect(panel.locator('[data-testid="webcam-preview"]')).toBeAttached();
+
+    const background = panel.locator('[data-testid="record-background"]');
+    await expect(background.locator("option")).toHaveCount(3);
+    await expect(background).toContainText("Green screen");
+    await expect(background).toContainText("AI segmentation");
+    await expect(panel.locator('[data-testid="record-resolution"]')).toBeVisible();
+  });
+
+  test("green-screen webcam recording keys the imported clip", async ({ page }) => {
+    const panel = await openRecorder(page);
+    await panel.locator('[data-testid="record-mode-webcam"]').click();
+    await panel.locator('[data-testid="record-background"]').selectOption("green_screen");
+
+    await panel.locator('[data-testid="record-start-stop"]').click();
+    await expect(panel.locator('[data-testid="record-status"]')).toContainText("Webcam recording");
+
+    await panel.locator('[data-testid="record-start-stop"]').click();
+    await expect(panel.locator('[data-testid="record-status"]')).toContainText("green-screen key");
+  });
+
+  test("AI background removal runs after a webcam take", async ({ page }) => {
+    const panel = await openRecorder(page);
+    await panel.locator('[data-testid="record-mode-webcam"]').click();
+    await panel.locator('[data-testid="record-background"]').selectOption("ai");
+
+    await panel.locator('[data-testid="record-start-stop"]').click();
+    await panel.locator('[data-testid="record-start-stop"]').click();
+
+    await expect(panel.locator('[data-testid="record-status"]')).toContainText(
+      "neural segmentation",
+    );
+  });
+
+  test("microphone-only mode records audio without a video stream", async ({ page }) => {
+    const panel = await openRecorder(page);
+    await panel.locator('[data-testid="record-mode-audio"]').click();
+
+    await expect(panel.locator('[data-testid="record-audio-device"]')).toBeVisible();
+    await expect(panel.locator('[data-testid="record-video-device"]')).toHaveCount(0);
+    await expect(panel.locator('[data-testid="record-output-path"]')).toHaveValue(/\.m4a$/);
+  });
+});

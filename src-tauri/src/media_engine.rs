@@ -172,8 +172,81 @@ pub fn resolve_scratch_dir(name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// What to capture.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingMode {
+    /// Desktop capture (gdigrab) with optional system/microphone audio.
+    Screen,
+    /// Webcam capture (dshow) with optional microphone audio.
+    Webcam,
+    /// Microphone only.
+    Audio,
+}
+
+impl RecordingMode {
+    fn parse(value: &str) -> RecordingMode {
+        match value {
+            "webcam" => RecordingMode::Webcam,
+            "audio" => RecordingMode::Audio,
+            _ => RecordingMode::Screen,
+        }
+    }
+}
+
+/// A recording job.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingRequest {
+    pub output_path: String,
+    /// `screen`, `webcam`, or `audio`.
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    /// Screen capture region; `None` captures the whole desktop.
+    #[serde(default)]
+    pub crop: Option<crate::project_manager::RecordingArea>,
+    /// DirectShow webcam name.
+    #[serde(default)]
+    pub video_device: Option<String>,
+    /// DirectShow audio device (microphone or loopback).
+    #[serde(default)]
+    pub audio_device: Option<String>,
+    /// Capture desktop audio through `audio_device` while recording the screen.
+    #[serde(default)]
+    pub system_audio: bool,
+    /// Capture the microphone (`audio_device`) as well.
+    #[serde(default)]
+    pub record_mic: bool,
+    #[serde(default = "default_fps")]
+    pub fps: u32,
+    /// Requested webcam size; the device decides what it actually supports.
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+fn default_mode() -> String {
+    "screen".to_string()
+}
+
+fn default_fps() -> u32 {
+    30
+}
+
+/// Capture devices reported by the platform.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingDevices {
+    pub video: Vec<String>,
+    pub audio: Vec<String>,
+    pub platform: String,
+}
+
 pub struct MediaEngine {
     recording: Mutex<Option<Child>>,
+    /// Where the in-flight recording is being written.
+    recording_output: Mutex<Option<PathBuf>>,
 }
 
 impl Default for MediaEngine {
@@ -186,6 +259,7 @@ impl MediaEngine {
     pub fn new() -> Self {
         Self {
             recording: Mutex::new(None),
+            recording_output: Mutex::new(None),
         }
     }
     pub fn get_metadata(path: &Path) -> Result<Value, String> {
@@ -536,71 +610,258 @@ impl MediaEngine {
         }
     }
 
-    pub fn start_recording(
-        &self,
-        output: &Path,
-        crop: Option<crate::project_manager::RecordingArea>,
-        record_mic: bool,
-    ) -> Result<(), String> {
-        let mut cmd = Command::new("ffmpeg");
-        cmd.arg("-y")
-            .arg("-f")
-            .arg("gdigrab")
-            .arg("-framerate")
-            .arg("30");
+    /// List DirectShow capture devices.
+    ///
+    /// FFmpeg prints the device list to stderr and exits non-zero because the
+    /// dummy input device does not exist — that is expected.
+    pub fn list_devices() -> RecordingDevices {
+        let mut devices = RecordingDevices {
+            platform: std::env::consts::OS.to_string(),
+            ..Default::default()
+        };
 
-        if let Some(area) = crop {
-            cmd.arg("-offset_x").arg(area.x.to_string());
-            cmd.arg("-offset_y").arg(area.y.to_string());
-            cmd.arg("-video_size")
-                .arg(format!("{}x{}", area.width, area.height));
-            cmd.arg("-i").arg("desktop");
+        if !cfg!(target_os = "windows") {
+            return devices;
+        }
+
+        let Ok(output) = Command::new("ffmpeg")
+            .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+            .output()
+        else {
+            return devices;
+        };
+
+        let text = String::from_utf8_lossy(&output.stderr);
+        MediaEngine::parse_dshow_devices(&text, &mut devices);
+        devices
+    }
+
+    /// Parse `ffmpeg -list_devices` output for DirectShow capture devices.
+    ///
+    /// Kept pure so the parsing rules can be tested without a camera.
+    pub fn parse_dshow_devices(text: &str, devices: &mut RecordingDevices) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("Alternative name") {
+                continue;
+            }
+            let kind = if trimmed.contains("(video)") {
+                Some(true)
+            } else if trimmed.contains("(audio)") {
+                Some(false)
+            } else {
+                None
+            };
+            let Some(is_video) = kind else { continue };
+
+            // The name is the first quoted string on the line.
+            let Some(start) = trimmed.find('"') else { continue };
+            let Some(end) = trimmed[start + 1..].find('"') else {
+                continue;
+            };
+            let name = trimmed[start + 1..start + 1 + end].to_string();
+            if name.is_empty() {
+                continue;
+            }
+
+            let bucket = if is_video {
+                &mut devices.video
+            } else {
+                &mut devices.audio
+            };
+            if !bucket.contains(&name) {
+                bucket.push(name);
+            }
+        }
+    }
+
+    /// Build the FFmpeg argument list for a recording job.
+    ///
+    /// Kept pure so the command shapes can be unit-tested without touching a
+    /// camera or the desktop.
+    pub fn build_recording_args(request: &RecordingRequest) -> Result<Vec<String>, String> {
+        if request.output_path.trim().is_empty() {
+            return Err("an output path is required".to_string());
+        }
+
+        let mode = RecordingMode::parse(&request.mode);
+        let fps = request.fps.clamp(1, 120);
+        let mut args: Vec<String> = vec!["-y".to_string()];
+        let mut has_audio = false;
+
+        match mode {
+            RecordingMode::Screen => {
+                if !cfg!(target_os = "windows") {
+                    return Err(
+                        "screen recording is currently implemented for Windows (gdigrab)".to_string(),
+                    );
+                }
+                args.extend([
+                    "-f".into(),
+                    "gdigrab".into(),
+                    "-framerate".into(),
+                    fps.to_string(),
+                ]);
+                if let Some(area) = &request.crop {
+                    args.extend([
+                        "-offset_x".into(),
+                        area.x.to_string(),
+                        "-offset_y".into(),
+                        area.y.to_string(),
+                        "-video_size".into(),
+                        format!("{}x{}", area.width, area.height),
+                    ]);
+                }
+                args.extend(["-i".into(), "desktop".into()]);
+
+                if (request.system_audio || request.record_mic)
+                    && request.audio_device.as_deref().unwrap_or("").trim().is_empty()
+                {
+                    return Err(
+                        "choose an audio device to capture sound with the screen".to_string(),
+                    );
+                }
+                if request.system_audio || request.record_mic {
+                    args.extend([
+                        "-f".into(),
+                        "dshow".into(),
+                        "-i".into(),
+                        format!("audio={}", request.audio_device.as_deref().unwrap_or("")),
+                    ]);
+                    has_audio = true;
+                }
+            }
+            RecordingMode::Webcam => {
+                if !cfg!(target_os = "windows") {
+                    return Err(
+                        "webcam recording is currently implemented for Windows (dshow)".to_string(),
+                    );
+                }
+                let device = request
+                    .video_device
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or("choose a webcam device")?;
+
+                args.extend(["-f".into(), "dshow".into(), "-framerate".into(), fps.to_string()]);
+                if let (Some(width), Some(height)) = (request.width, request.height) {
+                    args.extend(["-video_size".into(), format!("{}x{}", width, height)]);
+                }
+                args.extend(["-i".into(), format!("video={}", device)]);
+
+                if request.record_mic {
+                    let audio = request
+                        .audio_device
+                        .as_deref()
+                        .filter(|value| !value.trim().is_empty())
+                        .ok_or("choose a microphone to record audio with the webcam")?;
+                    args.extend(["-f".into(), "dshow".into(), "-i".into(), format!("audio={}", audio)]);
+                    has_audio = true;
+                }
+            }
+            RecordingMode::Audio => {
+                if !cfg!(target_os = "windows") {
+                    return Err(
+                        "microphone recording is currently implemented for Windows (dshow)"
+                            .to_string(),
+                    );
+                }
+                let audio = request
+                    .audio_device
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or("choose a microphone device")?;
+                args.extend(["-f".into(), "dshow".into(), "-i".into(), format!("audio={}", audio)]);
+                has_audio = true;
+            }
+        }
+
+        // Encoders: video for screen/webcam, audio-only for microphone mode.
+        if mode == RecordingMode::Audio {
+            args.extend([
+                "-c:a".into(),
+                "aac".into(),
+                "-b:a".into(),
+                "192k".into(),
+                "-vn".into(),
+            ]);
         } else {
-            cmd.arg("-i").arg("desktop");
+            args.extend([
+                "-c:v".into(),
+                "libx264".into(),
+                "-preset".into(),
+                "fast".into(),
+                "-crf".into(),
+                "18".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+            ]);
+            if has_audio {
+                args.extend([
+                    "-c:a".into(),
+                    "aac".into(),
+                    "-b:a".into(),
+                    "160k".into(),
+                ]);
+            } else {
+                args.push("-an".into());
+            }
         }
 
-        if record_mic {
-            cmd.arg("-f").arg("dshow").arg("-i").arg("audio=Microphone");
+        args.push(request.output_path.clone());
+        Ok(args)
+    }
+
+    pub fn start_recording(&self, request: &RecordingRequest) -> Result<(), String> {
+        let mut guard = self.recording.lock().map_err(|e| e.to_string())?;
+        if guard.is_some() {
+            return Err("a recording is already in progress".to_string());
         }
 
-        cmd.arg("-c:v")
-            .arg("libx264")
-            .arg("-preset")
-            .arg("fast")
-            .arg("-crf")
-            .arg("18")
-            .arg("-pix_fmt")
-            .arg("yuv420p")
-            .arg(output.to_str().ok_or("Invalid output path")?)
+        let args = Self::build_recording_args(request)?;
+        let child = Command::new("ffmpeg")
+            .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        let child = cmd
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("failed to start ffmpeg: {}", e))?;
 
-        let mut guard = self.recording.lock().map_err(|e| e.to_string())?;
-        if guard.is_some() {
-            return Err("Recording already in progress".to_string());
-        }
         *guard = Some(child);
+        if let Ok(mut path) = self.recording_output.lock() {
+            *path = Some(PathBuf::from(&request.output_path));
+        }
         Ok(())
     }
 
-    pub fn stop_recording(&self) -> Result<(), String> {
+    /// Stop the active recording and return the file that was written.
+    pub fn stop_recording(&self) -> Result<PathBuf, String> {
         let mut guard = self.recording.lock().map_err(|e| e.to_string())?;
-        let mut child = guard.take().ok_or("No recording in progress")?;
+        let mut child = guard.take().ok_or("no recording is in progress")?;
+        let output = self
+            .recording_output
+            .lock()
+            .ok()
+            .and_then(|mut path| path.take())
+            .ok_or("the recording output path was lost")?;
 
         if let Some(stdin) = child.stdin.as_mut() {
+            // `q` makes FFmpeg finish the file cleanly.
             let _ = stdin.write_all(b"q\n");
             let _ = stdin.flush();
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(std::time::Duration::from_millis(800));
         let _ = child.kill();
         let _ = child.wait();
-        Ok(())
+
+        if !output.exists() {
+            return Err(format!(
+                "the recording was not written to {}",
+                output.display()
+            ));
+        }
+        Ok(output)
     }
 
     /// One FFmpeg input (video source or looped still image) plus whether it
@@ -1914,4 +2175,189 @@ fn uuid() -> String {
         *b = rand::random();
     }
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+    use crate::project_manager::RecordingArea;
+
+    fn request(mode: &str) -> RecordingRequest {
+        RecordingRequest {
+            output_path: "C:/out/capture.mp4".to_string(),
+            mode: mode.to_string(),
+            crop: None,
+            video_device: None,
+            audio_device: None,
+            system_audio: false,
+            record_mic: false,
+            fps: 30,
+            width: None,
+            height: None,
+        }
+    }
+
+    fn contains(args: &[String], expected: &str) -> bool {
+        args.iter().any(|arg| arg == expected)
+    }
+
+    fn index_of(args: &[String], expected: &str) -> i32 {
+        args.iter()
+            .position(|arg| arg == expected)
+            .map(|index| index as i32)
+            .unwrap_or(-1)
+    }
+
+    #[test]
+    fn parses_video_and_audio_devices_and_ignores_alternative_names() {
+        let output = concat!(
+            "\n[dshow @ 000001] \"Integrated Camera\" (video)\n",
+            "[dshow @ 000001]   Alternative name \"@device_pnp_usb\"\n",
+            "[dshow @ 000001] \"Microphone (Realtek(R) Audio)\" (audio)\n",
+            "[dshow @ 000001] \"Stereo Mix (Realtek(R) Audio)\" (audio)\n",
+            "[dshow @ 000001] \"OBS Virtual Camera\" (video)\n"
+        );
+
+        let mut devices = RecordingDevices::default();
+        MediaEngine::parse_dshow_devices(output, &mut devices);
+
+        assert_eq!(devices.video, vec!["Integrated Camera", "OBS Virtual Camera"]);
+        assert_eq!(
+            devices.audio,
+            vec![
+                "Microphone (Realtek(R) Audio)",
+                "Stereo Mix (Realtek(R) Audio)"
+            ]
+        );
+    }
+
+    #[test]
+    fn ignores_duplicate_and_malformed_device_lines() {
+        let output = "[dshow @ 0] \"Mic\" (audio)\n[dshow @ 0] \"Mic\" (audio)\nnonsense line\n";
+        let mut devices = RecordingDevices::default();
+        MediaEngine::parse_dshow_devices(output, &mut devices);
+        assert_eq!(devices.audio, vec!["Mic"]);
+        assert!(devices.video.is_empty());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn builds_a_screen_recording_with_microphone_audio() {
+        let mut req = request("screen");
+        req.audio_device = Some("Microphone (Realtek)".into());
+        req.record_mic = true;
+
+        let args = MediaEngine::build_recording_args(&req).expect("valid");
+        assert!(contains(&args, "gdigrab"));
+        assert!(contains(&args, "desktop"));
+        assert!(contains(&args, "audio=Microphone (Realtek)"));
+        assert!(contains(&args, "libx264"));
+        assert!(!contains(&args, "-an"));
+        assert_eq!(args.last().map(String::as_str), Some("C:/out/capture.mp4"));
+        // Encoder options must come before the output path.
+        assert!(index_of(&args, "-c:v") < index_of(&args, "C:/out/capture.mp4"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn screen_recording_without_audio_is_muted_and_croppable() {
+        let mut req = request("screen");
+        req.crop = Some(RecordingArea {
+            x: 10,
+            y: 20,
+            width: 1280,
+            height: 720,
+        });
+
+        let args = MediaEngine::build_recording_args(&req).expect("valid");
+        assert!(contains(&args, "-offset_x"));
+        assert!(contains(&args, "1280x720"));
+        assert!(contains(&args, "-an"));
+        assert!(!contains(&args, "-c:a"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn screen_recording_with_system_audio_uses_the_selected_loopback_device() {
+        let mut req = request("screen");
+        req.audio_device = Some("Stereo Mix (Realtek)".into());
+        req.system_audio = true;
+
+        let args = MediaEngine::build_recording_args(&req).expect("valid");
+        assert!(contains(&args, "audio=Stereo Mix (Realtek)"));
+        assert!(contains(&args, "-c:a"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn webcam_recording_requests_a_size_and_optional_audio() {
+        let mut req = request("webcam");
+        req.video_device = Some("Integrated Camera".into());
+        req.width = Some(1280);
+        req.height = Some(720);
+        req.audio_device = Some("Microphone (Realtek)".into());
+        req.record_mic = true;
+
+        let args = MediaEngine::build_recording_args(&req).expect("valid");
+        assert!(contains(&args, "video=Integrated Camera"));
+        assert!(contains(&args, "1280x720"));
+        assert!(contains(&args, "audio=Microphone (Realtek)"));
+        assert!(contains(&args, "-c:a"));
+        assert!(!contains(&args, "-an"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn webcam_without_microphone_adds_no_audio_stream() {
+        let mut req = request("webcam");
+        req.video_device = Some("Integrated Camera".into());
+
+        let args = MediaEngine::build_recording_args(&req).expect("valid");
+        assert!(contains(&args, "-an"));
+        assert!(!args.iter().any(|arg| arg.starts_with("audio=")));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn microphone_only_recording_drops_the_video_stream() {
+        let mut req = request("audio");
+        req.output_path = "C:/out/voice.m4a".into();
+        req.audio_device = Some("Microphone".into());
+
+        let args = MediaEngine::build_recording_args(&req).expect("valid");
+        assert!(contains(&args, "audio=Microphone"));
+        assert!(contains(&args, "-vn"));
+        assert!(!contains(&args, "libx264"));
+        assert_eq!(args.last().map(String::as_str), Some("C:/out/voice.m4a"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn missing_required_devices_are_reported() {
+        let webcam =
+            MediaEngine::build_recording_args(&request("webcam")).expect_err("needs a camera");
+        assert!(webcam.contains("webcam device"), "{}", webcam);
+
+        let audio = MediaEngine::build_recording_args(&request("audio")).expect_err("needs a mic");
+        assert!(audio.contains("microphone"), "{}", audio);
+
+        let mut screen = request("screen");
+        screen.system_audio = true;
+        let missing = MediaEngine::build_recording_args(&screen).expect_err("needs a device");
+        assert!(missing.contains("audio device"), "{}", missing);
+    }
+
+    #[test]
+    fn output_path_is_required() {
+        let mut req = request("screen");
+        req.output_path = "   ".into();
+        assert!(MediaEngine::build_recording_args(&req).is_err());
+    }
+
+    #[test]
+    fn unknown_mode_falls_back_to_screen() {
+        assert_eq!(RecordingMode::parse("nonsense"), RecordingMode::Screen);
+        assert_eq!(RecordingMode::parse("webcam"), RecordingMode::Webcam);
+        assert_eq!(RecordingMode::parse("audio"), RecordingMode::Audio);
+    }
 }

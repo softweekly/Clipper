@@ -12,6 +12,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { clearDraggedAssetId, setDraggedAssetId } from "../utils/mediaDrag";
+import { useProjectStore } from "../store/projectStore";
 import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Type } from "lucide-react";
 
 export interface MediaBinProps {
@@ -26,7 +27,9 @@ export const MediaBin: React.FC<MediaBinProps> = ({
   onSelectAsset,
   onOpenRecord,
 }) => {
-  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  // The project store owns the media bin, so assets added anywhere (recordings,
+  // AI generations, voiceovers, stickers) show up here automatically.
+  const assets = useProjectStore((state) => state.mediaBin);
   const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
   const [search, setSearch] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -104,12 +107,12 @@ export const MediaBin: React.FC<MediaBinProps> = ({
     }
   };
 
-  const addAssets = useCallback((newAssets: MediaAsset[]) => {
-    if (newAssets.length > 0) {
-      setAssets((prev) => [...prev, ...newAssets]);
-      onImport?.(newAssets);
-    }
-  }, [onImport]);
+  const addAssets = useCallback(
+    (newAssets: MediaAsset[]) => {
+      if (newAssets.length > 0) onImport?.(newAssets);
+    },
+    [onImport],
+  );
 
   const importPaths = useCallback(async (paths: string[]) => {
     const newAssets: MediaAsset[] = [];

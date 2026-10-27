@@ -101,9 +101,17 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Recording
 
-- [x] Screen recording via `ffmpeg -f gdigrab`
-- [x] Optional microphone capture
-- [x] Graceful stop via stdin `q`
+- [x] Screen recording via `ffmpeg -f gdigrab` (full desktop or a chosen region)
+- [x] **Webcam recording** (DirectShow) with camera picker, 720p/1080p/device-default sizing, and an optional microphone
+- [x] **Microphone-only recording** (`.m4a`)
+- [x] **System audio** capture through a loopback / “Stereo Mix” device, selectable per take
+- [x] **Device enumeration** for cameras and microphones with a refresh button
+- [x] **Live webcam preview** (released while recording so FFmpeg owns the camera)
+- [x] **Webcam background removal**, two ways:
+  - green screen — the imported clip gets the **Chroma Key** effect automatically, so preview and export both key it out;
+  - AI — the segmentation engine runs on the finished take and the keyed version is imported, reporting whether neural segmentation or the fallback ran
+- [x] Recordings are imported into the media bin and placed on the timeline automatically
+- [x] Graceful stop via FFmpeg's `q` command, returning the finished file path
 
 ### Project Management
 
@@ -265,6 +273,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🐛 Fixed in this pass
 
+### Recording
+
+- **The media bin ignored assets added from anywhere else.** `MediaBin` kept its own local list, so recordings, AI-generated clips, voiceovers, and stickers never appeared in *Project Media* (and the recording flow had nowhere to show its output). The bin now renders the project store's `mediaBin`, which is the single source of truth.
+- **Background-removal output was an invalid container.** The segmentation engine copied AAC audio into a WebM (`-c:a copy`), and its chroma-key fallback encoded `yuva420p` with libx264 (no alpha support). Both paths now encode Opus in VP9, and the engine reports which method actually ran so the UI can say so.
+
 ### Voiceovers and chat
 
 - **The chat could crash on a non-string model reply.** `parseDirectorResponse` assumed a JSON string; a provider (or a test double) returning an object made React render the object and blank the panel. The parser now accepts a string **or** a decoded object and always exposes a string `raw` for display.
@@ -305,10 +318,10 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
 | `npm test` | ✅ 170 tests passing |
-| `npx playwright test --project=mock` | ✅ 49 tests passing |
+| `npx playwright test --project=mock` | ✅ 55 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 56 tests passing |
+| `cargo test --all-targets` | ✅ 67 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---
@@ -350,6 +363,9 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Shortcut dialog | `src/components/HotkeysDialog.tsx` |
 | Menu bar | `src/components/MenuBar.tsx` |
 | Voiceover studio | `src/components/VoiceoverPanel.tsx` |
+| Recorder panel | `src/components/RecordingPanel.tsx` |
+| Recording commands | `src-tauri/src/media_engine.rs` (`RecordingRequest`, `build_recording_args`, `list_devices`) |
+| Background removal | `src-tauri/src/segmentation_engine.rs` |
 | Edit by text panel | `src/components/TranscriptPanel.tsx` |
 | Transcript matching | `src/lib/transcriptSearch.ts` |
 | ElevenLabs client (Rust) | `src-tauri/src/elevenlabs_client.rs` |

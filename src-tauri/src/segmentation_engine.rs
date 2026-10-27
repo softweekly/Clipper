@@ -21,6 +21,16 @@ impl Default for SegmentationModel {
     }
 }
 
+/// How a background was removed.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentationMethod {
+    /// Neural segmentation with the MediaPipe selfie model.
+    Onnx,
+    /// Green-screen keying (no neural model).
+    ChromaKey,
+}
+
 pub struct SegmentationEngine;
 
 type BoxError = Box<dyn Error + Send + Sync>;
@@ -68,7 +78,7 @@ impl SegmentationEngine {
         input: &Path,
         output: &Path,
         model: Option<SegmentationModel>,
-    ) -> Result<(), BoxError> {
+    ) -> Result<SegmentationMethod, BoxError> {
         let model = model.unwrap_or_default();
         let model_path = match Self::ensure_model(&model).await {
             Ok(p) => p,
@@ -77,7 +87,8 @@ impl SegmentationEngine {
                     "Segmentation model download failed: {}. Falling back to chroma key.",
                     e
                 );
-                return Self::chroma_key_fallback(input, output);
+                Self::chroma_key_fallback(input, output)?;
+                return Ok(SegmentationMethod::ChromaKey);
             }
         };
 
@@ -86,9 +97,10 @@ impl SegmentationEngine {
                 "ONNX segmentation failed: {}. Falling back to chroma key.",
                 e
             );
-            return Self::chroma_key_fallback(input, output);
+            Self::chroma_key_fallback(input, output)?;
+            return Ok(SegmentationMethod::ChromaKey);
         }
-        Ok(())
+        Ok(SegmentationMethod::Onnx)
     }
 
     async fn segment_with_onnx(
@@ -261,7 +273,9 @@ impl SegmentationEngine {
                 "-pix_fmt",
                 "yuva420p",
                 "-c:a",
-                "copy",
+                "libopus",
+                "-b:a",
+                "128k",
                 "-shortest",
                 output.to_str().ok_or("Invalid output path")?,
             ])
@@ -285,13 +299,13 @@ impl SegmentationEngine {
                 "-vf",
                 "colorkey=0x00FF00:0.3:0.1,format=yuva420p",
                 "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "18",
+                "libvpx-vp9",
+                "-pix_fmt",
+                "yuva420p",
                 "-c:a",
-                "copy",
+                "libopus",
+                "-b:a",
+                "128k",
                 output.to_str().ok_or("Invalid output path")?,
             ])
             .status()?;

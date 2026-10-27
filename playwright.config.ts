@@ -8,7 +8,9 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
   workers: 1,
-  timeout: 60 * 1000,
+  // Generous: the first navigation can wait on Vite compiling the app.
+  timeout: 90 * 1000,
+  expect: { timeout: 10 * 1000 },
   reporter: "list",
   use: {
     trace: "on-first-retry",
