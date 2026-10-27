@@ -297,6 +297,25 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeli
 | Titles Library adds text clips | Manual / E2E | Choosing a title template prompts for text and adds a text clip at the playhead |
 | Text clip preview | Manual | Text overlay renders in the timeline viewer with correct style and position |
 
+### 13b. History, Menu, and Control Tests
+
+**Goal:** Prove the editing controls actually change the project, and that no
+button is a silent no-op.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Drag is one undo step | `npx jest tests/projectStore.test.ts` | 40 `moveClip` calls inside a transaction add **one** history entry; one undo restores the pre-drag time |
+| Separate gestures stay separate | `npx jest tests/projectStore.test.ts` | Two drags = two undo steps |
+| Slider sweep coalesces | `npx jest tests/projectStore.test.ts` | 20 opacity updates without a transaction = one undo step |
+| No-op edits are ignored | `npx jest tests/projectStore.test.ts` | Re-applying the same value adds no history |
+| Undo/redo buttons | Playwright E2E | Disabled with empty history; Undo removes the clip, Redo restores it |
+| Drag undo | Playwright E2E | A multi-step drag returns to the original x with a single Undo click |
+| Menus | Playwright E2E | File/Edit/View/Tools/Help open, expose the expected items, and run them (Edit → Undo removes the clip; View toggles the AI panel) |
+| Fullscreen | Playwright E2E | Requests fullscreen and flips its label to "Exit fullscreen" |
+| Mixer close | Playwright E2E | The mixer header button closes the panel |
+| Disabled states | Playwright E2E | Split/Delete disabled with the playhead outside any clip; enabled once the playhead is inside or a clip is selected |
+| Accessible names | Playwright E2E | Every control in every left-panel tab has a name (catches dead icon buttons) |
+
 ### 14. E2E UI Tests (Playwright)
 
 **Goal:** Exercise the full React UI in a real browser with mocked Tauri APIs.

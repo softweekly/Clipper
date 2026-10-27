@@ -12,7 +12,7 @@
 - **Host**: Tauri (for native OS integration and performance).
 - **State Management**: Zustand (centralized store for project state, timeline, selection, and playhead).
 - **Interface** (Filmora 15-inspired layout):
-  - **Top bar**: menu, resource tabs, AI Director toggle, mixer toggle, settings, green Export button.
+  - **Top bar**: working File / Edit / View / Tools / Help menus (with shortcut hints), resource tabs, AI Director toggle, mixer toggle, shortcuts, settings, and the green Export button.
   - **Left panel tabs**: Media Bin, Audio Library, Titles Library, Transitions Library, Effects Library, Filters Library, Stickers Library, Templates Library, and Record.
   - **Center**: dual/single viewer preview with independent source and timeline transports.
   - **Timeline**: full-width multi-track workspace with filmstrip clips, draggable playhead, time ruler, trim handles, selection, grouping, snapping, and a consolidated icon toolbar.
@@ -64,7 +64,7 @@
 - [x] Effects and Filters libraries with one-click presets for the selected clip.
 - [x] Transitions: 21 transition types between adjacent clips via FFmpeg `xfade`/`acrossfade`, plus a transitions preset library.
 - [x] Keyframe animation for opacity, transform, and effects in preview and export.
-- [x] Undo/redo history with keyboard shortcuts.
+- [x] Undo/redo with **gesture-granular history** — a whole drag or slider sweep is one undo step; no-op edits are not recorded.
 - [x] Project save/load, recent projects, and autosave.
 - [x] Screen recording via `ffmpeg gdigrab`.
 - [x] Real Whisper captions with model download and SRT burn-in.

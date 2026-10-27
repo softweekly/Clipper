@@ -7,6 +7,14 @@ interface HistoryEntry {
   mediaBin: ProjectState["mediaBin"];
   captions: ProjectState["captions"];
   transitions: ProjectState["transitions"];
+  /**
+   * Identifies the gesture that produced this entry (e.g. `move:clip-1`).
+   * Consecutive entries with the same key inside the coalescing window collapse,
+   * so dragging a clip or sliding a fader is a single undo step.
+   */
+  key?: string;
+  /** Timestamp of the last update, used for the coalescing window. */
+  at?: number;
 }
 
 interface ProjectStore extends ProjectState {
@@ -101,12 +109,77 @@ const initialProjectState: ProjectState = {
   masterVolume: 1,
 };
 
+/**
+ * Window in which repeated updates sharing a history key collapse into one
+ * entry: long enough to cover a slider drag, short enough that two deliberate
+ * adjustments remain separate undo steps.
+ */
+const COALESCE_WINDOW_MS = 600;
+
+/**
+ * Continuous gestures (timeline drags) open a transaction so every update inside
+ * it collapses into one undo step however long the gesture lasts.
+ */
+let transactionDepth = 0;
+let activeTransactionKey: string | null = null;
+let transactionNeedsFreshEntry = false;
+
+/** Start grouping history updates into a single undo step. */
+export function beginHistoryTransaction(key: string): void {
+  transactionDepth += 1;
+  activeTransactionKey = key;
+  transactionNeedsFreshEntry = true;
+}
+
+/** Close the gesture opened by {@link beginHistoryTransaction}. */
+export function endHistoryTransaction(): void {
+  transactionDepth = Math.max(0, transactionDepth - 1);
+  if (transactionDepth === 0) {
+    activeTransactionKey = null;
+    transactionNeedsFreshEntry = false;
+  }
+}
+
 function pushHistory(
   state: ProjectStore,
   nextState: ProjectState,
+  key?: string,
 ): Pick<ProjectStore, "_history" | "_historyIndex" | "canUndo" | "canRedo"> {
+  const now = Date.now();
+  const inTransaction = activeTransactionKey !== null;
+  const effectiveKey = activeTransactionKey ?? key;
+  const tip = state._history[state._historyIndex];
+  const atTip = state._historyIndex === state._history.length - 1;
+
+  // The first update inside a transaction must always start a fresh entry, so a
+  // gesture that repeats the previous one is not merged into it.
+  const startsFresh = inTransaction && transactionNeedsFreshEntry;
+  if (inTransaction) transactionNeedsFreshEntry = false;
+
+  const sameGesture = effectiveKey !== undefined && tip?.key === effectiveKey;
+  const recent = now - (tip?.at ?? 0) <= COALESCE_WINDOW_MS;
+  const collapse =
+    Boolean(effectiveKey) && sameGesture && atTip && !startsFresh && (inTransaction || recent);
+
+  if (collapse) {
+    // Replace the in-progress entry: undo still lands on the state from before
+    // the gesture began.
+    const nextHistory = [...state._history];
+    nextHistory[state._historyIndex] = {
+      ...cloneHistoryEntry(nextState),
+      key: effectiveKey,
+      at: now,
+    };
+    return {
+      _history: nextHistory,
+      _historyIndex: state._historyIndex,
+      canUndo: state._historyIndex > 0,
+      canRedo: false,
+    };
+  }
+
   const trimmed = state._history.slice(0, state._historyIndex + 1);
-  const entry = cloneHistoryEntry(nextState);
+  const entry: HistoryEntry = { ...cloneHistoryEntry(nextState), key: effectiveKey, at: now };
   const nextHistory = [...trimmed, entry];
   if (nextHistory.length > MAX_HISTORY) {
     nextHistory.shift();
@@ -133,7 +206,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
 
   setProjectName: (name) => set((state) => {
     const next = { ...state, name };
-    return { ...next, ...pushHistory(state, next) };
+    return { ...next, ...pushHistory(state, next, "project:name") };
   }),
 
   resetProject: () =>
@@ -154,7 +227,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...state,
         mediaBin: state.mediaBin.map((a) => (a.id === assetId ? { ...a, ...patch } : a)),
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `asset:${assetId}`) };
     }),
 
   addClipToTrack: (trackId, clipData) =>
@@ -192,6 +265,9 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       const groupId = movedClip?.groupId;
       const delta = Math.max(0, newStartTime) - (movedClip?.startTime ?? 0);
 
+      // A click that does not actually move the clip should not touch history.
+      if (Math.abs(delta) < 1e-6) return state;
+
       const newTracks = state.timeline.tracks.map((track) => ({
         ...track,
         clips: track.clips.map((clip) => {
@@ -212,7 +288,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           duration: computeDuration(newTracks),
         },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `move:${clipId}`) };
     }),
 
   moveClipToTrack: (clipId, trackId, newStartTime) =>
@@ -250,7 +326,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           duration: computeDuration(newTracks),
         },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `move:${clipId}`) };
     }),
 
   setProjectSettings: (patch) =>
@@ -264,17 +340,21 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           fps: patch.fps ?? state.resolution.fps,
         },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, "project:settings") };
     }),
 
   updateClipDuration: (clipId, newDuration) =>
     set((state) => {
+      const target = Math.max(0.1, newDuration);
+      const existing = state.timeline.tracks
+        .flatMap((track) => track.clips)
+        .find((clip) => clip.id === clipId);
+      if (!existing || Math.abs(existing.duration - target) < 1e-6) return state;
+
       const newTracks = state.timeline.tracks.map((track) => ({
         ...track,
         clips: track.clips.map((clip) =>
-          clip.id === clipId
-            ? { ...clip, duration: Math.max(0.1, newDuration) }
-            : clip,
+          clip.id === clipId ? { ...clip, duration: target } : clip,
         ),
       }));
       const next = {
@@ -285,7 +365,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           duration: computeDuration(newTracks),
         },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `resize:${clipId}`) };
     }),
 
   updateClip: (clipId, patch) =>
@@ -300,7 +380,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...state,
         timeline: { ...state.timeline, tracks: newTracks, duration: computeDuration(newTracks) },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `clip:${clipId}`) };
     }),
 
   splitClip: (clipId, splitTime) =>
@@ -406,19 +486,25 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...state,
         timeline: { ...state.timeline, tracks: newTracks },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `effect:${clipId}:${effect.id}`) };
     }),
 
   updateClipOpacity: (clipId, opacity) =>
     set((state) => {
+      const target = Math.max(0, Math.min(1, opacity));
+      const existing = state.timeline.tracks
+        .flatMap((track) => track.clips)
+        .find((clip) => clip.id === clipId);
+      if (!existing || Math.abs(existing.opacity - target) < 1e-6) return state;
+
       const newTracks = state.timeline.tracks.map((track) => ({
         ...track,
         clips: track.clips.map((clip) =>
-          clip.id === clipId ? { ...clip, opacity: Math.max(0, Math.min(1, opacity)) } : clip,
+          clip.id === clipId ? { ...clip, opacity: target } : clip,
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `opacity:${clipId}`) };
     }),
 
   updateClipTransform: (clipId, transform) =>
@@ -430,31 +516,43 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `transform:${clipId}`) };
     }),
 
   updateClipVolume: (clipId, volume) =>
     set((state) => {
+      const target = Math.max(0, Math.min(1, volume));
+      const existing = state.timeline.tracks
+        .flatMap((track) => track.clips)
+        .find((clip) => clip.id === clipId);
+      if (!existing || Math.abs(existing.volume - target) < 1e-6) return state;
+
       const newTracks = state.timeline.tracks.map((track) => ({
         ...track,
         clips: track.clips.map((clip) =>
-          clip.id === clipId ? { ...clip, volume: Math.max(0, Math.min(1, volume)) } : clip,
+          clip.id === clipId ? { ...clip, volume: target } : clip,
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `volume:${clipId}`) };
     }),
 
   updateClipSpeed: (clipId, speed) =>
     set((state) => {
+      const target = Math.max(0.125, Math.min(8, speed));
+      const existing = state.timeline.tracks
+        .flatMap((track) => track.clips)
+        .find((clip) => clip.id === clipId);
+      if (!existing || Math.abs((existing.speed ?? 1) - target) < 1e-6) return state;
+
       const newTracks = state.timeline.tracks.map((track) => ({
         ...track,
         clips: track.clips.map((clip) =>
-          clip.id === clipId ? { ...clip, speed: Math.max(0.125, Math.min(8, speed)) } : clip,
+          clip.id === clipId ? { ...clip, speed: target } : clip,
         ),
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `speed:${clipId}`) };
     }),
 
   updateTrackVolume: (trackId, volume) =>
@@ -463,13 +561,13 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         track.id === trackId ? { ...track, volume: Math.max(0, Math.min(1, volume)) } : track,
       );
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `track-volume:${trackId}`) };
     }),
 
   updateMasterVolume: (volume) =>
     set((state) => {
       const next = { ...state, masterVolume: Math.max(0, Math.min(1, volume)) };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, "master-volume") };
     }),
 
   setClipKeyframe: (clipId, property, keyframe) =>
@@ -568,7 +666,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         ...state,
         transitions: state.transitions.map((t) => (t.id === id ? { ...t, ...patch } : t)),
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `transition:${id}`) };
     }),
 
   removeTransition: (id) =>
@@ -646,7 +744,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         track.id === trackId ? { ...track, locked } : track,
       );
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `track:${trackId}:locked`) };
     }),
 
   setTrackVisible: (trackId, visible) =>
@@ -655,7 +753,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         track.id === trackId ? { ...track, visible } : track,
       );
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `track:${trackId}:visible`) };
     }),
 
   setTrackMuted: (trackId, muted) =>
@@ -664,7 +762,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         track.id === trackId ? { ...track, muted } : track,
       );
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `track:${trackId}:muted`) };
     }),
 
   setTrackSolo: (trackId, solo) =>
@@ -673,7 +771,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         track.id === trackId ? { ...track, solo } : track,
       );
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `track:${trackId}:solo`) };
     }),
 
   undo: () =>

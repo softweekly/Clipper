@@ -9,6 +9,8 @@ interface AudioMixerProps {
   isPlaying: boolean;
   playheadPosition: number;
   isOpen: boolean;
+  /** Closes the mixer from its header button. */
+  onClose?: () => void;
 }
 
 function getAudioSrc(asset: MediaAsset): string | undefined {
@@ -48,6 +50,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
   isPlaying,
   playheadPosition,
   isOpen,
+  onClose,
 }) => {
   const {
     timeline,
@@ -249,7 +252,14 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
     <div className="absolute right-0 top-0 h-full w-64 bg-[#121212] border-l border-[#222] z-30 shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
       <div className="p-3 border-b border-[#222] flex items-center justify-between bg-[#1a1a1a]">
         <h3 className="text-[11px] font-bold tracking-wider uppercase text-[#aaa]">Audio Mixer</h3>
-        <button className="text-[#666] hover:text-white transition">
+        <button
+          type="button"
+          data-testid="mixer-close"
+          onClick={onClose}
+          className="text-[#666] hover:text-white transition"
+          title="Close mixer"
+          aria-label="Close mixer"
+        >
           <Volume2 size={14} />
         </button>
       </div>

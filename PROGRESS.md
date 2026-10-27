@@ -1,4 +1,4 @@
-> Last updated: sticker/template libraries with real assets, still-image export, multi-track compositing and transform-keyframe export fixes, and a typecheck gate.
+> Last updated: gesture-based undo/redo history, real menu bar, working fullscreen/mixer controls, and honest disabled states for no-op actions.
 > Project: Clipper — a Filmora 15-inspired AI video editor (NLE)
 > Stack: React + TypeScript + Tailwind CSS, Tauri, Rust, FFmpeg
 
@@ -244,6 +244,14 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🐛 Fixed in this pass
 
+### Undo/redo and dead controls
+
+- **Undo/redo appeared broken because history was per-mouse-move.** A 30-step clip drag created 30 undo entries, so one Undo click moved the clip by a few pixels and earlier edits were pushed out of the 50-entry history. History is now gesture-based: `pushHistory` takes a key, collapses consecutive updates of the same gesture within 600 ms, and timeline drags open an explicit `beginHistoryTransaction` / `endHistoryTransaction` span. One drag = one undo step, and no-op edits (a click that does not move a clip, a slider that lands on the same value) no longer touch history at all.
+- **Four dead menu buttons** (File / Edit / Tools / View) now open real drop-down menus (`src/components/MenuBar.tsx`) with working commands and the current shortcut shown on each row: New/Open/Save/Export/Queue, Undo/Redo/Split/Delete, panel and viewer toggles, Settings, Keyboard Shortcuts, Record, About.
+- **Dead icon buttons:** the audio-mixer header icon now closes the mixer, and the viewer's Fullscreen button really enters/exits fullscreen (and reflects the state).
+- **Silent no-ops made visible:** Split and Delete are disabled unless the playhead is inside an (unlocked) clip or something is selected; the empty source viewer shows disabled transport controls instead of buttons that do nothing.
+- **Collapsed AI panel** kept its chat mounted (so history survives) but is now `visibility: hidden` + `aria-hidden`, so its inputs are no longer reachable by keyboard when the panel is closed.
+
 0. **Typing in the AI Director chat triggered global shortcuts** — the window-level handler ran for every keydown, so spaces toggled playback and `Ctrl+Z` undid timeline edits instead of editing text. All shortcuts now go through one hook that ignores editable targets and dialog scopes, and Space/Enter on a focused button is left to the button.
 
 1. **Multi-track compositing dropped overlapping layers** — the composited export built `[v0]`/`[v1]` overlay inputs but never emitted the per-layer filter chains, so only the bottom layer reached the output. Now emitted, with tests asserting real pixel results.
@@ -270,8 +278,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 130 tests passing |
-| `npx playwright test --project=mock` | ✅ 25 tests passing |
+| `npm test` | ✅ 136 tests passing |
+| `npx playwright test --project=mock` | ✅ 38 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test --all-targets` | ✅ 47 tests passing |
@@ -314,6 +322,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Shortcut store | `src/store/hotkeyStore.ts` |
 | Shortcut hook | `src/hooks/useGlobalHotkeys.ts` |
 | Shortcut dialog | `src/components/HotkeysDialog.tsx` |
+| Menu bar | `src/components/MenuBar.tsx` |
 | Shared timeline commands | `src/lib/timelineActions.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
@@ -338,6 +347,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🏁 Next Recommended Milestones
 
-1. [ ] **Real sticker / template asset generation or import** — connect the Stickers and Templates libraries to actual image/video assets.
-2. [ ] **MCP state synchronization** — keep the standalone MCP server in sync with the running Tauri app.
-3. [ ] **Performance optimizations for 4K+ sources** — reduce audio decode duplication and improve preview frame rates.
+1. [ ] **Audio sound-effect assets** — the only remaining placeholder library.
+2. [ ] **True GPU-driven preview rendering** (WebGL/Canvas frame-accurate decoder) for 4K+ sources.
+3. [ ] **Multi-project dashboard** and richer MCP resources (streaming progress, project-state resource).

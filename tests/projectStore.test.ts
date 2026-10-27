@@ -1,4 +1,8 @@
-import { useProjectStore } from "../src/store/projectStore";
+import {
+  beginHistoryTransaction,
+  endHistoryTransaction,
+  useProjectStore,
+} from "../src/store/projectStore";
 
 describe("ProjectStore", () => {
   beforeEach(() => {
@@ -498,5 +502,117 @@ describe("ProjectStore", () => {
     expect(clips).toHaveLength(2);
     expect(clips[0].groupId).toBeUndefined();
     expect(clips[1].groupId).toBeUndefined();
+  });
+});
+
+describe("history granularity", () => {
+  const clipData = {
+    assetId: "a1",
+    startTime: 0,
+    duration: 4,
+    offset: 0,
+    layer: 0,
+    effects: [] as never[],
+    opacity: 1,
+    volume: 1,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    keyframes: {},
+  };
+
+  beforeEach(() => {
+    const store = useProjectStore.getState();
+    store.resetProject();
+    store.addClipToTrack("v1", clipData);
+  });
+
+  const clipId = () =>
+    useProjectStore.getState().timeline.tracks[0].clips[0].id?? null;
+
+  it("collapses a whole drag into one undo step", () => {
+    const id = clipId();
+    const before = useProjectStore.getState()._history.length;
+
+    beginHistoryTransaction(`drag:${id}`);
+    for (let step = 1; step <= 40; step += 1) {
+      useProjectStore.getState().moveClip(id, step * 0.1);
+    }
+    endHistoryTransaction();
+
+    expect(useProjectStore.getState()._history.length - before).toBe(1);
+
+    // One undo restores the position from before the drag, not one mouse step.
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].startTime).toBe(0);
+  });
+
+  it("keeps two separate drags as two undo steps", () => {
+    const id = clipId();
+
+    beginHistoryTransaction(`drag:${id}`);
+    useProjectStore.getState().moveClip(id, 1);
+    useProjectStore.getState().moveClip(id, 2);
+    endHistoryTransaction();
+
+    beginHistoryTransaction(`drag:${id}`);
+    useProjectStore.getState().moveClip(id, 3);
+    endHistoryTransaction();
+
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].startTime).toBe(2);
+
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].startTime).toBe(0);
+  });
+
+  it("collapses a slider drag into one undo step without an explicit transaction", () => {
+    const id = clipId();
+    const before = useProjectStore.getState()._history.length;
+
+    for (let step = 0; step <= 20; step += 1) {
+      useProjectStore.getState().updateClipOpacity(id, 1 - step * 0.01);
+    }
+
+    expect(useProjectStore.getState()._history.length - before).toBe(1);
+
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().timeline.tracks[0].clips[0].opacity).toBe(1);
+  });
+
+  it("does not record a click that does not move the clip", () => {
+    const id = clipId();
+    const before = useProjectStore.getState()._history.length;
+
+    useProjectStore.getState().moveClip(id, 0);
+    useProjectStore.getState().updateClipOpacity(id, 1);
+    useProjectStore.getState().updateClipVolume(id, 1);
+
+    expect(useProjectStore.getState()._history.length).toBe(before);
+  });
+
+  it("keeps discrete edits separate", () => {
+    const id = clipId();
+    const before = useProjectStore.getState()._history.length;
+
+    useProjectStore.getState().splitClip(id, 2);
+    useProjectStore.getState().addClipToTrack("v2", { ...clipData, assetId: "a2" });
+
+    // Split and add are different actions, even inside the coalescing window.
+    expect(useProjectStore.getState()._history.length - before).toBe(2);
+  });
+
+  it("stops at the oldest entry", () => {
+    const store = useProjectStore.getState();
+    store.resetProject();
+    for (let i = 0; i < 80; i += 1) {
+      useProjectStore.getState().addAsset({
+        id: `asset-${i}`,
+        path: `C:/clip-${i}.mp4`,
+        name: `clip-${i}.mp4`,
+        duration: 5,
+        type: "video",
+      });
+    }
+    expect(useProjectStore.getState().canUndo).toBe(true);
+    expect(useProjectStore.getState()._history.length).toBeLessThanOrEqual(50);
   });
 });

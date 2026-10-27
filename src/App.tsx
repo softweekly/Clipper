@@ -29,6 +29,9 @@ import {
   stepPlayhead,
 } from "./lib/timelineActions";
 import { HotkeysDialog } from "./components/HotkeysDialog";
+import { MenuBar, type MenuDefinition } from "./components/MenuBar";
+import { formatCombo } from "./lib/hotkeys";
+import { useHotkeyStore } from "./store/hotkeyStore";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
 import type { MediaAsset, ProjectState } from "./types/project";
@@ -132,6 +135,9 @@ export const App: React.FC = () => {
     loadProject: loadProjectState,
     undo,
     redo,
+    canUndo,
+    canRedo,
+    resetProject,
     captions,
     transitions,
     updateAsset,
@@ -340,6 +346,161 @@ export const App: React.FC = () => {
     }
   };
 
+  const { comboFor } = useHotkeyStore();
+  const shortcutFor = (id: string) => formatCombo(comboFor(id));
+
+  const menus: MenuDefinition[] = [
+    {
+      id: "file",
+      label: "File",
+      items: [
+        {
+          id: "new-project",
+          label: "New Project",
+          onSelect: () => {
+            if (window.confirm("Discard the current project and start a new one?")) {
+              resetProject();
+            }
+          },
+        },
+        { id: "open", label: "Open Project…", onSelect: () => void handleLoad() },
+        {
+          id: "save",
+          label: "Save Project",
+          shortcut: shortcutFor("save"),
+          onSelect: () => void handleSave(),
+        },
+        {
+          id: "export",
+          label: "Export Video…",
+          shortcut: shortcutFor("export"),
+          onSelect: handleExport,
+        },
+        {
+          id: "queue",
+          label: "Render Queue",
+          separatorBefore: true,
+          onSelect: () => setIsRenderQueueOpen(true),
+        },
+      ],
+    },
+    {
+      id: "edit",
+      label: "Edit",
+      items: [
+        {
+          id: "undo",
+          label: "Undo",
+          shortcut: shortcutFor("undo"),
+          disabled: !canUndo,
+          onSelect: undo,
+        },
+        {
+          id: "redo",
+          label: "Redo",
+          shortcut: shortcutFor("redo"),
+          disabled: !canRedo,
+          onSelect: redo,
+        },
+        {
+          id: "split",
+          label: "Split at Playhead",
+          shortcut: shortcutFor("split"),
+          separatorBefore: true,
+          onSelect: () => {
+            splitAtPlayhead();
+          },
+        },
+        {
+          id: "delete",
+          label: "Delete Clip",
+          shortcut: shortcutFor("delete"),
+          onSelect: () => {
+            deleteSelectionOrClipAtPlayhead();
+          },
+        },
+      ],
+    },
+    {
+      id: "view",
+      label: "View",
+      items: [
+        {
+          id: "toggle-ai",
+          label: isAiPanelOpen ? "Hide AI Director" : "Show AI Director",
+          shortcut: shortcutFor("toggleAi"),
+          onSelect: () => setIsAiPanelOpen((open) => !open),
+        },
+        {
+          id: "toggle-mixer",
+          label: isMixerOpen ? "Hide Audio Mixer" : "Show Audio Mixer",
+          shortcut: shortcutFor("toggleMixer"),
+          onSelect: () => setIsMixerOpen((open) => !open),
+        },
+        {
+          id: "toggle-snap",
+          label: snapEnabled ? "Disable Snapping" : "Enable Snapping",
+          shortcut: shortcutFor("toggleSnap"),
+          onSelect: () => setSnapEnabled((enabled) => !enabled),
+        },
+        {
+          id: "toggle-viewer",
+          label: viewerMode === "dual" ? "Single Viewer" : "Dual Viewer",
+          shortcut: shortcutFor("toggleViewer"),
+          separatorBefore: true,
+          onSelect: () => setViewerMode((mode) => (mode === "single" ? "dual" : "single")),
+        },
+      ],
+    },
+    {
+      id: "tools",
+      label: "Tools",
+      items: [
+        {
+          id: "settings",
+          label: "AI Director Settings…",
+          onSelect: () => setIsSettingsOpen(true),
+        },
+        {
+          id: "hotkeys",
+          label: "Keyboard Shortcuts…",
+          shortcut: shortcutFor("showHotkeys"),
+          onSelect: () => setIsHotkeysOpen(true),
+        },
+        {
+          id: "record",
+          label: "Record Screen",
+          separatorBefore: true,
+          onSelect: () => setActiveTopTab("record"),
+        },
+      ],
+    },
+    {
+      id: "help",
+      label: "Help",
+      items: [
+        {
+          id: "shortcuts",
+          label: "Keyboard Shortcuts…",
+          shortcut: shortcutFor("showHotkeys"),
+          onSelect: () => setIsHotkeysOpen(true),
+        },
+        {
+          id: "about",
+          label: "About Clipper",
+          onSelect: () => {
+            const lines = [
+              "Clipper — AI video editor",
+              "",
+              "React + TypeScript front end, Tauri + Rust backend, FFmpeg media engine.",
+            ];
+            window.alert(lines.join("\n"));
+          },
+        },
+      ],
+    },
+  ];
+
   const topTabs: { id: TopTab; label: string; icon: React.ElementType }[] = [
     { id: "media", label: "Media", icon: Film },
     { id: "audio", label: "Audio", icon: Music },
@@ -375,19 +536,7 @@ export const App: React.FC = () => {
               <Volume2 size={12} />
               Mixer
             </button>
-            <nav className="flex items-center gap-3 text-[10px] text-[#999] ml-2">
-              <button className="hover:text-white">File</button>
-              <button className="hover:text-white">Edit</button>
-              <button className="hover:text-white">Tools</button>
-              <button className="hover:text-white">View</button>
-              <button
-                onClick={() => setIsHotkeysOpen(true)}
-                className="hover:text-white"
-                title="Keyboard shortcuts"
-              >
-                Help
-              </button>
-            </nav>
+            <MenuBar menus={menus} />
           </div>
 
           <div className="flex items-center gap-2">
@@ -563,6 +712,10 @@ export const App: React.FC = () => {
 
         {/* Right AI panel */}
         <aside
+          aria-hidden={!isAiPanelOpen}
+          // Keep the chat mounted so its history survives, but take it out of the
+          // tab order and the accessibility tree while the panel is collapsed.
+          style={{ visibility: isAiPanelOpen ? "visible" : "hidden" }}
           className={`flex-shrink-0 bg-[#121212] border-l border-[#222] transition-all duration-200 overflow-hidden ${
             isAiPanelOpen ? "w-80 opacity-100" : "w-0 opacity-0"
           }`}
@@ -575,6 +728,7 @@ export const App: React.FC = () => {
         isPlaying={isPlaying}
         playheadPosition={playheadPosition}
         isOpen={isMixerOpen}
+        onClose={() => setIsMixerOpen(false)}
       />
 
       <ExportDialog

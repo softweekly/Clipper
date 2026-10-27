@@ -65,6 +65,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
     canUndo,
     canRedo,
     timeline,
+    playheadPosition,
     selectedClipIds,
     groupSelected,
     ungroup,
@@ -79,6 +80,20 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   const selectedAsset = selectedAssetId
     ? mediaBin.find((a) => a.id === selectedAssetId) ?? null
     : null;
+
+  // Only advertise Split/Delete when they can actually act: the playhead must be
+  // strictly inside a clip on an unlocked track, or something must be selected.
+  const editableClips = timeline.tracks.filter((track) => !track.locked);
+  const clipUnderPlayhead = editableClips
+    .flatMap((track) => track.clips)
+    .find(
+      (clip) =>
+        playheadPosition > clip.startTime + 0.001 &&
+        playheadPosition < clip.startTime + clip.duration - 0.001 &&
+        playheadPosition <= clip.startTime + clip.duration,
+    );
+  const canSplit = Boolean(clipUnderPlayhead);
+  const canDelete = selectedClipIds.length > 0 || Boolean(clipUnderPlayhead);
 
   // Shared with the Ctrl+B shortcut so both paths behave identically.
   const handleSplit = () => {
@@ -223,8 +238,8 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
 
       <div className="w-px h-5 bg-[#333] mx-1 flex-shrink-0" />
 
-      {renderToolButton(Scissors, "Split", handleSplit)}
-      {renderToolButton(Trash2, "Delete", handleDelete)}
+      {renderToolButton(Scissors, "Split", handleSplit, !canSplit)}
+      {renderToolButton(Trash2, "Delete", handleDelete, !canDelete)}
       {renderToolButton(Group, "Group", handleGroup, selectedClipIds.length < 2)}
       {renderToolButton(Ungroup, "Ungroup", handleUngroup, !selectedGroupId)}
 

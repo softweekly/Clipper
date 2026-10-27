@@ -1,6 +1,10 @@
 import type React from "react";
 import { useState, useRef, useEffect } from "react";
-import { useProjectStore } from "../store/projectStore";
+import {
+  beginHistoryTransaction,
+  endHistoryTransaction,
+  useProjectStore,
+} from "../store/projectStore";
 import type { Transition } from "../types/project";
 import { TrackHeader } from "./TrackHeader";
 import { ClipFilmstrip } from "./ClipFilmstrip";
@@ -55,6 +59,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     initialDuration: number;
   } | null>(null);
   const [lastSelectedClipId, setLastSelectedClipId] = useState<string | null>(null);
+  // A clip drag is a single undo step, so the history transaction stays open
+  // until the pointer is released.
+  const dragTransactionRef = useRef(false);
 
   const [draggingPlayhead, setDraggingPlayhead] = useState(false);
   const [snapLine, setSnapLine] = useState<number | null>(null);
@@ -159,6 +166,9 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     if (x < edgeThreshold) type = "trim-start";
     else if (x > rect.width - edgeThreshold) type = "trim-end";
 
+    beginHistoryTransaction(`drag:${clipId}`);
+    dragTransactionRef.current = true;
+
     setDraggingClip({
       id: clipId,
       type,
@@ -208,6 +218,10 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   };
 
   const handleMouseUp = () => {
+    if (dragTransactionRef.current) {
+      endHistoryTransaction();
+      dragTransactionRef.current = false;
+    }
     setDraggingClip(null);
     setDraggingPlayhead(false);
     setSnapLine(null);

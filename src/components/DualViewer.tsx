@@ -199,6 +199,7 @@ export const DualViewer: React.FC<DualViewerProps> = ({
             <span className="text-sm">Select media in the bin to preview</span>
           </div>
           <div className="h-9 bg-[#121212] border-t border-[#222] flex items-center justify-between px-4 flex-shrink-0">
+            {/* No media selected: show the controls, but disabled rather than dead. */}
             <TransportControls
               isPlaying={false}
               onPlayPause={() => {}}
@@ -206,6 +207,7 @@ export const DualViewer: React.FC<DualViewerProps> = ({
               onStepForward={() => {}}
               onToggleLoop={onToggleLoop}
               isLooping={isLooping}
+              disabled
             />
             <div className="text-[11px] font-mono text-[#aaa]">--:--:--</div>
           </div>

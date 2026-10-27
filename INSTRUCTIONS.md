@@ -29,6 +29,22 @@ npm run tauri dev
 
 ---
 
+## 🗂️ Menus
+
+The top bar has real menus, each showing the shortcut for the action:
+
+- **File** — New Project, Open Project…, Save Project, Export Video…, Render Queue.
+- **Edit** — Undo, Redo, Split at Playhead, Delete Clip (disabled when they would do nothing).
+- **View** — Show/hide the AI Director and audio mixer, toggle snapping, switch single/dual viewer.
+- **Tools** — AI Director Settings…, Keyboard Shortcuts…, Record Screen.
+- **Help** — Keyboard Shortcuts…, About Clipper.
+
+### Undo behaves like a video editor
+
+A whole drag, trim, or slider sweep counts as **one** undo step, not one per mouse
+movement. Clicks that change nothing are not recorded, so Undo always moves you
+back to a visible previous state.
+
 ## ⌨️ Keyboard Shortcuts
 
 Every action is rebindable: open **Help** in the top bar (or the keyboard icon,
