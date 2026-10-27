@@ -104,7 +104,10 @@ export interface MediaAsset {
   type: "video" | "audio" | "image" | "text";
   resolution?: { width: number; height: number };
   transcript?: TranscriptionSegment[];
+  /** Low-resolution edit proxy for high-resolution sources. */
   proxyPath?: string;
+  /** Audio-only proxy (AAC) so mixing does not re-decode the full video. */
+  audioProxyPath?: string;
 }
 
 export interface Caption {

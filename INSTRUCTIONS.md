@@ -66,7 +66,7 @@ npm run tauri dev
 ### Previewing and Exporting
 
 - Use the **center preview** to see your edits in real-time. Toggle between **Single** and **Dual** viewer modes with the button above the preview.
-- Choose a preview-quality preset (full/half/quarter) for better performance on high-res sources.
+- Choose a preview-quality preset: **Auto** (default) uses a generated proxy whenever one exists, **Full/1/2/1/4** force a specific source. Proxies are generated in the background for 1080p+ sources.
 - Click **Export** to open the render queue dialog, pick a preset, and queue the project for background rendering.
 - Continue editing while exports process in the background.
 

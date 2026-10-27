@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { audioSourcePath, ensureAudioProxy } from "../services/audioProxies";
 import { Volume2 } from "lucide-react";
 import type { Clip, Keyframe, MediaAsset } from "../types/project";
 
@@ -54,6 +55,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
     masterVolume,
     updateTrackVolume,
     updateMasterVolume,
+    updateAsset,
   } = useProjectStore();
   const contextRef = useRef<AudioContext | null>(null);
   const elementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -88,6 +90,17 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         asset: MediaAsset;
       } => !!item.asset?.path,
     );
+
+  // Ask the backend for lightweight audio tracks for the clips currently being
+  // mixed, so playback never has to decode 4K video just to get sound.
+  useEffect(() => {
+    for (const { asset } of activeClips) {
+      if (asset.type !== "video" || asset.audioProxyPath) continue;
+      void ensureAudioProxy(asset).then((proxyPath) => {
+        if (proxyPath) updateAsset(asset.id, { audioProxyPath: proxyPath });
+      });
+    }
+  }, [activeClips, updateAsset]);
 
   useEffect(() => {
     if (!contextRef.current) {
@@ -159,7 +172,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         }
       }
 
-      const src = getAudioSrc(asset);
+      const src = getAudioSrc({ ...asset, path: audioSourcePath(asset) });
       if (src && el.src !== src) {
         el.src = src;
         el.load();

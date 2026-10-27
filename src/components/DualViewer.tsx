@@ -3,30 +3,20 @@ import { useEffect, useRef, useState } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { VideoPreview } from "./VideoPreview";
 import { TransportControls } from "./TransportControls";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { LayoutGrid, Square } from "lucide-react";
+import { previewPathFor, type PreviewQuality } from "../services/proxies";
+import { fileSrc } from "../utils/fileSrc";
 
 interface DualViewerProps {
   viewerMode: "single" | "dual";
   onToggleViewerMode: () => void;
   selectedAssetId: string | null;
-  previewQuality: "full" | "half" | "quarter";
-  onPreviewQualityChange: (quality: "full" | "half" | "quarter") => void;
+  previewQuality: PreviewQuality;
+  onPreviewQualityChange: (quality: PreviewQuality) => void;
   isPlaying: boolean;
   setIsPlaying: React.Dispatch<React.SetStateAction<boolean>>;
   isLooping: boolean;
   onToggleLoop: () => void;
-}
-
-function getSourceSrc(path: string): string {
-  if (path.includes(":\\") || path.startsWith("/")) {
-    try {
-      return convertFileSrc(path);
-    } catch {
-      return path;
-    }
-  }
-  return path;
 }
 
 function formatTime(seconds: number): string {
@@ -228,7 +218,7 @@ export const DualViewer: React.FC<DualViewerProps> = ({
         <div className="flex-1 min-h-0 relative flex items-center justify-center">
           {asset.type === "image" ? (
             <img
-              src={getSourceSrc(asset.path)}
+              src={fileSrc(asset.path)}
               alt={asset.name}
               className="max-w-full max-h-full object-contain"
             />
@@ -236,7 +226,7 @@ export const DualViewer: React.FC<DualViewerProps> = ({
             <video
               data-testid="source-preview-video"
               ref={sourceVideoRef}
-              src={getSourceSrc(asset.path)}
+              src={fileSrc(previewPathFor(asset, previewQuality))}
               className="max-w-full max-h-full object-contain"
               controls
               muted
@@ -297,9 +287,11 @@ export const DualViewer: React.FC<DualViewerProps> = ({
           <span className="text-[10px] text-[#666]">Quality</span>
           <select
             value={previewQuality}
-            onChange={(e) => onPreviewQualityChange(e.target.value as "full" | "half" | "quarter")}
+            data-testid="preview-quality-select"
+            onChange={(e) => onPreviewQualityChange(e.target.value as PreviewQuality)}
             className="bg-[#1a1a1a] border border-[#333] rounded text-[10px] px-2 py-0.5 text-[#aaa] focus:outline-none"
           >
+            <option value="auto">Auto</option>
             <option value="full">Full</option>
             <option value="half">1/2</option>
             <option value="quarter">1/4</option>

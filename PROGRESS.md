@@ -128,6 +128,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### Proxy & Performance
 
 - [x] Proxy media generation for high-res sources (540p edit proxies)
+- [x] **Automatic proxies** — sources above 1080p get a 540p proxy generated in the background (sequential queue, 2 per pass) and the preview switches to it automatically
+- [x] **Preview quality: Auto** — `Auto` (default) plays the proxy whenever one exists; `Full` always plays the original
+- [x] **Audio-only proxies** — the mixer plays a 128 kbps AAC track instead of re-decoding 4K video for sound
+- [x] **Thumbnail/filmstrip cache** — JPEGs are keyed by file identity and reused across sessions; filmstrips cap at 16 frames
+- [x] **Waveform cache** — envelopes are stored as JSON next to the other derived media
+- [x] **Debounced MCP state sync** — project JSON is coalesced (400 ms) instead of pushed on every edit
+- [x] **Robust thumbnail extraction** — MJPEG-friendly pixel format plus retry at an earlier timestamp so end-of-clip frames do not fail
 - [x] Hardware encoder detection and selection
 - [x] **Preview quality selector** (Full / 1/2 / 1/4) that uses proxy files when available
 - [x] **Hardware-accelerated preview hints**: `decode="async"`, `will-change`, and CSS compositing for multi-layer previews
@@ -146,7 +153,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🚧 In Progress / Partially Complete
 
-- [ ] **Audio waveforms** — real extraction works, but PCM-based decode can be slow on long files; needs progress indication
+- [x] **Audio waveforms** — extraction is cached on disk by source identity, so long files are decoded once
 - [ ] **Audio sound effects** — library UI exists, but generating/importing real SFX is not yet wired
 - [ ] **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails
 - [ ] **MCP state sync** — standalone `mcp_server` state is isolated from the running Tauri app
@@ -233,7 +240,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 1. **Whisper binary not bundled** — The app downloads the model but requires the user to install `whisper-cli` / `whisper-main` and add it to PATH. UI alerts on failure.
 2. **Background removal fallback** — Uses green-screen chroma key unless a real ONNX MediaPipe model URL is configured.
 3. **Export path is no longer hardcoded** — The export dialog lets users choose the output file, preset, codec, and bitrate.
-4. **Audio playback duplication** — Audio mixing creates separate hidden media elements, duplicating decode for video clips. Acceptable for basic mixing but not optimal for 4K+ sources.
+4. **Audio playback duplication** — Addressed: the mixer now uses a cached audio-only proxy for video clips, so mixing no longer forces a second full video decode.
 5. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
 6. **Sound-effect library is UI-only** — stickers and templates now create real assets, but the Audio library's sound effects are still placeholders.
 7. **AI provider backend storage commands** — `store_ai_provider_api_key` and `set_ai_provider_config` exist in Rust; the frontend now gracefully handles their absence and falls back to localStorage.
@@ -245,13 +252,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 | Command | Status |
 |---|---|
-| `npm run typecheck` | ✅ Passing (added `tsconfig.json`) |
+| `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 50 tests passing |
+| `npm test` | ✅ 67 tests passing |
 | `npx playwright test --project=mock` | ✅ 21 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 16 tests passing |
+| `cargo test --all-targets` | ✅ 21 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---
@@ -278,6 +285,9 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Overlay placement | `src/lib/timelinePlacement.ts` |
 | Template/sticker actions | `src/services/libraryActions.ts` |
 | Media import helpers | `src/services/mediaImport.ts` |
+| Proxy management | `src/services/proxies.ts` |
+| Audio proxies | `src/services/audioProxies.ts` |
+| Render segmentation | `src/lib/renderSegments.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
 | Export dialog | `src/components/ExportDialog.tsx` |

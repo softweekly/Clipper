@@ -10,7 +10,14 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         fps: 30,
       } as T);
     case "extract_thumbnails":
+    case "get_cached_thumbnails":
       return Promise.resolve([] as T);
+    case "ensure_audio_proxy":
+      return Promise.resolve("C:/mock/audio/sample.m4a" as T);
+    case "generate_proxy":
+      return Promise.resolve(undefined as T);
+    case "sync_mcp_state":
+      return Promise.resolve(undefined as T);
     case "extract_waveform":
       return Promise.resolve({ samples: Array.from({ length: 200 }, () => Math.random()) } as T);
     case "detect_hw_encoders":

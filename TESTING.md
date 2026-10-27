@@ -38,6 +38,7 @@ This document outlines the testing strategy and verification procedures for **Cl
 - **Tool**: Jest + ts-jest + jsdom
 - **What it checks**:
   - **Library actions**: Sticker/template placement, overlay track selection, entrance keyframes, and template catalog integrity (`tests/libraryActions.test.ts`).
+  - **Export segmentation**: Single- and multi-track segmentation, transitions, keyframe windowing, and effect→FFmpeg filter mapping (`tests/renderSegments.test.ts`).
   - **Timeline Math**: Verifies that adding/moving/trimming clips updates the project duration correctly.
   - **Split Logic**: Verifies that splitting a clip at the playhead creates two clips with correct durations and offsets.
   - **Boundary Checks**: Ensures clips cannot have negative start times or zero duration.
@@ -125,6 +126,10 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Sticker overlay export | `cargo test --test export_golden` | Centre pixel shows the sticker colour, transparent corners show the video beneath |
 | Still → video transition | `cargo test --test export_golden` | `xfade` between a PNG and a video succeeds (frame-rate/timebase normalised) |
 | Animated scale export | `cargo test --test export_golden` | Scale keyframes produce visually different first/last frames |
+| Cache keys | `cargo test --test export_golden` | Same file + params → same key; different params → different key; keys are path-safe |
+| Thumbnail cache reuse | `cargo test --test export_golden` | A second `cached_filmstrip` call returns the same files without re-extracting |
+| Waveform cache | `cargo test --test export_golden` | Cached envelope matches a fresh extraction and is reused |
+| Audio proxy | `cargo test --test export_golden` | Video sources produce a reusable `.m4a`; images are rejected |
 
 ### 6. End-to-End (E2E) Engine Tests
 
@@ -272,6 +277,8 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **19** | Adjust key color / similarity | Preview updates immediately; export uses FFmpeg `chromakey` |
 | **20** | Add volume keyframes | `EffectsPanel` shows keyframes; audio playback follows automation |
 | **21** | Enable noise reduction / normalize | Export applies the audio filters via FFmpeg |
+| **21b** | Import a 4K clip and wait a few seconds | A `*_proxy.mp4` is generated automatically and the preview switches to it (`Quality: Auto`) |
+| **21c** | Play a project with a 4K clip | The mixer plays the cached `.m4a` audio proxy instead of decoding the video again |
 | **22** | Select an export preset in ExportDialog | Resolution, codec, and bitrate update to match the preset |
 | **22b** | Click a built-in sticker with a colour selected | A transparent PNG sticker is placed above the video at the playhead; it previews and exports with alpha |
 | **22c** | Import a PNG sticker, then click it | The image is copied into the sticker library and placed on the timeline |

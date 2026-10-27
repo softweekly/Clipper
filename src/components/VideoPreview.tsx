@@ -3,10 +3,11 @@ import { useProjectStore } from "../store/projectStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Clip, MediaAsset, Effect } from "../types/project";
 import { evaluateKeyframes } from "../utils/keyframes";
+import { previewPathFor, type PreviewQuality } from "../services/proxies";
 
 interface VideoPreviewProps {
   isPlaying: boolean;
-  previewQuality?: "full" | "half" | "quarter";
+  previewQuality?: PreviewQuality;
   onTimeUpdate?: (time: number) => void;
   sourceAssetId?: string | null;
   onSourcePlaybackState?: (isPlaying: boolean) => void;
@@ -23,11 +24,8 @@ interface ActiveLayer {
   textStyle?: { fontSize: number; fontWeight: string; color: string; background: string; position: "center" | "lower_third" | "top" };
 }
 
-function getVideoSrc(asset: MediaAsset, quality: "full" | "half" | "quarter" = "full"): string | undefined {
-  let path = asset.path;
-  if (quality !== "full" && asset.proxyPath) {
-    path = asset.proxyPath;
-  }
+function getVideoSrc(asset: MediaAsset, quality: PreviewQuality = "auto"): string | undefined {
+  const path = previewPathFor(asset, quality);
   if (!path) return undefined;
   if (/^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("/") || path.startsWith("\\\\")) {
     try {
@@ -120,7 +118,7 @@ function applyChromaKey(imageData: ImageData, keyColor: string, similarity: numb
 
 export const VideoPreview: React.FC<VideoPreviewProps> = ({
   isPlaying,
-  previewQuality = "full",
+  previewQuality = "auto",
   onTimeUpdate,
   sourceAssetId,
   onSourcePlaybackState,

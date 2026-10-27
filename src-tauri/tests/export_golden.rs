@@ -345,6 +345,108 @@ fn export_animates_scale_keyframes() -> Result<(), BoxError> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Derived-media caches (thumbnails, waveforms, audio proxies)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cache_key_is_stable_and_parameter_sensitive() {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-cache-key-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let file = temp_dir.join("source.bin");
+    std::fs::write(&file, b"hello").unwrap();
+
+    let a = app::media_engine::cache_key(&file, "filmstrip:5");
+    let b = app::media_engine::cache_key(&file, "filmstrip:5");
+    let c = app::media_engine::cache_key(&file, "filmstrip:9");
+
+    assert_eq!(a, b, "same file + params must produce the same key");
+    assert_ne!(a, c, "different params must produce a different key");
+    assert!(
+        !a.contains('/') && !a.contains(char::from(92)),
+        "key must be path-safe"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn cached_filmstrip_reuses_thumbnails_on_second_call() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-cache-thumbs-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+    let input = temp_dir.join("pattern.mp4");
+    create_pattern_video(&input, 1.0)?;
+
+    let first = MediaEngine::cached_filmstrip(&input, 1.0, 3)?;
+    assert_eq!(first.len(), 3);
+    assert!(first.iter().all(|path| path.exists()));
+    let modified: Vec<_> = first
+        .iter()
+        .map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+        .collect();
+
+    let second = MediaEngine::cached_filmstrip(&input, 1.0, 3)?;
+    assert_eq!(first, second, "cache must return the same paths");
+    let modified_again: Vec<_> = second
+        .iter()
+        .map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+        .collect();
+    assert_eq!(
+        modified, modified_again,
+        "cached thumbnails must not be re-extracted"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn cached_waveform_matches_direct_extraction() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-cache-wave-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+    let input = temp_dir.join("pattern.mp4");
+    create_pattern_video(&input, 1.0)?;
+
+    let direct = MediaEngine::extract_waveform(&input, 64)?;
+    let cached = MediaEngine::cached_waveform(&input, 64)?;
+    let cached_again = MediaEngine::cached_waveform(&input, 64)?;
+
+    assert_eq!(direct.len(), 64);
+    assert_eq!(cached, direct, "cache must match a fresh extraction");
+    assert_eq!(cached_again, cached, "second read must hit the cache");
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+#[test]
+fn audio_proxy_is_created_for_video_and_rejected_for_images() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-cache-audio-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+    let input = temp_dir.join("pattern.mp4");
+    create_pattern_video(&input, 1.0)?;
+
+    let proxy = MediaEngine::ensure_audio_proxy(&input)?;
+    assert!(proxy.exists(), "audio proxy should exist");
+    assert_eq!(
+        proxy.extension().and_then(|e| e.to_str()),
+        Some("m4a"),
+        "audio proxy should be an m4a"
+    );
+    assert_eq!(
+        MediaEngine::ensure_audio_proxy(&input)?,
+        proxy,
+        "second request must reuse the proxy"
+    );
+
+    let sticker = write_sticker(&temp_dir, "star", "#ffd23f", "#8a6b00")?;
+    let error = MediaEngine::ensure_audio_proxy(&sticker).expect_err("images have no audio");
+    assert!(error.contains("still images"));
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
 fn uuid() -> String {
     rand::random::<u64>().to_string()
 }

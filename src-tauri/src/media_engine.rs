@@ -81,6 +81,59 @@ pub fn scratch_root() -> Result<PathBuf, String> {
     Ok(root)
 }
 
+/// Persistent cache directory for derived media (waveforms, thumbnails, audio
+/// proxies). Unlike [`scratch_root`] these artefacts are meant to be reused
+/// across sessions.
+pub fn cache_subdir(name: &str) -> Result<PathBuf, String> {
+    let dir = dirs::cache_dir()
+        .ok_or("could not resolve the cache directory")?
+        .join("clipper")
+        .join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create cache dir: {}", e))?;
+    Ok(dir)
+}
+
+/// Cache key for a derived artefact: file identity (path + size + mtime) plus
+/// any extra parameters, hashed so the key is filesystem-safe and short.
+pub fn cache_key(path: &Path, extra: &str) -> String {
+    let metadata = std::fs::metadata(path).ok();
+    let len = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = metadata
+        .and_then(|m| m.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|delta| delta.as_millis())
+        .unwrap_or(0);
+    let seed = format!(
+        "{}|{}|{}|{}",
+        path.to_string_lossy(),
+        len,
+        modified,
+        extra
+    );
+    format!("{:x}", md5::compute(seed))
+}
+
+/// Remove cache entries older than `max_age`.
+fn prune_cache(dir: &Path, max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else { continue };
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        if modified.elapsed().map(|age| age > max_age).unwrap_or(false) {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(path);
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 /// Delete scratch folders that have not been touched for six hours.
 fn prune_scratch(root: &Path) {
     const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
@@ -365,28 +418,49 @@ impl MediaEngine {
     }
 
     /// Extract a single thumbnail/frame from a video at the given time.
+    ///
+    /// Seeking exactly to the end of a short clip can yield zero frames, so a
+    /// failed attempt is retried slightly earlier and finally from the start of
+    /// the file. `yuvj420p` keeps the MJPEG encoder happy with non-full-range
+    /// YUV sources.
     pub fn extract_thumbnail(input: &Path, output: &Path, time: f64) -> Result<(), String> {
-        let output_status = Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-ss",
-                &time.to_string(),
-                "-i",
-                input.to_str().ok_or("Invalid input path")?,
-                "-frames:v",
-                "1",
-                "-q:v",
-                "2",
-                output.to_str().ok_or("Invalid output path")?,
-            ])
-            .output()
-            .map_err(|e| format!("ffmpeg failed: {}", e))?;
+        let input_str = input.to_str().ok_or("Invalid input path")?;
+        let output_str = output.to_str().ok_or("Invalid output path")?;
 
-        if output_status.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        let attempts: Vec<Option<f64>> = vec![
+            Some(time),
+            Some((time - 0.1).max(0.0)),
+            None, // start of file
+        ];
+
+        let mut last_error = String::new();
+        for attempt in attempts {
+            let mut args: Vec<String> = vec!["-y".to_string()];
+            if let Some(offset) = attempt {
+                args.extend(["-ss".to_string(), offset.to_string()]);
+            }
+            args.extend([
+                "-i".to_string(),
+                input_str.to_string(),
+                "-frames:v".to_string(),
+                "1".to_string(),
+                "-pix_fmt".to_string(),
+                "yuvj420p".to_string(),
+                "-q:v".to_string(),
+                "2".to_string(),
+                output_str.to_string(),
+            ]);
+
+            match Command::new("ffmpeg").args(&args).output() {
+                Ok(status) if status.status.success() && output.exists() => return Ok(()),
+                Ok(status) => {
+                    last_error = String::from_utf8_lossy(&status.stderr).to_string();
+                }
+                Err(e) => return Err(format!("ffmpeg failed: {}", e)),
+            }
         }
+
+        Err(last_error)
     }
 
     /// Extract a set of thumbnails across the duration of a clip for the timeline filmstrip.
@@ -1178,6 +1252,110 @@ impl MediaEngine {
         }
 
         Ok(envelope)
+    }
+
+    /// Waveform envelope with an on-disk cache.
+    ///
+    /// Decoding a long 4K source to PCM takes seconds, but the envelope only
+    /// depends on the file identity, so it is cached across sessions.
+    pub fn cached_waveform(path: &Path, sample_count: usize) -> Result<Vec<f32>, String> {
+        if sample_count == 0 {
+            return Ok(Vec::new());
+        }
+        let dir = cache_subdir("waveforms")?;
+        let key = cache_key(path, &format!("waveform:{}", sample_count));
+        let cache_file = dir.join(format!("{}.json", key));
+
+        if let Ok(bytes) = std::fs::read(&cache_file) {
+            if let Ok(cached) = serde_json::from_slice::<Vec<f32>>(&bytes) {
+                if cached.len() == sample_count {
+                    return Ok(cached);
+                }
+            }
+        }
+
+        let envelope = Self::extract_waveform(path, sample_count)?;
+        if let Ok(bytes) = serde_json::to_vec(&envelope) {
+            let _ = std::fs::write(&cache_file, bytes);
+        }
+        Ok(envelope)
+    }
+
+    /// Filmstrip thumbnails with a shared on-disk cache.
+    ///
+    /// Keys are derived from the source file identity, so scrubbing, zooming, or
+    /// remounting the timeline reuses existing JPEGs instead of re-seeking a
+    /// multi-gigabyte source.
+    pub fn cached_filmstrip(
+        input: &Path,
+        duration: f64,
+        count: usize,
+    ) -> Result<Vec<PathBuf>, String> {
+        let count = count.max(1);
+        let root = cache_subdir("thumbs")?;
+        prune_cache(&root, std::time::Duration::from_secs(7 * 24 * 60 * 60));
+
+        let dir = root.join(cache_key(input, &format!("filmstrip:{}", count)));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("thumb cache dir: {}", e))?;
+
+        let mut paths = Vec::with_capacity(count);
+        for index in 0..count {
+            let out = dir.join(format!("thumb_{}.jpg", index));
+            if !out.exists() {
+                // Sample inside the clip: seeking to exactly `duration` can land
+                // past the final frame.
+                let time = if count <= 1 {
+                    0.0
+                } else {
+                    let raw = duration * index as f64 / (count - 1) as f64;
+                    raw.min((duration - 0.05).max(0.0))
+                };
+                MediaEngine::extract_thumbnail(input, &out, time)?;
+            }
+            paths.push(out);
+        }
+        Ok(paths)
+    }
+
+    /// Extract an audio-only proxy for a video source.
+    ///
+    /// Mixing a 4K clip's audio through a second full video decode doubles the
+    /// decoder load; a 128 kbps AAC track keeps the Web Audio mixer cheap.
+    pub fn ensure_audio_proxy(input: &Path) -> Result<PathBuf, String> {
+        if is_still_image(input) {
+            return Err("still images have no audio".to_string());
+        }
+        let dir = cache_subdir("audio")?;
+        prune_cache(&dir, std::time::Duration::from_secs(14 * 24 * 60 * 60));
+        let target = dir.join(format!("{}.m4a", cache_key(input, "audio-proxy")));
+        if target.exists() {
+            return Ok(target);
+        }
+
+        let output_status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                input.to_str().ok_or("Invalid input path")?,
+                "-vn",
+                "-ac",
+                "2",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                target.to_str().ok_or("Invalid output path")?,
+            ])
+            .output()
+            .map_err(|e| format!("ffmpeg audio proxy failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(target)
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
     }
 
     /// Generate a low-resolution proxy file for scrubbing/editing high-res sources.

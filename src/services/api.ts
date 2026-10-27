@@ -186,8 +186,23 @@ export const api = {
     return invoke("generate_captions", { path });
   },
 
+  /** Waveform envelope (cached on disk by the backend). */
   async extractWaveform(inputPath: string, sampleCount: number): Promise<number[]> {
     return invoke("extract_waveform", { inputPath, sampleCount });
+  },
+
+  /** Filmstrip thumbnails, cached on disk and reused across sessions. */
+  async getCachedThumbnails(
+    inputPath: string,
+    duration: number,
+    count: number,
+  ): Promise<string[]> {
+    return invoke("get_cached_thumbnails", { inputPath, duration, count });
+  },
+
+  /** Lightweight audio-only proxy used by the mixer and waveform views. */
+  async ensureAudioProxy(inputPath: string): Promise<string> {
+    return invoke("ensure_audio_proxy", { inputPath });
   },
 
   async generateProxy(inputPath: string, outputPath: string, targetHeight: number = 540): Promise<void> {

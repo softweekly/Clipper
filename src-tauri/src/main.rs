@@ -210,7 +210,31 @@ async fn generate_captions(path: String) -> Result<Vec<TranscriptionSegment>, St
 
 #[command]
 async fn extract_waveform(input_path: String, sample_count: usize) -> Result<Vec<f32>, String> {
-    MediaEngine::extract_waveform(Path::new(&input_path), sample_count).map_err(|e| e.to_string())
+    // Cached on disk: decoding a long 4K source to PCM is expensive.
+    MediaEngine::cached_waveform(Path::new(&input_path), sample_count).map_err(|e| e.to_string())
+}
+
+/// Extract (or reuse) filmstrip thumbnails for a source file.
+#[command]
+async fn get_cached_thumbnails(
+    input_path: String,
+    duration: f64,
+    count: usize,
+) -> Result<Vec<String>, String> {
+    let paths = MediaEngine::cached_filmstrip(Path::new(&input_path), duration, count)
+        .map_err(|e| e.to_string())?;
+    Ok(paths
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect())
+}
+
+/// Build (or reuse) a lightweight audio track for a video source.
+#[command]
+async fn ensure_audio_proxy(input_path: String) -> Result<String, String> {
+    MediaEngine::ensure_audio_proxy(Path::new(&input_path))
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -724,6 +748,8 @@ fn main() {
             mcp_action_response,
             extract_thumbnails,
             extract_waveform,
+            get_cached_thumbnails,
+            ensure_audio_proxy,
             generate_proxy,
             detect_hw_encoders,
             save_project,

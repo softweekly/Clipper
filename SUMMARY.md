@@ -55,6 +55,9 @@
 - [x] Multi-track compositing with opacity, transform, blend modes, and per-clip filters (overlapping layers were previously dropped on export — fixed and covered by tests).
 - [x] Real audio waveforms and Web Audio API playback/mixing with volume automation.
 - [x] Thumbnails, filmstrips, and proxy generation for high-res sources.
+- [x] Automatic 540p proxies for 1080p+ sources with an `Auto` preview quality mode.
+- [x] Audio-only proxies so mixing never re-decodes 4K video.
+- [x] On-disk caches for waveforms and filmstrip thumbnails (keyed by file identity, pruned automatically).
 - [x] Effects panel: color filters, opacity, transform, chroma key, audio effects, volume keyframes, and speed control.
 - [x] Effects and Filters libraries with one-click presets for the selected clip.
 - [x] Transitions: 21 transition types between adjacent clips via FFmpeg `xfade`/`acrossfade`, plus a transitions preset library.
@@ -74,7 +77,7 @@
 ## 📋 Still in Progress / Planned
 
 - [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll.
-- [ ] Performance optimizations for 4K+ sources.
+- [ ] Further performance work: true GPU-driven preview rendering.
 - [ ] Multi-project dashboard.
 - [ ] Real sound-effect assets (the Audio library still lists placeholders).
 
