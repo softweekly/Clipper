@@ -287,6 +287,72 @@ async fn download_model(name: String) -> Result<String, String> {
 }
 
 #[command]
+async fn detect_scene_cuts(
+    path: String,
+    threshold: f64,
+    min_scene_length: f64,
+) -> Result<Vec<app::analysis_engine::SceneCut>, String> {
+    app::analysis_engine::detect_scenes(Path::new(&path), threshold, min_scene_length)
+}
+
+#[command]
+async fn analyze_media_color(
+    path: String,
+    at: f64,
+) -> Result<app::analysis_engine::ColorStats, String> {
+    app::analysis_engine::analyze_color(Path::new(&path), at)
+}
+
+/// Environment report used by the AI director and the MCP tool layer.
+#[command]
+async fn get_environment_status() -> Result<Value, String> {
+    let ffmpeg_version = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        });
+
+    let ollama_reachable = tokio::net::TcpStream::connect(("127.0.0.1", 11434))
+        .await
+        .is_ok();
+
+    let whisper_binary = AiEngine::discover_whisper_binary()
+        .map(|path| path.to_string_lossy().to_string());
+
+    let fal_configured = get_fal_api_key().is_ok();
+
+    Ok(serde_json::json!({
+        "ffmpeg": {
+            "available": ffmpeg_version.is_some(),
+            "version": ffmpeg_version,
+        },
+        "whisper": {
+            "available": whisper_binary.is_some(),
+            "binary": whisper_binary,
+        },
+        "ollama": {
+            "reachable": ollama_reachable,
+            "url": "http://localhost:11434",
+        },
+        "fal": {
+            "configured": fal_configured,
+        },
+        "encoders": MediaEngine::detect_hw_encoders(),
+        "mcp": {
+            "tools": app::mcp_tools::tool_names(),
+        },
+    }))
+}
+
+#[command]
 async fn generate_sticker(spec: StickerSpec) -> Result<String, String> {
     app::sticker_engine::generate(&spec)
         .map(|path| path.to_string_lossy().to_string())
@@ -758,6 +824,9 @@ fn main() {
             remove_background,
             download_model,
             check_whisper_status,
+            detect_scene_cuts,
+            analyze_media_color,
+            get_environment_status,
             generate_sticker,
             list_stickers,
             import_sticker_file,

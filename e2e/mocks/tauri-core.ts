@@ -14,6 +14,29 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
       return Promise.resolve([] as T);
     case "ensure_audio_proxy":
       return Promise.resolve("C:/mock/audio/sample.m4a" as T);
+    case "detect_scene_cuts":
+      return Promise.resolve([
+        { time: 2, score: 30 },
+        { time: 5, score: 40 },
+      ] as T);
+    case "analyze_media_color":
+      return Promise.resolve({
+        luma: 90,
+        contrast: 40,
+        saturation: 0.3,
+        brightnessEffect: 105,
+        contrastEffect: 102,
+        saturationEffect: 100,
+        diagnosis: "exposure looks good",
+      } as T);
+    case "get_environment_status":
+      return Promise.resolve({
+        ffmpeg: { available: true, version: "ffmpeg 7" },
+        whisper: { available: false, binary: null },
+        ollama: { reachable: true, url: "http://localhost:11434" },
+        fal: { configured: false },
+        encoders: ["libx264"],
+      } as T);
     case "generate_proxy":
       return Promise.resolve(undefined as T);
     case "sync_mcp_state":

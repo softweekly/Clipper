@@ -69,6 +69,30 @@ export interface StickerSpecInput {
   size?: number;
 }
 
+export interface SceneCut {
+  time: number;
+  score: number;
+}
+
+export interface ColorStats {
+  luma: number;
+  contrast: number;
+  saturation: number;
+  brightnessEffect: number;
+  contrastEffect: number;
+  saturationEffect: number;
+  diagnosis: string;
+}
+
+export interface EnvironmentStatus {
+  ffmpeg: { available: boolean; version?: string | null };
+  whisper: { available: boolean; binary?: string | null };
+  ollama: { reachable: boolean; url: string };
+  fal: { configured: boolean };
+  encoders: string[];
+  mcp?: { tools: string[] };
+}
+
 export interface StickerEntry {
   id: string;
   name: string;
@@ -223,6 +247,26 @@ export const api = {
 
   async checkWhisperStatus(): Promise<boolean> {
     return invoke("check_whisper_status");
+  },
+
+  // Analysis ---------------------------------------------------------------
+  /** Detect scene changes in a source and return suggested cut times. */
+  async detectSceneCuts(
+    path: string,
+    threshold = 0.35,
+    minSceneLength = 1,
+  ): Promise<SceneCut[]> {
+    return invoke("detect_scene_cuts", { path, threshold, minSceneLength });
+  },
+
+  /** Exposure/contrast/saturation analysis plus correction suggestions. */
+  async analyzeMediaColor(path: string, at = 0): Promise<ColorStats> {
+    return invoke("analyze_media_color", { path, at });
+  },
+
+  /** FFmpeg/Whisper/Ollama/fal availability and detected encoders. */
+  async getEnvironmentStatus(): Promise<EnvironmentStatus> {
+    return invoke("get_environment_status");
   },
 
   // Stickers ---------------------------------------------------------------

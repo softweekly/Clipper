@@ -131,6 +131,64 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Waveform cache | `cargo test --test export_golden` | Cached envelope matches a fresh extraction and is reused |
 | Audio proxy | `cargo test --test export_golden` | Video sources produce a reusable `.m4a`; images are rejected |
 
+### 5c. MCP Tool Layer Tests
+
+The MCP layer is validated at three levels: the shared manifest, the Rust
+bridge/server, and the TypeScript executor. All three read the same
+`mcp/tools.json`, so these suites catch drift in either direction.
+
+#### Manifest + validator (Rust)
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Manifest integrity | `cargo test --lib mcp_tools` | ≥30 tools, unique names, every tool has an object schema and a real description |
+| Read-only flags | `cargo test --lib mcp_tools` | `get_project_state`/`search_transcripts` marked read-only, `add_clip` not |
+| Required arguments | `cargo test --lib mcp_tools` | Missing required argument names the argument |
+| Defaults | `cargo test --lib mcp_tools` | Declared defaults are filled in |
+| Types, enums, bounds | `cargo test --lib mcp_tools` | Wrong type/enum/range/integer rejected with an actionable message |
+| Unknown tools | `cargo test --lib mcp_tools` | Error lists the known tool names |
+| Free-form objects | `cargo test --lib mcp_tools` | `texts` maps pass through untouched |
+
+#### Bridge + standalone server (Rust)
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Per-tool timeouts | `cargo test --lib mcp_bridge` | Exports/generation get long budgets; edits stay short |
+| Structured results | `cargo test --lib mcp_bridge` | Success embeds `structuredContent`; failure sets `isError: true` |
+| Initialize payload | `cargo test --lib mcp_bridge` | Advertises protocol version, server name, and instructions |
+| Standalone catalog | `cargo test --bin mcp_server` | `tools/list` matches the shared manifest |
+| Protocol probes | `cargo test --bin mcp_server` | `ping`, `resources/list`, and `prompts/list` answer without errors |
+| App-only tools | `cargo test --bin mcp_server` | Without the app, `get_project_state` explains that Clipper must run and lists standalone tools |
+| Argument rejection | `cargo test --bin mcp_server` | Invalid arguments produce JSON-RPC `-32602` before dispatch |
+
+#### Executor + validator (TypeScript)
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Schema mirror | `npx jest tests/toolSchema.test.ts` | TS validation matches the Rust rules (defaults, enums, bounds, integer checks) |
+| Handler parity | `npx jest tests/toolRegistry.test.ts` | Every manifest tool has a handler; no orphan handlers |
+| Editing tools | `npx jest tests/toolRegistry.test.ts` | add/split/trim/move/transition/keyframe/property changes update the store |
+| Analysis tools | `npx jest tests/toolRegistry.test.ts` | transcript search, caption storage, cut suggestions (+optional splits), auto-colour effects, B-roll ranking/insert |
+| Library tools | `npx jest tests/toolRegistry.test.ts` | `add_sticker` and `apply_template` place overlay clips |
+| Safety gates | `npx jest tests/toolRegistry.test.ts` | Paid generation is refused when fal.ai is disabled or the confirmation hook declines |
+
+#### Source analysis (Rust)
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Scene detection | `cargo test --lib analysis_engine` | A red→blue cut is detected near the 1s boundary |
+| Minimum scene length | `cargo test --lib analysis_engine` | Clustered cuts are thinned and never closer than the minimum |
+| Colour analysis | `cargo test --lib analysis_engine` | Dark footage is brightened, saturated footage is not pushed further, overexposed frames are darkened |
+| Missing source | `cargo test --lib analysis_engine` | Clear "source not found" error |
+
+#### Manual MCP smoke test
+
+```bash
+cd src-tauri && cargo build --bin mcp_server
+# with Clipper running, every tool proxies to the live project:
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeline_summary","arguments":{}}}' | cargo run --bin mcp_server
+```
+
 ### 6. End-to-End (E2E) Engine Tests
 
 **Goal:** Validate the complete import-to-export pipeline using real FFmpeg invocations and synthetic test media.
@@ -293,6 +351,11 @@ This document outlines the testing strategy and verification procedures for **Cl
 | **30** | Continue editing while rendering | UI stays responsive and queue shows live progress |
 | **31** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
 | **32** | Switch AI provider in Settings | Provider, base URL, model, and API key persist and the Director connects to the new provider |
+| **32b** | Ask the Director to "find where I talk about pricing" | `search_transcripts` returns matching caption segments with time ranges |
+| **32c** | Ask the Director to "suggest cuts and apply them" | `suggest_cuts` returns scene-change times and splits the clip |
+| **32d** | Ask the Director to "fix the colour on this clip" | `auto_color` analyses the source and applies brightness/contrast/saturation effects |
+| **32e** | Ask the Director to "add B-roll about the city" | `smart_broll` ranks bin footage and (when asked) places the best match on the overlay track |
+| **32f** | Call a tool with a bad argument via an MCP client | The error names the argument and lists valid values; the app keeps running |
 | **33** | Use a custom model ID | Typing an arbitrary model ID and pressing Enter stores it and uses it for chat |
 
 ## 🛠️ Troubleshooting Common Failures

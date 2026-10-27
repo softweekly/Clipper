@@ -17,12 +17,11 @@ import { AudioMixer } from "./components/AudioMixer";
 import { ExportDialog } from "./components/ExportDialog";
 import { RenderQueuePanel } from "./components/RenderQueuePanel";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import type { RenderSegment } from "./services/api";
 import { api } from "./services/api";
-import { importMediaPath } from "./services/mediaImport";
 import { ensureProxies, type PreviewQuality } from "./services/proxies";
 import { buildRenderSegments } from "./lib/renderSegments";
+import { installMcpToolHandler } from "./services/mcpToolHandler";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
 import type { MediaAsset, ProjectState } from "./types/project";
@@ -118,8 +117,6 @@ export const App: React.FC = () => {
     timeline,
     playheadPosition,
     addAsset,
-    addClipToTrack,
-    addCaptions,
     mediaBin,
     resolution,
     name,
@@ -131,6 +128,7 @@ export const App: React.FC = () => {
     updateAsset,
   } = useProjectStore();
 
+  // Report the encoder FFmpeg would actually pick, instead of a hardcoded label.
   // Report the encoder FFmpeg would actually pick, instead of a hardcoded label.
   useEffect(() => {
     let cancelled = false;
@@ -149,8 +147,8 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Debounced MCP state sync. Serialising the whole project on every playhead-
-  // adjacent edit is expensive for large projects, so coalesce bursts of edits.
+  // Debounced MCP state sync. Serialising the whole project on every edit is
+  // expensive for large projects, so coalesce bursts of edits.
   useEffect(() => {
     const timer = setTimeout(() => {
       const state: ProjectState = {
@@ -190,104 +188,34 @@ export const App: React.FC = () => {
     };
   }, [mediaBin, updateAsset]);
 
+  // Serve MCP tool calls from the native bridge with the shared tool registry.
   useEffect(() => {
-    let cancelled = false;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
-    void (async () => {
-      unlisten = await listen<{
-        id: number;
-        tool: string;
-        args: Record<string, unknown>;
-      }>("mcp:tool-request", async (event) => {
-        if (cancelled) return;
-        const { id, tool, args } = event.payload;
-        let result: Record<string, unknown> | unknown;
-
-        try {
-          switch (tool) {
-            case "get_media_metadata": {
-              const path = String(args.path ?? "");
-              result = await api.fetchMediaMetadata(path);
-              break;
-            }
-            case "add_asset": {
-              const path = String(args.path ?? "");
-              const asset = await importMediaPath(path);
-              addAsset(asset);
-              result = { asset_id: asset.id, name: asset.name, duration: asset.duration };
-              break;
-            }
-            case "add_clip": {
-              const assetId = String(args.asset_id ?? "");
-              const startTime = Number(args.start_time ?? 0);
-              const duration = Number(args.duration ?? 5);
-              const offset = Number(args.offset ?? 0);
-              const videoTrack = timeline.tracks.find((t) => t.type === "video");
-              if (!videoTrack) throw new Error("No video track available");
-              addClipToTrack(videoTrack.id, {
-                assetId,
-                startTime,
-                duration,
-                offset,
-                layer: 0,
-                effects: [],
-                opacity: 1,
-                volume: 1,
-                transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-                keyframes: {},
-              });
-              result = { added: true };
-              break;
-            }
-            case "export_video": {
-              const outputPath = String(args.output_path ?? "");
-              const segments = buildRenderSegments(timeline.tracks, mediaBin, transitions);
-              if (segments.length === 0) throw new Error("No timeline content to export");
-              await api.exportTimeline(segments, {
-                outputPath,
-                resolution,
-                captions,
-              });
-              result = { output_path: outputPath };
-              break;
-            }
-            case "generate_captions": {
-              const path = String(args.path ?? "");
-              const segments = await api.generateCaptions(path);
-              addCaptions(segments);
-              result = { segments };
-              break;
-            }
-            default:
-              throw new Error(`Unsupported MCP tool: ${tool}`);
-          }
-        } catch (e) {
-          result = { error: e instanceof Error ? e.message : String(e) };
-        }
-
-        try {
-          await invoke("mcp_action_response", { id, result });
-        } catch (e) {
-          console.error("MCP action response failed", e);
-        }
-      });
-    })();
+    void installMcpToolHandler({
+      getContext: () => ({
+        selectedClipId,
+        fal: {
+          enabled: aiSettings.falEnabled ?? false,
+          videoModel: aiSettings.falModel,
+          imageModel: aiSettings.falImageModel,
+          imageToVideoModel: aiSettings.falImageToVideoModel,
+          defaultDuration: aiSettings.falDefaultDuration,
+          enhancePrompt: aiSettings.falEnhancePrompt,
+        },
+      }),
+      onError: (error) => console.error("MCP tool handling failed", error),
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
 
     return () => {
-      cancelled = true;
-      if (unlisten) unlisten();
+      disposed = true;
+      unlisten?.();
     };
-  }, [
-    addAsset,
-    addClipToTrack,
-    addCaptions,
-    timeline,
-    mediaBin,
-    transitions,
-    captions,
-    resolution,
-  ]);
+  }, [selectedClipId, aiSettings]);
 
   // Autosave every 60 seconds when the project has content.
   useEffect(() => {

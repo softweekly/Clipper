@@ -1,37 +1,15 @@
 import type React from "react";
 import { useState, useRef, useEffect } from "react";
-import { api, type RenderSegment } from "../services/api";
+import { api } from "../services/api";
 import { useProjectStore } from "../store/projectStore";
-import { open } from "@tauri-apps/plugin-dialog";
-import { projectService } from "../services/projectService";
-import { importMediaPath } from "../services/mediaImport";
 import { parseDirectorResponse } from "../utils/aiDirector";
-import type { ProjectState, MediaAsset, Clip } from "../types/project";
+import { executeTool } from "../services/toolRegistry";
 
 import type { AiSettings } from "./SettingsModal";
 
 interface AiChatProps {
   settings: AiSettings;
   selectedClipId?: string | null;
-}
-
-function addGeneratedClip(
-  addClipToTrack: (trackId: string, clip: Omit<Clip, "id" | "groupId">) => void,
-  asset: MediaAsset,
-  insertAt: number,
-) {
-  addClipToTrack("v1", {
-    assetId: asset.id,
-    startTime: insertAt,
-    duration: asset.duration,
-    offset: 0,
-    layer: 0,
-    effects: [],
-    opacity: 1,
-    volume: 1,
-    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-    keyframes: {},
-  });
 }
 
 export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
@@ -48,23 +26,9 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
     setUseFal(settings.falEnabled ?? false);
   }, [settings.falEnabled]);
 
-  const {
-    mediaBin,
-    timeline,
-    resolution,
-    addAsset,
-    addClipToTrack,
-    setPlayheadPosition,
-    updateClip,
-    updateClipDuration,
-    updateClipVolume,
-    updateClipOpacity,
-    updateClipTransform,
-    updateClipSpeed,
-    updateClipEffects,
-    setClipKeyframe,
-    applyClipAudioPreset,
-  } = useProjectStore();
+  // Editing capabilities now live in the shared tool registry, so the chat only
+  // needs read access for the project context it sends to the model.
+  const { mediaBin, timeline, resolution } = useProjectStore();
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -123,434 +87,32 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
     });
   };
 
-  const runFalGeneration = async (
-    tool: string,
-    args: Record<string, unknown>,
-  ): Promise<Record<string, unknown>> => {
-    if (tool === "generate_video_with_fal") {
-      const mode =
-        (args.mode as string) === "image_to_video"
-          ? "image_to_video"
-          : "text_to_video";
-      let imagePath: string | undefined;
-      if (mode === "image_to_video") {
-        const imageAssetId = args.image_asset_id as string | undefined;
-        const explicitPath = args.image_path as string | undefined;
-        if (imageAssetId) {
-          const imageAsset = mediaBin.find((a) => a.id === imageAssetId);
-          imagePath = imageAsset?.path;
-        } else {
-          imagePath = explicitPath;
-        }
-        if (!imagePath) {
-          return { error: "image asset or path required for image-to-video" };
-        }
-      }
+  /**
+   * Execute one director tool call through the shared registry.
+   *
+   * The registry is also what the MCP bridge uses, so the in-app director and
+   * external MCP clients run identical code with identical validation.
+   */
+  const runDirectorTool = async (tool: string, args: Record<string, unknown>) => {
+      const enriched =
+        tool === "generate_video_with_fal" || tool === "generate_image_with_fal"
+          ? { add_to_timeline: true, ...args }
+          : args;
 
-      const insertAt =
-        (args.start_time as number) ?? Math.max(0, timeline.duration);
-      const duration =
-        (args.duration as number) ?? settings.falDefaultDuration ?? 5;
-      const aspectRatio =
-        (args.aspect_ratio as string) ??
-        `${resolution.width}:${resolution.height}`;
-      const enhancePrompt =
-        typeof args.enhance_prompt === "boolean"
-          ? args.enhance_prompt
-          : (settings.falEnhancePrompt ?? true);
-      const defaultModel =
-        mode === "image_to_video"
-          ? (settings.falImageToVideoModel ?? settings.falModel)
-          : settings.falModel;
-      const falModel =
-        (args.model as string) ?? defaultModel ?? "fal-ai/luma-dream-machine";
-
-      setFalStatus("Submitting to fal.ai...");
-      const outputPath = await api.generateFalVideo({
-        prompt: args.prompt as string,
-        mode,
-        duration,
-        aspectRatio,
-        imagePath,
-        enhancePrompt,
-        model: falModel,
+      const outcome = await executeTool(tool, enriched, {
+        selectedClipId,
+        fal: {
+          enabled: useFal,
+          videoModel: settings.falModel,
+          imageModel: settings.falImageModel,
+          imageToVideoModel: settings.falImageToVideoModel,
+          defaultDuration: settings.falDefaultDuration ?? 5,
+          enhancePrompt: settings.falEnhancePrompt ?? true,
+        },
+        confirm: (message) => window.confirm(message),
       });
 
-      const asset = await importMediaPath(outputPath);
-      if (!asset) return { error: "Failed to import generated video" };
-      addAsset(asset);
-      addGeneratedClip(addClipToTrack, asset, insertAt);
-      return {
-        path: outputPath,
-        assetId: asset.id,
-        name: asset.name,
-        duration: asset.duration,
-        addedToTimeline: true,
-        mode,
-      };
-    }
-
-    if (tool === "generate_image_with_fal") {
-      const aspectRatio =
-        (args.aspect_ratio as string) ??
-        `${resolution.width}:${resolution.height}`;
-      const enhancePrompt =
-        typeof args.enhance_prompt === "boolean"
-          ? args.enhance_prompt
-          : (settings.falEnhancePrompt ?? true);
-      const imageModel =
-        (args.model as string) ??
-        settings.falImageModel ??
-        "fal-ai/flux/dev";
-
-      setFalStatus("Submitting image request to fal.ai...");
-      const outputPath = await api.generateFalImage({
-        prompt: args.prompt as string,
-        aspectRatio,
-        enhancePrompt,
-        model: imageModel,
-      });
-
-      const asset = await importMediaPath(outputPath);
-      if (!asset) return { error: "Failed to import generated image" };
-      addAsset(asset);
-      return {
-        path: outputPath,
-        assetId: asset.id,
-        name: asset.name,
-        type: asset.type,
-      };
-    }
-
-    return { error: "unknown fal tool" };
-  };
-
-  const adjustSelectedClip = (
-    clipId: string,
-    action: string,
-    value: number | undefined,
-    effectId?: string,
-  ): Record<string, unknown> => {
-    const clip = timeline.tracks
-      .flatMap((t) => t.clips)
-      .find((c) => c.id === clipId);
-    if (!clip) {
-      return { error: "Selected clip not found" };
-    }
-
-    switch (action) {
-      case "shorten_start": {
-        const by = value ?? 1;
-        const newDuration = Math.max(0.1, clip.duration - by);
-        const trimmed = clip.duration - newDuration;
-        updateClip(clipId, {
-          startTime: clip.startTime + trimmed,
-          duration: newDuration,
-          offset: clip.offset + trimmed,
-        });
-        return { action, clipId, newDuration, newOffset: clip.offset + trimmed };
-      }
-      case "shorten_end": {
-        const by = value ?? 1;
-        updateClipDuration(clipId, Math.max(0.1, clip.duration - by));
-        return { action, clipId, newDuration: Math.max(0.1, clip.duration - by) };
-      }
-      case "lengthen_start": {
-        const by = value ?? 1;
-        const newDuration = clip.duration + by;
-        const newOffset = Math.max(0, clip.offset - by);
-        const newStartTime = Math.max(0, clip.startTime - by);
-        updateClip(clipId, {
-          startTime: newStartTime,
-          duration: newDuration,
-          offset: newOffset,
-        });
-        return { action, clipId, newDuration, newOffset };
-      }
-      case "lengthen_end": {
-        const by = value ?? 1;
-        updateClipDuration(clipId, clip.duration + by);
-        return { action, clipId, newDuration: clip.duration + by };
-      }
-      case "set_volume": {
-        if (value === undefined) {
-          return { error: "value required for set_volume" };
-        }
-        updateClipVolume(clipId, Math.max(0, Math.min(1, value)));
-        return { action, clipId, volume: Math.max(0, Math.min(1, value)) };
-      }
-      case "set_opacity": {
-        if (value === undefined) {
-          return { error: "value required for set_opacity" };
-        }
-        updateClipOpacity(clipId, Math.max(0, Math.min(1, value)));
-        return { action, clipId, opacity: Math.max(0, Math.min(1, value)) };
-      }
-      case "set_scale": {
-        if (value === undefined) {
-          return { error: "value required for set_scale" };
-        }
-        updateClipTransform(clipId, { ...clip.transform, scaleX: value, scaleY: value });
-        return { action, clipId, scale: value };
-      }
-      case "set_rotation": {
-        if (value === undefined) {
-          return { error: "value required for set_rotation" };
-        }
-        updateClipTransform(clipId, { ...clip.transform, rotation: value });
-        return { action, clipId, rotation: value };
-      }
-      case "set_x": {
-        if (value === undefined) {
-          return { error: "value required for set_x" };
-        }
-        updateClipTransform(clipId, { ...clip.transform, x: value });
-        return { action, clipId, x: value };
-      }
-      case "set_y": {
-        if (value === undefined) {
-          return { error: "value required for set_y" };
-        }
-        updateClipTransform(clipId, { ...clip.transform, y: value });
-        return { action, clipId, y: value };
-      }
-      case "set_speed": {
-        if (value === undefined) {
-          return { error: "value required for set_speed" };
-        }
-        updateClipSpeed(clipId, value);
-        return { action, clipId, speed: value };
-      }
-      case "add_zoom": {
-        const targetScale = value ?? 1.2;
-        const current = clip.transform.scaleX;
-        const mid = clip.duration / 2;
-        const makeKeyframes = (propValue: number) => [
-          { time: 0, value: current, interpolation: "linear" as const },
-          { time: mid, value: propValue, interpolation: "linear" as const },
-          { time: clip.duration, value: current, interpolation: "linear" as const },
-        ];
-        updateClip(clipId, {
-          keyframes: {
-            ...clip.keyframes,
-            scaleX: makeKeyframes(targetScale),
-            scaleY: makeKeyframes(targetScale),
-          },
-        });
-        return { action, clipId, targetScale };
-      }
-      case "fade_volume_in": {
-        applyClipAudioPreset(clipId, "fadeIn");
-        return { action, clipId };
-      }
-      case "fade_volume_out": {
-        applyClipAudioPreset(clipId, "fadeOut");
-        return { action, clipId };
-      }
-      case "add_effect": {
-        if (!effectId) {
-          return { error: "effect_id required for add_effect" };
-        }
-        updateClipEffects(clipId, {
-          id: effectId,
-          type: "color",
-          params: {},
-          enabled: true,
-        });
-        return { action, clipId, effectId };
-      }
-      default:
-        return { error: `Unsupported adjust_selected_clip action: ${action}` };
-    }
-  };
-
-  const executeTool = async (tool: string, args: Record<string, unknown>) => {
-    switch (tool) {
-      case "get_media_metadata":
-        return await api.getMetadata(args.path as string);
-
-      case "add_asset": {
-        const selected = await open({
-          multiple: false,
-          filters: [
-            {
-              name: "Media",
-              extensions: [
-                "mp4",
-                "mov",
-                "avi",
-                "mkv",
-                "mp3",
-                "wav",
-                "aac",
-                "png",
-                "jpg",
-                "jpeg",
-              ],
-            },
-            { name: "All files", extensions: ["*"] },
-          ],
-        });
-        if (!selected || Array.isArray(selected)) {
-          return { error: "No file selected" };
-        }
-        const asset = await importMediaPath(selected);
-        addAsset(asset);
-        return { assetId: asset.id, name: asset.name };
-      }
-
-      case "import_media_path": {
-        const path = args.path as string;
-        try {
-          const asset = await importMediaPath(path);
-          addAsset(asset);
-          return { assetId: asset.id, name: asset.name, duration: asset.duration };
-        } catch (error) {
-          return { error: `Failed to import media: ${error}` };
-        }
-      }
-
-      case "generate_video_with_fal":
-      case "generate_image_with_fal": {
-        if (!useFal) {
-          return { error: "fal.ai generation is disabled" };
-        }
-        const isVideo = tool === "generate_video_with_fal";
-        const duration = isVideo
-          ? ((args.duration as number) ?? settings.falDefaultDuration ?? 5)
-          : 0;
-        const estimatedCost = isVideo
-          ? `~$${(duration * 0.25).toFixed(2)} (estimate only)`
-          : "~$0.03–$0.10 (estimate only)";
-        const confirmed = window.confirm(
-          `This will use your fal.ai API key and may incur charges.\nEstimated cost: ${estimatedCost}\n\nDo you want to continue?`,
-        );
-        if (!confirmed) {
-          return { cancelled: true };
-        }
-        return runFalGeneration(tool, args);
-      }
-
-      case "add_clip": {
-        const asset = mediaBin.find((a) => a.id === (args.asset_id as string));
-        if (!asset) return { error: "Asset not found" };
-        addClipToTrack(args.track_id as string || "v1", {
-          assetId: asset.id,
-          startTime: (args.start_time as number) || 0,
-          duration: (args.duration as number) || asset.duration,
-          offset: (args.offset as number) || 0,
-          layer: 0,
-          effects: [],
-          opacity: 1,
-          volume: 1,
-          transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-          keyframes: {},
-        });
-        return { added: true };
-      }
-
-      case "set_playhead": {
-        setPlayheadPosition((args.time as number) || 0);
-        return { time: args.time };
-      }
-
-      case "adjust_selected_clip": {
-        const clipId = (args.clip_id as string) || selectedClipId;
-        if (!clipId) {
-          return { error: "No clip selected" };
-        }
-        return adjustSelectedClip(
-          clipId,
-          (args.action as string) || "",
-          args.value as number | undefined,
-          args.effect_id as string | undefined,
-        );
-      }
-
-      case "add_keyframe": {
-        const clipId = (args.clip_id as string) || selectedClipId;
-        if (!clipId) {
-          return { error: "No clip selected" };
-        }
-        const property = args.property as string;
-        const time = args.time as number;
-        const value = args.value as number;
-        if (property === undefined || time === undefined || value === undefined) {
-          return { error: "property, time, and value are required for add_keyframe" };
-        }
-        const interpolation = (args.interpolation as "linear" | "hold") || "linear";
-        setClipKeyframe(clipId, property, { time, value, interpolation });
-        return { clipId, property, time, value, interpolation };
-      }
-
-      case "export_timeline": {
-        const segments: RenderSegment[] = [];
-        for (const track of timeline.tracks) {
-          for (const clip of track.clips) {
-            const asset = mediaBin.find((a) => a.id === clip.assetId);
-            if (!asset?.path) continue;
-            segments.push({
-              path: asset.path,
-              offset: clip.offset,
-              duration: clip.duration,
-            });
-          }
-        }
-        if (segments.length === 0) {
-          return { error: "No clips to export" };
-        }
-        const { captions } = useProjectStore.getState();
-        await api.exportTimeline(segments, {
-          outputPath: (args.output_path as string) || "export_output.mp4",
-          resolution,
-          captions,
-        });
-        return { output: args.output_path || "export_output.mp4" };
-      }
-
-      case "save_project": {
-        const { captions, transitions, masterVolume } = useProjectStore.getState();
-        const state: ProjectState = {
-          id: "project-1",
-          name: "AI Project",
-          resolution,
-          timeline,
-          mediaBin,
-          captions,
-          transitions,
-          masterVolume,
-        };
-        await projectService.saveProject(state);
-        return { saved: true };
-      }
-
-      case "trim_media":
-        return await api.trimMedia(
-          args.input_path as string,
-          args.output_path as string,
-          args.start as number,
-          args.duration as number,
-        );
-
-      case "render_sequence":
-        return await api.renderSequence(
-          args.input_paths as string[],
-          args.output_path as string,
-        );
-
-      case "start_recording":
-        return await api.startRecording(
-          args.output_path as string,
-          args.crop || null,
-          !!args.record_mic,
-        );
-
-      case "stop_recording":
-        return await api.stopRecording();
-
-      default:
-        return { error: `Unknown tool: ${tool}` };
-    }
+      return outcome.ok ? outcome.result : { error: outcome.error };
   };
 
   const handleSend = async () => {
@@ -581,7 +143,7 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
       const { response: directorResponse, tool_calls } = parsed.response;
       const results: Record<string, unknown>[] = [];
       for (const call of tool_calls) {
-        const result = await executeTool(call.tool, call.args);
+        const result = await runDirectorTool(call.tool, call.args);
         results.push({ tool: call.tool, result });
       }
 

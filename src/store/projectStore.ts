@@ -16,6 +16,7 @@ interface ProjectStore extends ProjectState {
   updateAsset: (assetId: string, patch: Partial<MediaAsset>) => void;
   addClipToTrack: (trackId: string, clip: Omit<Clip, "id">) => void;
   moveClip: (clipId: string, newStartTime: number) => void;
+  moveClipToTrack: (clipId: string, trackId: string, newStartTime?: number) => void;
   updateClipDuration: (clipId: string, newDuration: number) => void;
   updateClip: (clipId: string, patch: Partial<Omit<Clip, "id">>) => void;
   splitClip: (clipId: string, splitTime: number) => void;
@@ -36,6 +37,7 @@ interface ProjectStore extends ProjectState {
   addTransition: (transition: Omit<Transition, "id">) => void;
   updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
   removeTransition: (id: string) => void;
+  setProjectSettings: (patch: { name?: string; width?: number; height?: number; fps?: number }) => void;
   resetProject: () => void;
   selectClip: (clipId: string, additive?: boolean, rangeAnchor?: string | null) => void;
   clearSelection: () => void;
@@ -208,6 +210,58 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           ...state.timeline,
           tracks: newTracks,
           duration: computeDuration(newTracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  moveClipToTrack: (clipId, trackId, newStartTime) =>
+    set((state) => {
+      const source = state.timeline.tracks.find((track) =>
+        track.clips.some((clip) => clip.id === clipId),
+      );
+      if (!source) return state;
+
+      const clip = source.clips.find((c) => c.id === clipId);
+      if (!clip) return state;
+      if (state.timeline.tracks.find((t) => t.id === trackId)?.locked) return state;
+      if (source.locked) return state;
+
+      const moved = {
+        ...clip,
+        startTime: Math.max(0, newStartTime ?? clip.startTime),
+      };
+
+      const newTracks = state.timeline.tracks.map((track) => {
+        if (track.id === source.id) {
+          return { ...track, clips: track.clips.filter((c) => c.id !== clipId) };
+        }
+        if (track.id === trackId) {
+          return { ...track, clips: [...track.clips, moved] };
+        }
+        return track;
+      });
+
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  setProjectSettings: (patch) =>
+    set((state) => {
+      const next = {
+        ...state,
+        name: patch.name ?? state.name,
+        resolution: {
+          width: patch.width ?? state.resolution.width,
+          height: patch.height ?? state.resolution.height,
+          fps: patch.fps ?? state.resolution.fps,
         },
       };
       return { ...next, ...pushHistory(state, next) };

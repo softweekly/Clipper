@@ -117,9 +117,20 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Structured function calling**: Ollama responses conform to a JSON schema with `thought`, `response`, and `tool_calls`; the frontend executes tool calls and reports results
 - [x] In-app `mcp_invoke_tool` Tauri command for `add_asset`, `add_clip`, `export_video`
 - [x] Standalone stdio MCP server binary (`mcp_server`)
-  - JSON-RPC transport
-  - Implements `initialize`, `tools/list`, `tools/call`
-  - Tools: `get_media_metadata`, `add_asset`, `add_clip`, `export_video`, `generate_captions`
+  - JSON-RPC transport plus `ping`, `resources/*`, `prompts/list`, and `logging/setLevel` probes
+  - Proxies to the running app automatically, or serves 10 tools standalone
+- [x] **Single shared tool manifest** (`mcp/tools.json`, version 1) compiled into the app *and* imported by the TypeScript registry, so Rust/TS can never drift
+- [x] **Schema-driven argument validation** in both languages: required fields, types, enums, numeric bounds, integer checks, and defaults, with errors that name the offending argument
+- [x] **Structured MCP results**: `content` + `structuredContent`, with `isError: true` for tool failures and JSON-RPC errors only for protocol problems
+- [x] **Per-tool timeouts** (2 min default, 20 min for analysis/generation, 1 h for exports) instead of a flat 30 s limit that aborted long renders
+- [x] **36-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
+  - Read/state: `get_project_state`, `get_timeline_summary`, `list_assets`, `get_media_metadata`, `get_environment_status`, `list_templates`, `list_stickers`
+  - Analysis: `search_transcripts`, `generate_captions`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`
+  - Editing: `add_asset`, `add_clip`, `add_text_clip`, `add_sticker`, `apply_template`, `move_clip`, `trim_clip`, `split_clip`, `duplicate_clip`, `remove_clip`, `set_clip_properties`, `adjust_selected_clip`, `add_keyframe`, `remove_keyframe`, `add_transition`, `set_track_state`, `set_playhead`, `set_project_settings`, `save_project`, `export_timeline`, `undo`, `redo`
+  - Generation: `generate_video_with_fal`, `generate_image_with_fal`
+- [x] **One tool executor** shared by the AI Director chat and the MCP bridge (`src/services/toolRegistry.ts`), replacing two divergent switch statements
+- [x] **Scene-change detection** (`ffmpeg scdet`) and **colour analysis** (frame luma/contrast/saturation with correction suggestions)
+- [x] The AI Director system prompt is generated from the same manifest, so the chat advertises exactly what MCP clients see
 - [x] **AI provider picker with model search**: Ollama, OpenAI, OpenRouter, Anthropic, and Custom providers; provider-specific base URL / API key prompts; searchable model dropdown; arbitrary custom model IDs via Enter key
 - [x] **OpenAI-compatible provider routing fix**: any provider other than Ollama is sent through the OpenAI-compatible client
 - [x] **AI settings persist in localStorage** and sync to the Tauri backend on every change
@@ -156,7 +167,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Audio waveforms** — extraction is cached on disk by source identity, so long files are decoded once
 - [ ] **Audio sound effects** — library UI exists, but generating/importing real SFX is not yet wired
 - [ ] **ONNX / MediaPipe human segmentation** — real ONNX model download + per-frame alpha matte pipeline is implemented; chroma-key fallback remains if the model download or inference fails
-- [ ] **MCP state sync** — standalone `mcp_server` state is isolated from the running Tauri app
+- [x] **MCP state sync** — the standalone server proxies to the live app when it is running (see `mcp_bridge::start_server` + `mcp-port.txt`); the isolated in-memory project is now only a documented fallback
 
 ---
 
@@ -207,12 +218,14 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### MCP / AI
 
+- [x] Robust MCP tool layer: shared manifest, schema validation, structured results, per-tool timeouts, analysis tools (`search_transcripts`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`), and sticker/template tools
+- [x] MCP bridge proxies to the live app; standalone server serves 10 tools without the app
 - [x] fal.ai video generation in AI Director — text-to-video and image-to-video generation, user-supplied API key stored in OS credential manager, prompt enhancement toggle, model/duration settings, and auto-import of generated clips to the timeline.
 - [x] fal.ai image generation, generation progress events, cost confirmation before generation, and fal tools exposed through the MCP bridge/standalone server.
 - [x] Image-to-video from the Media Bin — hover button on image assets generates a video via fal.ai using the preferred image-to-video model, prompts the user for an animation description, and imports the result into the media bin.
 - [x] AI Director selected-clip awareness — `selectedClipId` is passed to `AiChat`, included in the Ollama context, and used by `adjust_selected_clip`/`add_keyframe` tools so commands like 'shorten this by one second', 'add a zoom here', or 'lower the volume' apply to the currently selected timeline clip.
 - [x] Configurable AI provider in AI Director — Ollama (default) or any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Anthropic, local vLLM, etc.) with per-provider base URL, model, secure API-key storage, and custom model IDs.
-- [ ] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll
+- [x] Richer MCP tool set: search transcripts, suggest cuts, auto-color, smart B-roll (plus stickers, templates, project/track management)
 - [ ] MCP resource support for returning project state
 - [ ] Streaming tool responses and progress
 - [ ] Automatic project state synchronization between app and MCP server
@@ -241,7 +254,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 2. **Background removal fallback** — Uses green-screen chroma key unless a real ONNX MediaPipe model URL is configured.
 3. **Export path is no longer hardcoded** — The export dialog lets users choose the output file, preset, codec, and bitrate.
 4. **Audio playback duplication** — Addressed: the mixer now uses a cached audio-only proxy for video clips, so mixing no longer forces a second full video decode.
-5. **MCP server state is isolated** — The standalone `mcp_server` maintains its own in-memory project state and does not sync with the running Tauri app.
+5. **MCP server state** — Resolved: the standalone `mcp_server` proxies tool calls to the running app over the local bridge. Without the app it falls back to a small in-memory project and says so in every result.
 6. **Sound-effect library is UI-only** — stickers and templates now create real assets, but the Audio library's sound effects are still placeholders.
 7. **AI provider backend storage commands** — `store_ai_provider_api_key` and `set_ai_provider_config` exist in Rust; the frontend now gracefully handles their absence and falls back to localStorage.
 8. **Sticker shapes are geometric** — built-in stickers are drawn from vector geometry (no font/emoji rasterising), so they ship as colourful shapes rather than emoji glyphs. Import your own artwork for anything else.
@@ -254,11 +267,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 |---|---|
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 67 tests passing |
+| `npm test` | ✅ 105 tests passing |
 | `npx playwright test --project=mock` | ✅ 21 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 21 tests passing |
+| `cargo test --all-targets` | ✅ 47 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---
@@ -288,6 +301,12 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Proxy management | `src/services/proxies.ts` |
 | Audio proxies | `src/services/audioProxies.ts` |
 | Render segmentation | `src/lib/renderSegments.ts` |
+| Shared MCP manifest | `mcp/tools.json` |
+| Rust tool catalog + validator | `src-tauri/src/mcp_tools.rs` |
+| Scene/colour analysis | `src-tauri/src/analysis_engine.rs` |
+| Tool executor (TS) | `src/services/toolRegistry.ts` |
+| Tool schema validator (TS) | `src/lib/toolSchema.ts` |
+| MCP request handler | `src/services/mcpToolHandler.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
 | Export dialog | `src/components/ExportDialog.tsx` |

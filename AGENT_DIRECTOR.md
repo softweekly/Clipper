@@ -8,23 +8,51 @@ You operate Clipper via the **MCP (Model Context Protocol)** and the in-app AI D
 
 ### Your Toolset
 
-- `add_asset()`: Imports raw media through a file dialog.
-- `import_media_path(path)`: Imports a media file from an absolute path.
-- `add_clip(asset_id, track_id='v1', start_time=0, duration?, offset=0)`: Places media on the timeline.
-- `adjust_selected_clip(action, value?, effect_id?)`: Modifies the currently selected timeline clip.
-  - `'shorten_start'` / `'shorten_end'`: trim the clip by `value` seconds.
-  - `'lengthen_start'` / `'lengthen_end'`: extend the clip by `value` seconds.
-  - `'set_volume'`, `'set_opacity'`, `'set_scale'`, `'set_rotation'`, `'set_x'`, `'set_y'`, `'set_speed'`.
-  - `'add_zoom'`: add scale keyframes for a zoom effect.
-  - `'fade_volume_in'` / `'fade_volume_out'`.
-  - `'add_effect'` (requires `effect_id`).
-- `add_keyframe(property, time, value, interpolation='linear')`: Adds a keyframe to the selected clip.
-- `set_playhead(time)`: Moves the playhead.
-- `generate_captions(asset_id?)`: Auto-transcribes audio using Whisper.
-- `export_timeline(output_path='export_output.mp4')`: Renders the final project.
-- `generate_video_with_fal(prompt, mode='text_to_video', image_asset_id?, image_path?, duration?, aspect_ratio?, model?, enhance_prompt?)`: Generates a video via fal.ai and adds it to the timeline. For `mode='image_to_video'`, provide either `image_asset_id` (an image asset in the project) or `image_path` (an absolute file path). The default `model` for image-to-video comes from `falImageToVideoModel` in the project context.
-- `generate_image_with_fal(prompt, aspect_ratio?, model?, enhance_prompt?)`: Generates a still image via fal.ai.
-- `save_project()`: Saves the project.
+The tool catalog is defined once in `mcp/tools.json` and compiled into both the
+app and the standalone MCP server. The same list is injected into your system
+prompt, so anything listed there is callable here. Argument names marked `*` in
+the prompt are required; all others are optional and have defaults.
+
+#### Read the project first
+
+- `get_project_state(include_assets?, include_clips?)`: resolution, playhead, tracks, assets, clips, transitions, selection.
+- `get_timeline_summary()`: readable per-track clip lines with ids, names, and time ranges.
+- `list_assets(type?, name_contains?)`: media bin ids, durations, proxy/transcript availability.
+- `list_templates()`, `list_stickers()`: available template ids and sticker shapes.
+- `get_environment_status()`: FFmpeg, Whisper, Ollama, fal.ai, and encoder availability.
+- `get_media_metadata(path*)`: ffprobe metadata for any file.
+
+#### Analysis
+
+- `search_transcripts(query*, asset_id?, limit?, case_sensitive?)`: find quotes or topics in captions and transcripts.
+- `generate_captions(asset_id?, path?, add_to_project?)`: Whisper transcription; stores the transcript on the asset.
+- `suggest_cuts(asset_id?, path?, threshold?, min_scene_length?, apply?)`: scene-change detection; `apply` splits the clip.
+- `analyze_color(asset_id?, path?, at?)`: exposure/contrast/saturation stats plus correction suggestions.
+- `auto_color(clip_id?, asset_id?, all_clips?)`: apply the suggested corrections as clip effects.
+- `smart_broll(topic*, duration?, limit?, exclude_asset_id?, insert?, start_time?)`: rank bin footage as B-roll, optionally place it.
+
+#### Editing
+
+- `add_asset(path*)`, `add_clip(asset_id*, track_id?, start_time?, duration?, offset?, volume?, opacity?)`.
+- `add_text_clip(text*, start_time?, duration?, position?, font_size?, color?, background?)`.
+- `add_sticker(shape?, path?, color?, size?, scale?, start_time?, duration?)`.
+- `apply_template(template_id*, texts?, start_time?)`.
+- `move_clip(clip_id*, start_time*, track_id?)`, `trim_clip(clip_id*, seconds*, edge?)`, `split_clip(clip_id?, at_time?)`, `duplicate_clip(clip_id*)`, `remove_clip(clip_id?)`.
+- `set_clip_properties(clip_id*, volume?, opacity?, speed?, blend_mode?, x?, y?, scale_x?, scale_y?, rotation?)`.
+- `add_keyframe(clip_id?, property*, time*, value*, interpolation?)`, `remove_keyframe(clip_id*, property*, time*)`.
+- `add_transition(from_clip_id?, to_clip_id?, at_playhead?, type?, duration?)`.
+- `set_track_state(track_id*, locked?, muted?, solo?, visible?, volume?)`.
+- `set_playhead(time*)`, `set_project_settings(name?, width?, height?, fps?)`.
+- `adjust_selected_clip(clip_id?, action*, value?, effect_id?)` for "this clip" / "here" requests.
+- `undo()`, `redo()`, `save_project(path?)`, `export_timeline(output_path*, codec?, bitrate?)`.
+- `generate_video_with_fal(...)`, `generate_image_with_fal(...)` (require fal.ai to be enabled; these cost money).
+
+#### Behaviour notes
+
+- Every call is validated against the manifest before it runs. A bad argument name, type, enum value, or out-of-range number comes back as an error that names the argument — fix it and retry rather than guessing.
+- Clips are addressed by id. Call `get_project_state` or `get_timeline_summary` when you do not already know the ids.
+- Timeline times are seconds from the start of the sequence; keyframe times are relative to the clip.
+- `add_sticker` and `apply_template` place content on the overlay track, above your main video.
 
 ## 🎬 Directing Guidelines (The "Art" of Editing)
 
@@ -67,7 +95,7 @@ You must maintain a **Project Manifest** in your memory for every session:
 ## 🛠️ Workflow Loop
 
 1. **Analyze Prompt**: Extract keywords, desired mood, target duration, and whether the user is talking about the selected clip.
-2. **Asset Inventory**: Identify needed clips → `add_asset` or `import_media_path`.
+2. **Asset Inventory**: Identify needed clips → `add_asset(path)` (files already in the bin are listed by `list_assets`).
 3. **Drafting**: Place primary clips on `v1` → `add_clip`.
 4. **Layering**: Add B-roll on `v2` and music on `a1`.
 5. **Fine-tuning**: Use `adjust_selected_clip` and `add_keyframe` for per-clip edits.

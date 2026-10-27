@@ -1,6 +1,24 @@
+//! Standalone stdio MCP server for Clipper.
+//!
+//! When the Clipper app is running it transparently proxies every JSON-RPC
+//! message to the live app (via the local bridge) so tools operate on the real
+//! project, credentials, and media engine.
+//!
+//! When the app is not running it serves the subset of tools that make sense on
+//! their own (media probing, captions, scene detection, colour analysis, sticker
+//! listing, and a lightweight in-memory project). Everything else returns a
+//! clear error explaining that the app must be started.
+//!
+//! Tool discovery, schemas, and validation all come from the shared manifest in
+//! `mcp/tools.json`, so this server and the app can never advertise different
+//! tool sets.
+
 use app::ai_engine::AiEngine;
+use app::analysis_engine;
+use app::mcp_tools;
 use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
 use app::project_manager::{Asset, Clip, ProjectState};
+use app::sticker_engine;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,311 +37,263 @@ struct JsonRpcRequest {
     params: Option<Value>,
 }
 
-#[derive(Debug, Serialize)]
-struct JsonRpcResponse {
-    jsonrpc: String,
-    id: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<JsonRpcError>,
-}
-
-#[derive(Debug, Serialize)]
-struct JsonRpcError {
-    code: i32,
-    message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<Value>,
-}
-
-struct McpServer {
+/// Small in-memory project used only when the app is not running.
+struct LocalServer {
     state: ProjectState,
 }
 
-impl McpServer {
+impl LocalServer {
     fn new() -> Self {
         Self {
             state: ProjectState::new(),
         }
     }
 
-    fn handle_request_to_string(&mut self, request: JsonRpcRequest) -> Option<String> {
-        match request.method.as_str() {
-            "initialize" => Some(
-                serde_json::to_string(&JsonRpcResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: request.id,
-                    result: Some(json!({
-                        "protocolVersion": "2024-11-05",
-                        "capabilities": { "tools": {} },
-                        "serverInfo": {
-                            "name": "clipper-mcp-server",
-                            "version": env!("CARGO_PKG_VERSION")
-                        }
-                    })),
-                    error: None,
-                })
-                .ok()?,
+    fn handle_request(&mut self, request: JsonRpcRequest) -> Option<String> {
+        let id = request.id.clone();
+        let response = match request.method.as_str() {
+            "initialize" => mcp_tools::jsonrpc_success(
+                id,
+                mcp_tools::initialize_response(env!("CARGO_PKG_VERSION")),
             ),
-            "notifications/initialized" | "initialized" => None,
-            "tools/list" => Some(
-                serde_json::to_string(&JsonRpcResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: request.id,
-                    result: Some(json!({
-                        "tools": [
-                            {
-                                "name": "get_media_metadata",
-                                "description": "Extract metadata from a media file using ffprobe.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": { "path": { "type": "string" } },
-                                    "required": ["path"]
-                                }
-                            },
-                            {
-                                "name": "add_asset",
-                                "description": "Add a media asset to the project by path.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": { "path": { "type": "string" } },
-                                    "required": ["path"]
-                                }
-                            },
-                            {
-                                "name": "add_clip",
-                                "description": "Add a clip to the timeline referencing an asset.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "asset_id": { "type": "string" },
-                                        "start_time": { "type": "number" },
-                                        "duration": { "type": "number" },
-                                        "offset": { "type": "number" }
-                                    },
-                                    "required": ["asset_id", "start_time", "duration"]
-                                }
-                            },
-                            {
-                                "name": "export_video",
-                                "description": "Render the current timeline to an MP4 file.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "output_path": { "type": "string" },
-                                        "width": { "type": "integer" },
-                                        "height": { "type": "integer" },
-                                        "fps": { "type": "integer" }
-                                    },
-                                    "required": ["output_path"]
-                                }
-                            },
-                            {
-                                "name": "generate_video_with_fal",
-                                "description": "Generate a video clip with fal.ai and add it to the timeline. Requires fal.ai to be enabled and an API key configured in the running Clipper app.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "prompt": { "type": "string" },
-                                        "mode": { "type": "string", "enum": ["text_to_video", "image_to_video"] },
-                                        "image_asset_id": { "type": "string" },
-                                        "image_path": { "type": "string" },
-                                        "duration": { "type": "number" },
-                                        "aspect_ratio": { "type": "string" },
-                                        "model": { "type": "string" },
-                                        "enhance_prompt": { "type": "boolean" }
-                                    },
-                                    "required": ["prompt"]
-                                }
-                            },
-                            {
-                                "name": "generate_image_with_fal",
-                                "description": "Generate a still image with fal.ai and import it into the media bin. Requires fal.ai to be enabled and an API key configured in the running Clipper app.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "prompt": { "type": "string" },
-                                        "aspect_ratio": { "type": "string" },
-                                        "model": { "type": "string" },
-                                        "enhance_prompt": { "type": "boolean" }
-                                    },
-                                    "required": ["prompt"]
-                                }
-                            },
-                            {
-                                "name": "adjust_selected_clip",
-                                "description": "Modify the currently selected timeline clip. Requires the running Clipper app where selection state lives.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "action": { "type": "string", "enum": ["shorten_start", "shorten_end", "lengthen_start", "lengthen_end", "set_volume", "set_opacity", "set_scale", "set_rotation", "set_x", "set_y", "set_speed", "add_zoom", "fade_volume_in", "fade_volume_out", "add_effect"] },
-                                        "value": { "type": "number" },
-                                        "effect_id": { "type": "string" }
-                                    },
-                                    "required": ["action"]
-                                }
-                            },
-                            {
-                                "name": "add_keyframe",
-                                "description": "Add a keyframe to the selected clip. Requires the running Clipper app.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": {
-                                        "clip_id": { "type": "string" },
-                                        "property": { "type": "string" },
-                                        "time": { "type": "number" },
-                                        "value": { "type": "number" },
-                                        "interpolation": { "type": "string", "enum": ["linear", "hold"] }
-                                    },
-                                    "required": ["property", "time", "value"]
-                                }
-                            },
-                            {
-                                "name": "generate_captions",
-                                "description": "Transcribe a video file and return caption segments.",
-                                "inputSchema": {
-                                    "type": "object",
-                                    "properties": { "path": { "type": "string" } },
-                                    "required": ["path"]
-                                }
-                            }
-                        ]
-                    })),
-                    error: None,
-                })
-                .ok()?,
+            "notifications/initialized"
+            | "initialized"
+            | "logging/setLevel"
+            | "logging/set_level" => mcp_tools::jsonrpc_success(id, Value::Null),
+            "ping" => mcp_tools::jsonrpc_success(id, json!({})),
+            "tools/list" => mcp_tools::jsonrpc_success(id, mcp_tools::tools_list()),
+            "resources/list" => mcp_tools::jsonrpc_success(id, json!({ "resources": [] })),
+            "resources/templates/list" => {
+                mcp_tools::jsonrpc_success(id, json!({ "resourceTemplates": [] }))
+            }
+            "prompts/list" => mcp_tools::jsonrpc_success(id, json!({ "prompts": [] })),
+            "get_state" => mcp_tools::jsonrpc_success(
+                id,
+                json!({
+                    "assets": self.state.assets.len(),
+                    "clips": self.state.clips.len(),
+                    "source": "standalone",
+                }),
             ),
             "tools/call" => {
                 let params = request.params.unwrap_or(json!({}));
-                let name = params["name"].as_str().unwrap_or("");
-                let args = params["arguments"].clone();
-                let result = self.call_tool(name, &args);
-                Some(
-                    serde_json::to_string(&JsonRpcResponse {
-                        jsonrpc: "2.0".to_string(),
-                        id: request.id,
-                        result: Some(match result {
-                            Ok(content) => json!({
-                                "content": [{ "type": "text", "text": content }],
-                                "isError": false,
-                            }),
-                            Err(e) => json!({
-                                "content": [{ "type": "text", "text": e }],
-                                "isError": true,
-                            }),
-                        }),
-                        error: None,
-                    })
-                    .ok()?,
-                )
+                let name = params
+                    .get("name")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let raw_args = params.get("arguments").cloned().unwrap_or(json!({}));
+
+                match mcp_tools::validate_arguments(&name, &raw_args) {
+                    Err(message) => mcp_tools::jsonrpc_error(id, -32602, message),
+                    Ok(args) => match self.call_tool(&name, &args) {
+                        Ok(result) => mcp_tools::jsonrpc_success(id, mcp_tools::tool_success(result)),
+                        Err(message) => {
+                            mcp_tools::jsonrpc_success(id, mcp_tools::tool_error(&message))
+                        }
+                    },
+                }
             }
-            _ => Some(
-                serde_json::to_string(&JsonRpcResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: request.id,
-                    result: None,
-                    error: Some(JsonRpcError {
-                        code: -32601,
-                        message: format!("Method not found: {}", request.method),
-                        data: None,
-                    }),
-                })
-                .ok()?,
-            ),
-        }
+            other => mcp_tools::jsonrpc_error(id, -32601, format!("Method not found: {}", other)),
+        };
+
+        serde_json::to_string(&response).ok()
     }
 
-    fn call_tool(&mut self, name: &str, args: &Value) -> Result<String, String> {
+    fn call_tool(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        if !mcp_tools::is_local_tool(name) {
+            return Err(format!(
+                "Tool '{}' needs the running Clipper app (project state, credentials, or the app-hosted media engine).\n\
+                 Start Clipper; this server will then proxy tool calls to it automatically.\n\
+                 Tools available without the app: {}.",
+                name,
+                mcp_tools::tool_names()
+                    .into_iter()
+                    .filter(|tool| mcp_tools::is_local_tool(tool))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+
         match name {
             "get_media_metadata" => {
-                let path = args["path"].as_str().ok_or("missing path")?;
-                let meta = MediaEngine::get_metadata(Path::new(path))?;
-                Ok(format!("Metadata: {}", meta))
+                let path = required_str(args, "path")?;
+                let metadata = MediaEngine::get_metadata(Path::new(&path))?;
+                Ok(metadata)
+            }
+            "get_environment_status" => Ok(json!({
+                "ffmpeg": {
+                    "available": std::process::Command::new("ffmpeg").arg("-version").output().is_ok(),
+                },
+                "whisper": {
+                    "available": AiEngine::discover_whisper_binary().is_some(),
+                },
+                "ollama": {
+                    "reachable": std::net::TcpStream::connect(("127.0.0.1", 11434)).is_ok(),
+                },
+                "encoders": MediaEngine::detect_hw_encoders(),
+                "project": {
+                    "source": "standalone",
+                    "assets": self.state.assets.len(),
+                    "clips": self.state.clips.len(),
+                },
+            })),
+            "list_stickers" => {
+                let stickers = sticker_engine::list()?;
+                Ok(json!({
+                    "count": stickers.len(),
+                    "stickers": stickers,
+                }))
+            }
+            "generate_captions" => {
+                let path = required_str(args, "path").map_err(|_| {
+                    "generate_captions without the app needs an absolute 'path' (asset ids only resolve inside Clipper).".to_string()
+                })?;
+                let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+                let segments = runtime
+                    .block_on(AiEngine::transcribe(Path::new(&path)))
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({
+                    "path": path,
+                    "segment_count": segments.len(),
+                    "segments": segments
+                        .iter()
+                        .map(|segment| json!({
+                            "start": segment.start,
+                            "end": segment.end,
+                            "text": segment.text,
+                        }))
+                        .collect::<Vec<_>>(),
+                }))
+            }
+            "suggest_cuts" => {
+                let path = resolve_path(args, &self.state).ok_or_else(|| {
+                    "suggest_cuts needs a 'path' or an 'asset_id' known to the standalone project."
+                        .to_string()
+                })?;
+                let threshold = number(args, "threshold").unwrap_or(0.35);
+                let min_scene_length = number(args, "min_scene_length").unwrap_or(1.0);
+                let cuts = analysis_engine::detect_scenes(Path::new(&path), threshold, min_scene_length)?;
+                Ok(json!({
+                    "path": path,
+                    "threshold": threshold,
+                    "min_scene_length": min_scene_length,
+                    "cuts": cuts,
+                }))
+            }
+            "analyze_color" => {
+                let path = resolve_path(args, &self.state).ok_or_else(|| {
+                    "analyze_color needs a 'path' or an 'asset_id' known to the standalone project."
+                        .to_string()
+                })?;
+                let at = number(args, "at").unwrap_or(0.0);
+                let stats = analysis_engine::analyze_color(Path::new(&path), at)?;
+                Ok(json!({ "path": path, "at": at, "stats": stats }))
             }
             "add_asset" => {
-                let path = args["path"].as_str().ok_or("missing path")?;
-                let meta = MediaEngine::get_metadata(Path::new(path))?;
-                let format = meta["format"].as_object();
-                let streams = meta["streams"].as_array();
-                let duration = format
-                    .and_then(|f| f["duration"].as_str())
-                    .and_then(|d| d.parse::<f64>().ok())
+                let path = required_str(args, "path")?;
+                let metadata = MediaEngine::get_metadata(Path::new(&path))?;
+                let duration = metadata
+                    .get("format")
+                    .and_then(|format| format.get("duration"))
+                    .and_then(|value| value.as_str())
+                    .and_then(|value| value.parse::<f64>().ok())
                     .unwrap_or(0.0);
-                let (width, height) = streams
-                    .and_then(|s| s.first())
-                    .map(|s| {
-                        (
-                            s["width"].as_u64().unwrap_or(0) as u32,
-                            s["height"].as_u64().unwrap_or(0) as u32,
-                        )
-                    })
-                    .unwrap_or((0, 0));
+                let stream = metadata
+                    .get("streams")
+                    .and_then(|streams| streams.as_array())
+                    .and_then(|streams| streams.first());
+                let width = stream
+                    .and_then(|stream| stream.get("width"))
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0) as u32;
+                let height = stream
+                    .and_then(|stream| stream.get("height"))
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0) as u32;
                 let id = random_id();
-                let name = Path::new(path)
+                let name = Path::new(&path)
                     .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(path)
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(&path)
                     .to_string();
-                let asset = Asset {
-                    id: id.clone(),
-                    path: path.to_string(),
-                    name,
-                    duration,
-                    width,
-                    height,
-                };
-                self.state.assets.insert(id.clone(), asset);
-                Ok(format!("Asset added: {} (id={})", path, id))
+                self.state.assets.insert(
+                    id.clone(),
+                    Asset {
+                        id: id.clone(),
+                        path: path.clone(),
+                        name: name.clone(),
+                        duration,
+                        width,
+                        height,
+                    },
+                );
+                Ok(json!({
+                    "asset_id": id,
+                    "path": path,
+                    "name": name,
+                    "duration": duration,
+                    "width": width,
+                    "height": height,
+                    "note": "standalone project (not the running app)",
+                }))
             }
             "add_clip" => {
-                let asset_id = args["asset_id"].as_str().ok_or("missing asset_id")?;
-                let asset = self.state.assets.get(asset_id).ok_or("asset not found")?;
-                let start_time = args["start_time"].as_f64().unwrap_or(0.0);
-                let duration = args["duration"].as_f64().unwrap_or(asset.duration);
-                let offset = args["offset"].as_f64().unwrap_or(0.0);
+                let asset_id = required_str(args, "asset_id")?;
+                let asset = self
+                    .state
+                    .assets
+                    .get(&asset_id)
+                    .ok_or_else(|| format!("asset '{}' is not in the standalone project", asset_id))?;
+                let start_time = number(args, "start_time").unwrap_or(0.0);
+                let duration = number(args, "duration").unwrap_or(asset.duration);
+                let offset = number(args, "offset").unwrap_or(0.0);
                 let id = random_id();
-                let clip = Clip {
-                    id: id.clone(),
-                    asset_id: asset_id.to_string(),
-                    start_time,
-                    trim_start: offset,
-                    duration,
-                    layer: 0,
-                    x: 0.0,
-                    y: 0.0,
-                    width: asset.width as f32,
-                    height: asset.height as f32,
-                    effects: Vec::new(),
-                };
-                self.state.clips.insert(id.clone(), clip);
-                Ok(format!(
-                    "Clip added: id={} asset={} start={} duration={}",
-                    id, asset_id, start_time, duration
-                ))
+                self.state.clips.insert(
+                    id.clone(),
+                    Clip {
+                        id: id.clone(),
+                        asset_id,
+                        start_time,
+                        trim_start: offset,
+                        duration,
+                        layer: 0,
+                        x: 0.0,
+                        y: 0.0,
+                        width: asset.width as f32,
+                        height: asset.height as f32,
+                        effects: Vec::new(),
+                    },
+                );
+                Ok(json!({
+                    "clip_id": id,
+                    "start_time": start_time,
+                    "duration": duration,
+                    "offset": offset,
+                }))
             }
-            "export_video" => {
-                let output_path = args["output_path"].as_str().ok_or("missing output_path")?;
-                let width = args["width"].as_u64().unwrap_or(1920) as u32;
-                let height = args["height"].as_u64().unwrap_or(1080) as u32;
-                let fps = args["fps"].as_u64().unwrap_or(30) as u32;
-
+            "export_timeline" => {
+                let output_path = required_str(args, "output_path")?;
                 let mut clips: Vec<&Clip> = self.state.clips.values().collect();
-                clips.sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap());
+                if clips.is_empty() {
+                    return Err("the standalone project has no clips; add_asset + add_clip first".to_string());
+                }
+                clips.sort_by(|a, b| {
+                    a.start_time
+                        .partial_cmp(&b.start_time)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
 
                 let segments: Vec<RenderSegment> = clips
                     .iter()
-                    .map(|c| {
-                        let asset = self
-                            .state
-                            .assets
-                            .get(&c.asset_id)
-                            .ok_or("missing asset")
-                            .map_err(|e| e.to_string())?;
+                    .map(|clip| {
+                        let asset = self.state.assets.get(&clip.asset_id).ok_or_else(|| {
+                            format!("clip '{}' references a missing asset", clip.id)
+                        })?;
                         Ok(RenderSegment {
-                            duration: c.duration,
+                            duration: clip.duration,
                             path: Some(asset.path.clone()),
-                            offset: Some(c.trim_start),
+                            offset: Some(clip.trim_start),
                             filter: None,
                             layers: None,
                             transition: None,
@@ -333,36 +303,43 @@ impl McpServer {
 
                 MediaEngine::render_timeline(
                     &segments,
-                    Path::new(output_path),
-                    (width, height),
-                    fps,
+                    Path::new(&output_path),
+                    (1920, 1080),
+                    30,
                     &[] as &[CaptionSegment],
-                    None,
-                    None,
+                    args.get("codec").and_then(|value| value.as_str()),
+                    args.get("bitrate").and_then(|value| value.as_str()),
                     None,
                     None,
                 )?;
-                Ok(format!("Exported video to {}", output_path))
+                Ok(json!({
+                    "output_path": output_path,
+                    "segments": segments.len(),
+                    "note": "standalone project (not the running app)",
+                }))
             }
-            "generate_captions" => {
-                let path = args["path"].as_str().ok_or("missing path")?;
-                let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-                let segments = runtime
-                    .block_on(AiEngine::transcribe(Path::new(path)))
-                    .map_err(|e| e.to_string())?;
-                let text = segments
-                    .iter()
-                    .map(|s| format!("[{} - {}] {}", s.start, s.end, s.text))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                Ok(text)
-            }
-            "generate_video_with_fal" | "generate_image_with_fal" | "adjust_selected_clip" | "add_keyframe" => {
-                Err("This tool must be run through the Clipper app where project state and credentials live. Please start the Clipper app and connect this MCP server to it.".to_string())
-            }
-            _ => Err(format!("Unknown tool: {}", name)),
+            other => Err(format!("Tool '{}' is not implemented by the standalone server", other)),
         }
     }
+}
+
+fn required_str(args: &Value, key: &str) -> Result<String, String> {
+    args.get(key)
+        .and_then(|value| value.as_str())
+        .map(|value| value.to_string())
+        .ok_or_else(|| format!("missing '{}'", key))
+}
+
+fn number(args: &Value, key: &str) -> Option<f64> {
+    args.get(key).and_then(|value| value.as_f64())
+}
+
+fn resolve_path(args: &Value, state: &ProjectState) -> Option<String> {
+    if let Some(path) = args.get("path").and_then(|value| value.as_str()) {
+        return Some(path.to_string());
+    }
+    let asset_id = args.get("asset_id").and_then(|value| value.as_str())?;
+    state.assets.get(asset_id).map(|asset| asset.path.clone())
 }
 
 fn random_id() -> String {
@@ -383,6 +360,7 @@ fn connect_app() -> Option<TcpStream> {
     TcpStream::connect(&addr).ok()
 }
 
+/// Forward stdin/stdout to the running app's bridge.
 fn run_proxy(mut stream: TcpStream, stdout_tx: Sender<String>) {
     let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
     thread::spawn(move || {
@@ -418,7 +396,7 @@ fn run_proxy(mut stream: TcpStream, stdout_tx: Sender<String>) {
     }
 }
 
-fn run_local(server: &mut McpServer, stdout_tx: Sender<String>) {
+fn run_local(server: &mut LocalServer, stdout_tx: Sender<String>) {
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = match line {
@@ -429,26 +407,21 @@ fn run_local(server: &mut McpServer, stdout_tx: Sender<String>) {
             continue;
         }
         let request: JsonRpcRequest = match serde_json::from_str(&line) {
-            Ok(r) => r,
-            Err(e) => {
-                let response = JsonRpcResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: None,
-                    result: None,
-                    error: Some(JsonRpcError {
-                        code: -32700,
-                        message: format!("Parse error: {}", e),
-                        data: None,
-                    }),
-                };
-                if let Ok(s) = serde_json::to_string(&response) {
-                    let _ = stdout_tx.send(s);
+            Ok(request) => request,
+            Err(error) => {
+                let response = mcp_tools::jsonrpc_error(
+                    None,
+                    -32700,
+                    format!("Parse error: {}", error),
+                );
+                if let Ok(text) = serde_json::to_string(&response) {
+                    let _ = stdout_tx.send(text);
                 }
                 continue;
             }
         };
-        if let Some(s) = server.handle_request_to_string(request) {
-            let _ = stdout_tx.send(s);
+        if let Some(text) = server.handle_request(request) {
+            let _ = stdout_tx.send(text);
         }
     }
 }
@@ -468,7 +441,84 @@ fn main() {
     if let Some(stream) = connect_app() {
         run_proxy(stream, stdout_tx);
     } else {
-        let mut server = McpServer::new();
+        let mut server = LocalServer::new();
         run_local(&mut server, stdout_tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(method: &str, params: Option<Value>) -> Value {
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(1)),
+            method: method.to_string(),
+            params,
+        };
+        let mut server = LocalServer::new();
+        let text = server
+            .handle_request(request)
+            .expect("method should return a response");
+        serde_json::from_str(&text).expect("response should be JSON")
+    }
+
+    #[test]
+    fn tools_list_matches_the_shared_manifest() {
+        let response = call("tools/list", None);
+        let tools = response["result"]["tools"]
+            .as_array()
+            .expect("tools array");
+        assert_eq!(tools.len(), mcp_tools::tools().len());
+    }
+
+    #[test]
+    fn unknown_method_is_a_jsonrpc_error() {
+        let response = call("does/not/exist", None);
+        assert_eq!(response["error"]["code"], json!(-32601));
+    }
+
+    #[test]
+    fn app_only_tool_explains_that_the_app_is_required() {
+        let response = call(
+            "tools/call",
+            Some(json!({ "name": "get_project_state", "arguments": {} })),
+        );
+        assert_eq!(response["result"]["isError"], json!(true));
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(text.contains("running Clipper app"), "{}", text);
+        assert!(text.contains("get_media_metadata"), "{}", text);
+    }
+
+    #[test]
+    fn invalid_arguments_are_rejected_before_dispatch() {
+        let response = call(
+            "tools/call",
+            Some(json!({ "name": "get_media_metadata", "arguments": {} })),
+        );
+        assert_eq!(response["error"]["code"], json!(-32602));
+        assert!(response["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("path"));
+    }
+
+    #[test]
+    fn local_tools_report_the_standalone_project() {
+        let response = call("tools/call", Some(json!({ "name": "get_environment_status", "arguments": {} })));
+        assert_eq!(response["result"]["isError"], json!(false));
+        let structured = &response["result"]["structuredContent"];
+        assert_eq!(structured["project"]["source"], json!("standalone"));
+        assert!(structured["encoders"].is_array());
+    }
+
+    #[test]
+    fn ping_and_resource_probes_are_supported() {
+        assert_eq!(call("ping", None)["result"], json!({}));
+        assert_eq!(call("resources/list", None)["result"]["resources"], json!([]));
+        assert_eq!(call("prompts/list", None)["result"]["prompts"], json!([]));
     }
 }

@@ -120,9 +120,33 @@ Settings are saved to `localStorage` and also synced to the Tauri backend when t
    - *"Generate captions for the current clip."*
    - *"Export the project."*
 
-### 5. How the AI Director Works
+### 5. MCP Integration (External Clients)
 
-The Director receives your current project state (assets, clips, selected clip, resolution, settings) and returns a JSON object with `thought`, `response`, and `tool_calls`. The app executes the tools in order. Tools include `add_asset`, `add_clip`, `adjust_selected_clip`, `add_keyframe`, `set_playhead`, `export_timeline`, `save_project`, `generate_video_with_fal`, and more.
+Clipper ships a stdio MCP server so external clients (Claude Desktop, IDE agents, scripts) can drive the editor:
+
+```bash
+cd src-tauri
+cargo build --bin mcp_server
+cargo run --bin mcp_server     # speaks JSON-RPC over stdin/stdout
+```
+
+- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (36 tools).
+- **When Clipper is running**, the standalone server detects the app's bridge port (`mcp-port.txt` in the local app-data folder) and proxies every call to the live project, credentials, and media engine.
+- **When Clipper is not running**, it serves the standalone subset (`get_media_metadata`, `get_environment_status`, `generate_captions`, `suggest_cuts`, `analyze_color`, `list_stickers`, `add_asset`, `add_clip`, `export_timeline`) against a small in-memory project, and returns a clear error for app-only tools.
+- Every call is validated against the manifest first: wrong argument names, types, enum values, or out-of-range numbers produce an error naming the argument.
+
+Example session:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_project_state","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"suggest_cuts","arguments":{"asset_id":"asset-1","threshold":0.35,"apply":true}}}
+```
+
+### 6. How the AI Director Works
+
+The Director receives your current project state (assets, clips, selected clip, resolution, settings) and returns a JSON object with `thought`, `response`, and `tool_calls`. The app executes the tools in order through the same registry the MCP server uses, so the chat and external clients have identical capabilities and identical argument validation. The tool list in the prompt is generated from `mcp/tools.json`.
 
 ---
 
@@ -163,6 +187,8 @@ You can also turn any imported image into a video without typing in the chat:
 - **Tests**: `npm test` (frontend), `cargo test --all-targets` (backend)
 - **Build**: `npm run tauri build`
 - **Sticker generation**: `src-tauri/src/sticker_engine.rs` (shapes are drawn with signed-distance geometry and supersampled; no fonts or network required)
+- **MCP catalog**: `mcp/tools.json`; Rust side `src-tauri/src/mcp_tools.rs`, TypeScript side `src/lib/toolSchema.ts` + `src/services/toolRegistry.ts`
+- **Source analysis**: `src-tauri/src/analysis_engine.rs` (scene detection, colour statistics)
 - **Template definitions**: `src/lib/templatesCatalog.ts`; applied by `src/services/libraryActions.ts`
 - **Key UI Components**:
   - `src/components/DualViewer.tsx`
