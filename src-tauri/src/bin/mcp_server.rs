@@ -87,7 +87,9 @@ impl LocalServer {
                 match mcp_tools::validate_arguments(&name, &raw_args) {
                     Err(message) => mcp_tools::jsonrpc_error(id, -32602, message),
                     Ok(args) => match self.call_tool(&name, &args) {
-                        Ok(result) => mcp_tools::jsonrpc_success(id, mcp_tools::tool_success(result)),
+                        Ok(result) => {
+                            mcp_tools::jsonrpc_success(id, mcp_tools::tool_success(result))
+                        }
                         Err(message) => {
                             mcp_tools::jsonrpc_success(id, mcp_tools::tool_error(&message))
                         }
@@ -173,7 +175,8 @@ impl LocalServer {
                 })?;
                 let threshold = number(args, "threshold").unwrap_or(0.35);
                 let min_scene_length = number(args, "min_scene_length").unwrap_or(1.0);
-                let cuts = analysis_engine::detect_scenes(Path::new(&path), threshold, min_scene_length)?;
+                let cuts =
+                    analysis_engine::detect_scenes(Path::new(&path), threshold, min_scene_length)?;
                 Ok(json!({
                     "path": path,
                     "threshold": threshold,
@@ -240,11 +243,9 @@ impl LocalServer {
             }
             "add_clip" => {
                 let asset_id = required_str(args, "asset_id")?;
-                let asset = self
-                    .state
-                    .assets
-                    .get(&asset_id)
-                    .ok_or_else(|| format!("asset '{}' is not in the standalone project", asset_id))?;
+                let asset = self.state.assets.get(&asset_id).ok_or_else(|| {
+                    format!("asset '{}' is not in the standalone project", asset_id)
+                })?;
                 let start_time = number(args, "start_time").unwrap_or(0.0);
                 let duration = number(args, "duration").unwrap_or(asset.duration);
                 let offset = number(args, "offset").unwrap_or(0.0);
@@ -276,7 +277,10 @@ impl LocalServer {
                 let output_path = required_str(args, "output_path")?;
                 let mut clips: Vec<&Clip> = self.state.clips.values().collect();
                 if clips.is_empty() {
-                    return Err("the standalone project has no clips; add_asset + add_clip first".to_string());
+                    return Err(
+                        "the standalone project has no clips; add_asset + add_clip first"
+                            .to_string(),
+                    );
                 }
                 clips.sort_by(|a, b| {
                     a.start_time
@@ -318,7 +322,10 @@ impl LocalServer {
                     "note": "standalone project (not the running app)",
                 }))
             }
-            other => Err(format!("Tool '{}' is not implemented by the standalone server", other)),
+            other => Err(format!(
+                "Tool '{}' is not implemented by the standalone server",
+                other
+            )),
         }
     }
 }
@@ -409,11 +416,8 @@ fn run_local(server: &mut LocalServer, stdout_tx: Sender<String>) {
         let request: JsonRpcRequest = match serde_json::from_str(&line) {
             Ok(request) => request,
             Err(error) => {
-                let response = mcp_tools::jsonrpc_error(
-                    None,
-                    -32700,
-                    format!("Parse error: {}", error),
-                );
+                let response =
+                    mcp_tools::jsonrpc_error(None, -32700, format!("Parse error: {}", error));
                 if let Ok(text) = serde_json::to_string(&response) {
                     let _ = stdout_tx.send(text);
                 }
@@ -467,9 +471,7 @@ mod tests {
     #[test]
     fn tools_list_matches_the_shared_manifest() {
         let response = call("tools/list", None);
-        let tools = response["result"]["tools"]
-            .as_array()
-            .expect("tools array");
+        let tools = response["result"]["tools"].as_array().expect("tools array");
         assert_eq!(tools.len(), mcp_tools::tools().len());
     }
 
@@ -508,7 +510,10 @@ mod tests {
 
     #[test]
     fn local_tools_report_the_standalone_project() {
-        let response = call("tools/call", Some(json!({ "name": "get_environment_status", "arguments": {} })));
+        let response = call(
+            "tools/call",
+            Some(json!({ "name": "get_environment_status", "arguments": {} })),
+        );
         assert_eq!(response["result"]["isError"], json!(false));
         let structured = &response["result"]["structuredContent"];
         assert_eq!(structured["project"]["source"], json!("standalone"));
@@ -518,7 +523,10 @@ mod tests {
     #[test]
     fn ping_and_resource_probes_are_supported() {
         assert_eq!(call("ping", None)["result"], json!({}));
-        assert_eq!(call("resources/list", None)["result"]["resources"], json!([]));
+        assert_eq!(
+            call("resources/list", None)["result"]["resources"],
+            json!([])
+        );
         assert_eq!(call("prompts/list", None)["result"]["prompts"], json!([]));
     }
 }

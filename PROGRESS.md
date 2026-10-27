@@ -22,7 +22,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Dark theme using Tailwind CSS
 - [x] Drag-and-drop clips between media bin and timeline tracks
 - [x] Transport controls: play/pause, frame step forward/backward, loop toggle
-- [x] Keyboard shortcuts: `Ctrl+Z` undo, `Ctrl+Y` redo, `Space` play/pause
+- [x] **Rebindable keyboard shortcuts** across playback, editing, timeline, project, and panel actions, with a searchable shortcut list (Help menu, keyboard icon, or `Ctrl+/`), per-row reset, conflict detection, and localStorage persistence
+- [x] Shortcuts are ignored while typing in text fields, while a dialog is open, and for Space/Enter on a focused button (typing in the AI Director chat no longer toggles playback or undoes edits)
 - [x] Recent projects dropdown in the top bar
 - [x] **Consolidated Editor Toolbar** above the timeline — timeline actions (split, delete, undo/redo, group/ungroup) plus relocated per-asset AI actions (background removal, captions, proxy, generate video from image, remove background, image-to-video)
 - [x] **Dual-viewer mode** — independent source and timeline previews, each with their own transport controls and a single/dual layout toggle
@@ -243,6 +244,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🐛 Fixed in this pass
 
+0. **Typing in the AI Director chat triggered global shortcuts** — the window-level handler ran for every keydown, so spaces toggled playback and `Ctrl+Z` undid timeline edits instead of editing text. All shortcuts now go through one hook that ignores editable targets and dialog scopes, and Space/Enter on a focused button is left to the button.
+
 1. **Multi-track compositing dropped overlapping layers** — the composited export built `[v0]`/`[v1]` overlay inputs but never emitted the per-layer filter chains, so only the bottom layer reached the output. Now emitted, with tests asserting real pixel results.
 2. **Transform/keyframe export generated invalid filters** — `scale`/`crop`/`pad` were emitted with `enable=` (unsupported) and a spurious `scale=iw*0`. Transforms now use expression-driven `scale` (`eval=frame`), `crop` panning, and `rotate`, and animated zooms are verified by a frame-difference test.
 3. **Still images could not be exported** — image layers are now looped (`-loop 1`) and get a silent audio track so the concat demuxer keeps a consistent stream layout.
@@ -264,11 +267,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ## 📊 Test & Build Status
 
 | Command | Status |
-|---|---|
+| :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 105 tests passing |
-| `npx playwright test --project=mock` | ✅ 21 tests passing |
+| `npm test` | ✅ 130 tests passing |
+| `npx playwright test --project=mock` | ✅ 25 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test --all-targets` | ✅ 47 tests passing |
@@ -279,7 +282,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ## 🗂️ Key Files
 
 | Area | Path |
-|---|---|
+| :--- | :--- |
 | UI entry | `src/App.tsx` |
 | Timeline | `src/components/FilmoraTimeline.tsx` |
 | Media bin | `src/components/MediaBin.tsx` |
@@ -307,6 +310,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Tool executor (TS) | `src/services/toolRegistry.ts` |
 | Tool schema validator (TS) | `src/lib/toolSchema.ts` |
 | MCP request handler | `src/services/mcpToolHandler.ts` |
+| Shortcut definitions | `src/lib/hotkeys.ts` |
+| Shortcut store | `src/store/hotkeyStore.ts` |
+| Shortcut hook | `src/hooks/useGlobalHotkeys.ts` |
+| Shortcut dialog | `src/components/HotkeysDialog.tsx` |
+| Shared timeline commands | `src/lib/timelineActions.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |
 | Export dialog | `src/components/ExportDialog.tsx` |

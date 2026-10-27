@@ -659,7 +659,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+    <div
+      data-hotkeys-disabled
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
+    >
       <div data-testid="settings-modal" className="bg-gray-900 border border-gray-800 p-6 rounded-xl w-[32rem] max-w-[92vw] shadow-2xl">
         <h2 className="text-xl font-bold mb-4">AI Director Settings</h2>
 

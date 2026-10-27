@@ -29,6 +29,49 @@ npm run tauri dev
 
 ---
 
+## ⌨️ Keyboard Shortcuts
+
+Every action is rebindable: open **Help** in the top bar (or the keyboard icon,
+or press `Ctrl + /`) to see the full list and change any binding.
+
+| Action | Default |
+| :--- | :--- |
+| Play / pause | `Space` |
+| Step back one frame | `←` |
+| Step forward one frame | `→` |
+| Toggle loop | `Ctrl + L` |
+| Split clip at playhead | `Ctrl + B` |
+| Delete clip | `Del` / `Backspace` |
+| Undo | `Ctrl + Z` |
+| Redo | `Ctrl + Shift + Z` (or `Ctrl + Y`) |
+| Zoom timeline in | `Ctrl + =` |
+| Zoom timeline out | `Ctrl + -` |
+| Toggle snapping | `Ctrl + G` |
+| Save project | `Ctrl + S` |
+| Export timeline | `Ctrl + E` |
+| Toggle audio mixer | `Ctrl + M` |
+| Toggle AI Director | `Ctrl + I` |
+| Toggle single / dual viewer | `Ctrl + D` |
+| Show this shortcut list | `Ctrl + /` |
+
+On macOS `⌘` works anywhere `Ctrl` is listed.
+
+### Rebinding
+
+1. Open the shortcut list (**Help**, the keyboard icon, or `Ctrl + /`).
+2. Click the combination you want to change — it switches to *Press keys…*.
+3. Press the new combination. `Esc` cancels.
+4. Use the reset icon on a row to restore its default, or **Reset all** to restore
+   everything.
+
+Bindings are saved in local storage and survive restarts. A combination that is
+already in use is rejected with a message naming the action that owns it.
+
+> Shortcuts are suspended while you type in a text field (the AI Director chat,
+> the search boxes, the project name, …), while a dialog is open, and for
+> `Space`/`Enter` on a focused button — so typing a prompt never starts playback
+> or undoes an edit.
+
 ## 🎬 Using the Editor
 
 ### Importing Media

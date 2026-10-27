@@ -131,6 +131,26 @@ This document outlines the testing strategy and verification procedures for **Cl
 | Waveform cache | `cargo test --test export_golden` | Cached envelope matches a fresh extraction and is reused |
 | Audio proxy | `cargo test --test export_golden` | Video sources produce a reusable `.m4a`; images are rejected |
 
+### 5d. Keyboard Shortcut Tests
+
+**Goal:** Verify that shortcuts fire only where they should, and that rebinding
+is safe and persistent.
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Combo normalization | `npx jest tests/hotkeys.test.tsx` | Space/letters/arrows normalize; Cmd maps to Ctrl; modifier-only presses are ignored |
+| Editable-target detection | `npx jest tests/hotkeys.test.tsx` | input/textarea/select/contenteditable/`role=textbox` (and their children) are treated as text entry |
+| Interactive-target detection | `npx jest tests/hotkeys.test.tsx` | button/link/`role=button` swallow Space instead of the app |
+| Combo parsing | `npx jest tests/hotkeys.test.tsx` | Modifier-only combos ("Ctrl", "Ctrl+Shift") have no key and are rejected |
+| Conflict detection | `npx jest tests/hotkeys.test.tsx` | Binding a taken combo reports the owning action; aliases (Ctrl+Y) count as taken |
+| Unique defaults | `npx jest tests/hotkeys.test.tsx` | No two default bindings (including aliases) collide |
+| Store round-trip | `npx jest tests/hotkeys.test.tsx` | Bind/reset persists to localStorage; a fresh store loads saved overrides |
+| Hook behaviour | `npx jest tests/hotkeys.test.tsx` | Fires on plain targets, never in text fields, never for Space on a focused button, suspended behind `[data-hotkeys-disabled]`, honours rebound combos |
+| Typing in chat | Playwright E2E | Typing spaces in the AI Director prompt does not toggle playback |
+| Text-field undo | Playwright E2E | `Ctrl+Z` inside the chat input leaves the timeline history untouched |
+| Shortcut dialog | Playwright E2E | Lists bindings, rebinds a row, shows the "custom" badge, persists across reload, resets |
+| Conflict UI | Playwright E2E | Rebinding to a taken combo shows an "already used" error |
+
 ### 5c. MCP Tool Layer Tests
 
 The MCP layer is validated at three levels: the shared manifest, the Rust
@@ -350,6 +370,9 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeli
 | **29** | Open Export dialog and queue an export | Job appears in the Render Queue panel and processes in the background |
 | **30** | Continue editing while rendering | UI stays responsive and queue shows live progress |
 | **31** | Open exported file | A final `.mp4` is generated via FFmpeg with captions burned in |
+| **31b** | Type a prompt containing spaces in the AI Director chat | The text appears normally and playback does not toggle |
+| **31c** | Press `Ctrl+Z` while the chat input is focused | The text is undone, not the timeline |
+| **31d** | Open Help → Keyboard Shortcuts, rebind "Split clip at playhead", reload | The new binding is shown with a "custom" badge and still works |
 | **32** | Switch AI provider in Settings | Provider, base URL, model, and API key persist and the Director connects to the new provider |
 | **32b** | Ask the Director to "find where I talk about pricing" | `search_transcripts` returns matching caption segments with time ranges |
 | **32c** | Ask the Director to "suggest cuts and apply them" | `suggest_cuts` returns scene-change times and splits the clip |

@@ -297,6 +297,77 @@ test.describe("Clipper E2E UI", () => {
     await expect(overlayTrack.locator('[data-testid="timeline-clip"]')).toHaveCount(2);
   });
 
+  test("typing in the AI Director chat does not trigger playback shortcuts", async ({ page }) => {
+    await page.getByRole("button", { name: "AI Director", exact: true }).click();
+    const field = page.getByPlaceholder("Command the director...");
+    await expect(field).toBeVisible();
+
+    await field.click();
+    await field.type("hello world and more");
+
+    // Spaces typed into the chat must not toggle playback.
+    await expect(field).toHaveValue("hello world and more");
+    await expect(page.getByRole("button", { name: "Play", exact: true }).first()).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Pause", exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test("Ctrl+Z inside a text field edits text instead of undoing the project", async ({ page }) => {
+    // Add a clip first so an accidental undo would be visible.
+    await page.locator('[data-testid="media-import-button"]').click();
+    const asset = page.locator('[data-testid="media-asset"]').first();
+    const tracks = page.locator('[data-testid="tracks-area"]');
+    await asset.dragTo(tracks);
+    await expect(tracks.locator('[data-testid="timeline-clip"]')).toHaveCount(1);
+
+    await page.getByRole("button", { name: "AI Director", exact: true }).click();
+    const field = page.getByPlaceholder("Command the director...");
+    await field.click();
+    await field.type("draft text");
+    await field.press("Control+z");
+
+    // The project history is untouched.
+    await expect(tracks.locator('[data-testid="timeline-clip"]')).toHaveCount(1);
+  });
+
+  test("keyboard shortcuts dialog lists bindings and rebinds them", async ({ page }) => {
+    await page.locator('[data-testid="hotkeys-button"]').click();
+    const dialog = page.locator('[data-testid="hotkeys-dialog"]');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Keyboard Shortcuts");
+    await expect(page.locator('[data-testid="hotkey-row-split"]')).toBeVisible();
+    await expect(page.locator('[data-testid="hotkey-row-undo"]')).toBeVisible();
+
+    // Rebind "Split clip at playhead" to Ctrl+Alt+B.
+    await page.locator('[data-testid="hotkey-edit-split"]').click();
+    await expect(page.locator('[data-testid="hotkey-edit-split"]')).toContainText("Press keys");
+    await page.keyboard.press("Control+Alt+B");
+    await expect(page.locator('[data-testid="hotkey-edit-split"]')).toContainText("B");
+    await expect(page.locator('[data-testid="hotkey-row-split"]')).toContainText("custom");
+
+    // The binding persists across a reload.
+    await page.locator('[data-testid="hotkeys-close"]').click();
+    await page.reload();
+    await page.waitForSelector('[data-testid="app-container"]');
+    await page.locator('[data-testid="hotkeys-button"]').click();
+    await expect(page.locator('[data-testid="hotkey-edit-split"]')).toContainText("B");
+
+    // Reset it back to the default so other tests are unaffected.
+    await page.locator('[data-testid="hotkeys-reset-all"]').click();
+    await page.locator('[data-testid="hotkeys-close"]').click();
+    await expect(page.locator('[data-testid="hotkeys-dialog"]')).not.toBeVisible();
+  });
+
+  test("rebinding to a taken combination shows a conflict error", async ({ page }) => {
+    await page.locator('[data-testid="hotkeys-button"]').click();
+    await page.locator('[data-testid="hotkey-edit-split"]').click();
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('[data-testid="hotkey-error"]')).toContainText("already used");
+    await page.keyboard.press("Escape");
+    await page.locator('[data-testid="hotkeys-close"]').click();
+  });
+
   test("export button is disabled without clips, import enables it", async ({ page }) => {
     page.on("dialog", async (dialog) => {
       expect(dialog.message()).toContain("No clips");

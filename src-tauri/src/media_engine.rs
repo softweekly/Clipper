@@ -103,13 +103,7 @@ pub fn cache_key(path: &Path, extra: &str) -> String {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|delta| delta.as_millis())
         .unwrap_or(0);
-    let seed = format!(
-        "{}|{}|{}|{}",
-        path.to_string_lossy(),
-        len,
-        modified,
-        extra
-    );
+    let seed = format!("{}|{}|{}|{}", path.to_string_lossy(), len, modified, extra);
     format!("{:x}", md5::compute(seed))
 }
 
@@ -119,7 +113,9 @@ fn prune_cache(dir: &Path, max_age: std::time::Duration) {
         return;
     };
     for entry in entries.flatten() {
-        let Ok(metadata) = entry.metadata() else { continue };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
         let Ok(modified) = metadata.modified() else {
             continue;
         };
@@ -141,7 +137,9 @@ fn prune_scratch(root: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        let Ok(metadata) = entry.metadata() else { continue };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
         let Ok(modified) = metadata.modified() else {
             continue;
         };
@@ -873,8 +871,12 @@ impl MediaEngine {
             next_input += 1;
 
             let to_idx = if let Some(ref transition) = layer.transition {
-                let to_input =
-                    Self::build_input(&transition.to_path, transition.to_offset, from_duration, fps);
+                let to_input = Self::build_input(
+                    &transition.to_path,
+                    transition.to_offset,
+                    from_duration,
+                    fps,
+                );
                 args.extend(to_input.args.iter().cloned());
                 let idx = next_input;
                 input_audio.push(to_input.has_audio);
@@ -1666,7 +1668,11 @@ fn effect_keyframe_filters(effect_id: &str, keyframes: &[Keyframe], duration: f6
 /// for FFmpeg filter argument parsing.
 fn piecewise_keyframe_expr(keyframes: &[Keyframe], tvar: &str) -> String {
     let mut sorted: Vec<&Keyframe> = keyframes.iter().collect();
-    sorted.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    sorted.sort_by(|a, b| {
+        a.time
+            .partial_cmp(&b.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     if sorted.is_empty() {
         return "0".to_string();
     }
@@ -1696,7 +1702,10 @@ fn piecewise_keyframe_expr(keyframes: &[Keyframe], tvar: &str) -> String {
         };
         expr = format!(
             "if(between({tv}\\,{:.6}\\,{:.6})\\,{}\\,{})",
-            a.time, b.time, segment, expr,
+            a.time,
+            b.time,
+            segment,
+            expr,
             tv = tvar
         );
     }
@@ -1738,19 +1747,14 @@ fn transform_filters(layer: &RenderLayer, _duration: f64, w: u32, h: u32) -> Vec
     let mut parts: Vec<String> = Vec::new();
 
     let scale_is_animated = sx_kf.is_some() || sy_kf.is_some();
-    let has_scale = scale_is_animated
-        || (sx_base - 1.0).abs() > 1e-3
-        || (sy_base - 1.0).abs() > 1e-3;
+    let has_scale =
+        scale_is_animated || (sx_base - 1.0).abs() > 1e-3 || (sy_base - 1.0).abs() > 1e-3;
 
     // Conservative lower bound of the animated scale, used to decide whether the
     // frame always provides enough overflow for crop-based panning.
     let min_scale = |kfs: &Option<Vec<Keyframe>>, base_value: f32| -> f32 {
         match kfs {
-            Some(k) => k
-                .iter()
-                .map(|kf| kf.value)
-                .fold(f32::INFINITY, f32::min)
-                * base_value,
+            Some(k) => k.iter().map(|kf| kf.value).fold(f32::INFINITY, f32::min) * base_value,
             None => base_value,
         }
     };

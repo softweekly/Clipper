@@ -181,9 +181,7 @@ impl Primitive {
                     .map(|p| Point::new(p.x * factor, p.y * factor))
                     .collect(),
             ),
-            Primitive::Stroke(points, width) => {
-                Primitive::Stroke(points.clone(), width * factor)
-            }
+            Primitive::Stroke(points, width) => Primitive::Stroke(points.clone(), width * factor),
         }
     }
 }
@@ -198,8 +196,8 @@ fn point_in_polygon(points: &[Point], x: f32, y: f32) -> bool {
     for i in 0..len {
         let pi = points[i];
         let pj = points[j];
-        let intersects = ((pi.y > y) != (pj.y > y))
-            && (x < (pj.x - pi.x) * (y - pi.y) / (pj.y - pi.y) + pi.x);
+        let intersects =
+            ((pi.y > y) != (pj.y > y)) && (x < (pj.x - pi.x) * (y - pi.y) / (pj.y - pi.y) + pi.x);
         if intersects {
             inside = !inside;
         }
@@ -260,8 +258,8 @@ fn heart_polygon() -> Vec<Point> {
         .map(|i| {
             let t = (i as f32) * std::f32::consts::TAU / steps as f32;
             let x = 16.0 * t.sin().powi(3);
-            let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos()
-                - (4.0 * t).cos();
+            let y =
+                13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
             Point::new(x, -y)
         })
         .collect();
@@ -368,9 +366,7 @@ type Rgb = [f32; 3];
 fn parse_hex(value: &str) -> Option<Rgb> {
     let hex = value.trim().trim_start_matches('#');
     let hex = if hex.len() == 3 {
-        hex.chars()
-            .flat_map(|c| [c, c])
-            .collect::<String>()
+        hex.chars().flat_map(|c| [c, c]).collect::<String>()
     } else {
         hex.to_string()
     };
@@ -461,12 +457,10 @@ pub fn render_png(spec: &StickerSpec) -> Result<Vec<u8>, String> {
             for sy in 0..SUPERSAMPLE {
                 for sx in 0..SUPERSAMPLE {
                     // Map the sub-sample into normalised [-1, 1] coordinates.
-                    let nx = ((px as f32 + (sx as f32 + 0.5) / SUPERSAMPLE as f32)
-                        / size as f32)
+                    let nx = ((px as f32 + (sx as f32 + 0.5) / SUPERSAMPLE as f32) / size as f32)
                         * 2.0
                         - 1.0;
-                    let ny = ((py as f32 + (sy as f32 + 0.5) / SUPERSAMPLE as f32)
-                        / size as f32)
+                    let ny = ((py as f32 + (sy as f32 + 0.5) / SUPERSAMPLE as f32) / size as f32)
                         * 2.0
                         - 1.0;
                     if fill.iter().any(|p| p.contains(nx, ny)) {
@@ -542,7 +536,13 @@ pub fn import(source: &Path) -> Result<PathBuf, String> {
         .unwrap_or("sticker")
         // Keep the name filesystem-safe and stable.
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect::<String>();
 
     let mut target = dir.join(format!("custom-{}.{}", stem, extension));
@@ -569,8 +569,7 @@ pub fn delete(path: &Path) -> Result<(), String> {
     if !canonical_path.starts_with(&canonical_dir) {
         return Err("refusing to delete a file outside the sticker library".to_string());
     }
-    std::fs::remove_file(&canonical_path)
-        .map_err(|e| format!("failed to delete sticker: {}", e))
+    std::fs::remove_file(&canonical_path).map_err(|e| format!("failed to delete sticker: {}", e))
 }
 
 fn entry_from_file(path: &Path) -> StickerEntry {
@@ -629,8 +628,7 @@ pub fn list() -> Result<Vec<StickerEntry>, String> {
         .map(|entry| entry.path())
         .filter(|path| {
             path.is_file()
-                && extension_of(path)
-                    .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))
+                && extension_of(path).is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))
                 && path
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -699,7 +697,10 @@ mod tests {
         small.size = 4;
         let mut big = spec("star");
         big.size = 99_999;
-        assert_eq!(file_name_for(&small), file_name_for(&spec("star").with_size(64)));
+        assert_eq!(
+            file_name_for(&small),
+            file_name_for(&spec("star").with_size(64))
+        );
         assert!(file_name_for(&small).ends_with("64px.png"));
         assert!(file_name_for(&big).ends_with("2048px.png"));
         assert_eq!(file_name_for(&spec("star")), file_name_for(&spec("star")));

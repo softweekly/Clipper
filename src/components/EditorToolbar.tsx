@@ -4,6 +4,10 @@ import { useProjectStore } from "../store/projectStore";
 import { api } from "../services/api";
 import { createMediaAsset } from "../services/mediaImport";
 import {
+  deleteSelectionOrClipAtPlayhead,
+  splitAtPlayhead,
+} from "../lib/timelineActions";
+import {
   Scissors,
   Trash2,
   Crop,
@@ -60,9 +64,6 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
     redo,
     canUndo,
     canRedo,
-    splitClip,
-    removeClip,
-    playheadPosition,
     timeline,
     selectedClipIds,
     groupSelected,
@@ -79,36 +80,14 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
     ? mediaBin.find((a) => a.id === selectedAssetId) ?? null
     : null;
 
+  // Shared with the Ctrl+B shortcut so both paths behave identically.
   const handleSplit = () => {
-    for (const track of timeline.tracks) {
-      if (track.locked) continue;
-      const clip = track.clips.find(
-        (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
-      );
-      if (clip) {
-        splitClip(clip.id, playheadPosition);
-        break;
-      }
-    }
+    splitAtPlayhead();
   };
 
+  // Shared with the Delete shortcut.
   const handleDelete = () => {
-    if (selectedClipIds.length > 0) {
-      for (const id of selectedClipIds) {
-        removeClip(id);
-      }
-      return;
-    }
-    for (const track of timeline.tracks) {
-      if (track.locked) continue;
-      const clip = track.clips.find(
-        (c) => playheadPosition >= c.startTime && playheadPosition <= c.startTime + c.duration,
-      );
-      if (clip) {
-        removeClip(clip.id);
-        break;
-      }
-    }
+    deleteSelectionOrClipAtPlayhead();
   };
 
   const selectedGroupId = (() => {

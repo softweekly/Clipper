@@ -149,9 +149,13 @@ fn normalize(value: &Value, schema: &Value, name: &str) -> Result<Value, String>
 
     match expected {
         Some("string") => {
-            let text = value
-                .as_str()
-                .ok_or_else(|| format!("argument '{}' must be a string (got {})", name, type_name(value)))?;
+            let text = value.as_str().ok_or_else(|| {
+                format!(
+                    "argument '{}' must be a string (got {})",
+                    name,
+                    type_name(value)
+                )
+            })?;
             if let Some(min) = schema.get("minLength").and_then(|v| v.as_u64()) {
                 if (text.chars().count() as u64) < min {
                     return Err(format!(
@@ -179,7 +183,10 @@ fn normalize(value: &Value, schema: &Value, name: &str) -> Result<Value, String>
                 )
             })?;
             if expected == Some("integer") && number.fract() != 0.0 {
-                return Err(format!("argument '{}' must be an integer (got {})", name, number));
+                return Err(format!(
+                    "argument '{}' must be an integer (got {})",
+                    name, number
+                ));
             }
             if let Some(min) = schema.get("minimum").and_then(|v| v.as_f64()) {
                 if number < min {
@@ -247,7 +254,10 @@ fn normalize(value: &Value, schema: &Value, name: &str) -> Result<Value, String>
     }
 }
 
-fn normalize_object(args: &Map<String, Value>, schema: &Value) -> Result<Map<String, Value>, String> {
+fn normalize_object(
+    args: &Map<String, Value>,
+    schema: &Value,
+) -> Result<Map<String, Value>, String> {
     let properties = schema.get("properties").and_then(|p| p.as_object());
 
     if let Some(required) = schema.get("required").and_then(|r| r.as_array()) {
@@ -400,10 +410,8 @@ pub fn prompt_tool_list() -> String {
                 .and_then(|value| value.as_array())
                 .cloned()
                 .unwrap_or_default();
-            let required_names: Vec<&str> = required
-                .iter()
-                .filter_map(|value| value.as_str())
-                .collect();
+            let required_names: Vec<&str> =
+                required.iter().filter_map(|value| value.as_str()).collect();
 
             let optional: Vec<String> = tool
                 .input_schema
@@ -427,8 +435,10 @@ pub fn prompt_tool_list() -> String {
             format!("- {}({}): {}", tool.name, args.join(", "), tool.description)
         })
         .collect::<Vec<_>>()
-        .join("
-")
+        .join(
+            "
+",
+        )
 }
 
 /// True when the tool can run inside the standalone server without the app.
@@ -457,7 +467,11 @@ mod tests {
     #[test]
     fn manifest_loads_without_duplicates() {
         let tools = tools();
-        assert!(tools.len() >= 30, "expected a rich catalog, got {}", tools.len());
+        assert!(
+            tools.len() >= 30,
+            "expected a rich catalog, got {}",
+            tools.len()
+        );
         let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         names.sort_unstable();
         let unique = names.len();
@@ -509,11 +523,8 @@ mod tests {
 
     #[test]
     fn defaults_are_applied() {
-        let args = validate_arguments(
-            "add_clip",
-            &json!({ "asset_id": "asset-1" }),
-        )
-        .expect("valid");
+        let args =
+            validate_arguments("add_clip", &json!({ "asset_id": "asset-1" })).expect("valid");
         assert_eq!(args["offset"], json!(0));
     }
 
@@ -523,36 +534,27 @@ mod tests {
             validate_arguments("add_clip", &json!({ "asset_id": 42 })).expect_err("type");
         assert!(type_error.contains("must be a string"), "{}", type_error);
 
-        let enum_error = validate_arguments(
-            "add_transition",
-            &json!({ "type": "warp" }),
-        )
-        .expect_err("enum");
+        let enum_error =
+            validate_arguments("add_transition", &json!({ "type": "warp" })).expect_err("enum");
         assert!(enum_error.contains("must be one of"), "{}", enum_error);
         assert!(enum_error.contains("dissolve"), "{}", enum_error);
     }
 
     #[test]
     fn numeric_bounds_and_integers_are_enforced() {
-        let too_big = validate_arguments(
-            "add_text_clip",
-            &json!({ "text": "hi", "font_size": 5000 }),
-        )
-        .expect_err("max");
+        let too_big =
+            validate_arguments("add_text_clip", &json!({ "text": "hi", "font_size": 5000 }))
+                .expect_err("max");
         assert!(too_big.contains("<="), "{}", too_big);
 
-        let fractional = validate_arguments(
-            "add_sticker",
-            &json!({ "shape": "star", "size": 512.5 }),
-        )
-        .expect_err("integer");
+        let fractional =
+            validate_arguments("add_sticker", &json!({ "shape": "star", "size": 512.5 }))
+                .expect_err("integer");
         assert!(fractional.contains("integer"), "{}", fractional);
 
-        let negative = validate_arguments(
-            "add_clip",
-            &json!({ "asset_id": "a", "start_time": -5 }),
-        )
-        .expect_err("minimum");
+        let negative =
+            validate_arguments("add_clip", &json!({ "asset_id": "a", "start_time": -5 }))
+                .expect_err("minimum");
         assert!(negative.contains(">="), "{}", negative);
     }
 

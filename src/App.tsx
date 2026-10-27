@@ -22,6 +22,13 @@ import { api } from "./services/api";
 import { ensureProxies, type PreviewQuality } from "./services/proxies";
 import { buildRenderSegments } from "./lib/renderSegments";
 import { installMcpToolHandler } from "./services/mcpToolHandler";
+import { useGlobalHotkeys } from "./hooks/useGlobalHotkeys";
+import {
+  deleteSelectionOrClipAtPlayhead,
+  splitAtPlayhead,
+  stepPlayhead,
+} from "./lib/timelineActions";
+import { HotkeysDialog } from "./components/HotkeysDialog";
 import { projectService } from "./services/projectService";
 import { useProjectStore } from "./store/projectStore";
 import type { MediaAsset, ProjectState } from "./types/project";
@@ -41,6 +48,7 @@ import {
   FolderOpen,
   Monitor,
   Volume2,
+  Keyboard,
 } from "lucide-react";
 
 type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates" | "record";
@@ -111,6 +119,7 @@ export const App: React.FC = () => {
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isRenderQueueOpen, setIsRenderQueueOpen] = useState(false);
+  const [isHotkeysOpen, setIsHotkeysOpen] = useState(false);
   const [exportSegments, setExportSegments] = useState<RenderSegment[]>([]);
 
   const {
@@ -128,7 +137,6 @@ export const App: React.FC = () => {
     updateAsset,
   } = useProjectStore();
 
-  // Report the encoder FFmpeg would actually pick, instead of a hardcoded label.
   // Report the encoder FFmpeg would actually pick, instead of a hardcoded label.
   useEffect(() => {
     let cancelled = false;
@@ -249,23 +257,6 @@ export const App: React.FC = () => {
     setIsPlaying((p) => !p);
   };
 
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && (e.key === "z" || e.key === "Z")) {
-        e.preventDefault();
-        undo();
-      } else if (e.ctrlKey && (e.key === "y" || e.key === "Y")) {
-        e.preventDefault();
-        redo();
-      } else if (e.key === " ") {
-        e.preventDefault();
-        handlePlayPause();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, handlePlayPause]);
-
   const handleExport = () => {
     const segments = buildRenderSegments(timeline.tracks, mediaBin, transitions);
 
@@ -295,6 +286,35 @@ export const App: React.FC = () => {
       alert("Save failed: " + e);
     }
   };
+
+  // All app shortcuts are handled here, driven by the user-editable bindings in
+  // the hotkey store. The hook ignores events from text fields, so typing in the
+  // AI chat (or any other input) never triggers playback or edits.
+  useGlobalHotkeys({
+    playPause: handlePlayPause,
+    stepBack: () => stepPlayhead(-1, resolution.fps),
+    stepForward: () => stepPlayhead(1, resolution.fps),
+    toggleLoop: () => setIsLooping((looping) => !looping),
+    split: () => {
+      splitAtPlayhead();
+    },
+    delete: () => {
+      deleteSelectionOrClipAtPlayhead();
+    },
+    undo,
+    redo,
+    zoomIn: () => setTimelineZoom((zoom) => Math.min(zoom * 1.25, 8)),
+    zoomOut: () => setTimelineZoom((zoom) => Math.max(zoom / 1.25, 0.25)),
+    toggleSnap: () => setSnapEnabled((enabled) => !enabled),
+    save: () => {
+      void handleSave();
+    },
+    export: handleExport,
+    toggleMixer: () => setIsMixerOpen((open) => !open),
+    toggleAi: () => setIsAiPanelOpen((open) => !open),
+    toggleViewer: () => setViewerMode((mode) => (mode === "single" ? "dual" : "single")),
+    showHotkeys: () => setIsHotkeysOpen((open) => !open),
+  });
 
   const handleLoad = async () => {
     try {
@@ -360,7 +380,13 @@ export const App: React.FC = () => {
               <button className="hover:text-white">Edit</button>
               <button className="hover:text-white">Tools</button>
               <button className="hover:text-white">View</button>
-              <button className="hover:text-white">Help</button>
+              <button
+                onClick={() => setIsHotkeysOpen(true)}
+                className="hover:text-white"
+                title="Keyboard shortcuts"
+              >
+                Help
+              </button>
             </nav>
           </div>
 
@@ -424,6 +450,14 @@ export const App: React.FC = () => {
             >
               <Film size={12} />
               Queue
+            </button>
+            <button
+              data-testid="hotkeys-button"
+              onClick={() => setIsHotkeysOpen(true)}
+              className="p-1 rounded text-[#aaa] hover:text-white hover:bg-[#222] transition"
+              title="Keyboard shortcuts"
+            >
+              <Keyboard size={14} />
             </button>
             <button
               onClick={() => setIsSettingsOpen(true)}
@@ -569,6 +603,8 @@ export const App: React.FC = () => {
           {resolution.width}x{resolution.height} @ {resolution.fps}fps
         </span>
       </footer>
+
+      <HotkeysDialog isOpen={isHotkeysOpen} onClose={() => setIsHotkeysOpen(false)} />
 
       <SettingsModal
         isOpen={isSettingsOpen}

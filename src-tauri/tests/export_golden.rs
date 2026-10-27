@@ -456,7 +456,12 @@ fn uuid() -> String {
 // ---------------------------------------------------------------------------
 
 /// Write a generated sticker PNG (transparent background) into `dir`.
-fn write_sticker(dir: &Path, shape: &str, color: &str, accent: &str) -> Result<std::path::PathBuf, BoxError> {
+fn write_sticker(
+    dir: &Path,
+    shape: &str,
+    color: &str,
+    accent: &str,
+) -> Result<std::path::PathBuf, BoxError> {
     use app::sticker_engine::{render_png, StickerSpec};
     let bytes = render_png(&StickerSpec {
         shape: shape.to_string(),
@@ -567,7 +572,10 @@ fn export_single_still_image_segment() -> Result<(), BoxError> {
         None,
     )?;
 
-    assert!(std::fs::metadata(&output)?.len() > 1000, "output should be non-empty");
+    assert!(
+        std::fs::metadata(&output)?.len() > 1000,
+        "output should be non-empty"
+    );
 
     // A still image must be looped for the whole segment, not a single frame.
     let probe = Command::new("ffprobe")
@@ -711,7 +719,10 @@ fn export_still_image_with_transition_to_video() -> Result<(), BoxError> {
         None,
     )?;
 
-    assert!(std::fs::metadata(&output)?.len() > 1000, "output should be non-empty");
+    assert!(
+        std::fs::metadata(&output)?.len() > 1000,
+        "output should be non-empty"
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
     Ok(())

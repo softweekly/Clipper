@@ -16,6 +16,7 @@
   - **Left panel tabs**: Media Bin, Audio Library, Titles Library, Transitions Library, Effects Library, Filters Library, Stickers Library, Templates Library, and Record.
   - **Center**: dual/single viewer preview with independent source and timeline transports.
   - **Timeline**: full-width multi-track workspace with filmstrip clips, draggable playhead, time ruler, trim handles, selection, grouping, snapping, and a consolidated icon toolbar.
+  - **Shortcuts**: a rebindable shortcut list (Help → Keyboard Shortcuts, or `Ctrl+/`) covering playback, editing, timeline, project, and panel actions.
 
 ### 2. The Backend (Engine)
 

@@ -87,7 +87,11 @@ pub fn detect_scenes(
         }
     }
 
-    cuts.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    cuts.sort_by(|a, b| {
+        a.time
+            .partial_cmp(&b.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     // Enforce a minimum gap between cuts, keeping the strongest of a cluster.
     let mut filtered: Vec<SceneCut> = Vec::new();
@@ -167,11 +171,7 @@ pub fn analyze_color(path: &Path, at: f64) -> Result<ColorStats, String> {
     for y in (0..height).step_by(step as usize) {
         for x in (0..width).step_by(step as usize) {
             let pixel = rgb.get_pixel(x, y);
-            let (r, g, b) = (
-                pixel[0] as f64,
-                pixel[1] as f64,
-                pixel[2] as f64,
-            );
+            let (r, g, b) = (pixel[0] as f64, pixel[1] as f64, pixel[2] as f64);
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             luma_sum += luma;
             luma_sq_sum += luma * luma;
@@ -315,13 +315,30 @@ mod tests {
         let output = dir.join("alternating.mp4");
         let status = Command::new("ffmpeg")
             .args([
-                "-y", "-f", "lavfi", "-i",
-                "color=c=red:s=160x120:d=0.3:r=25", "-f", "lavfi", "-i",
-                "color=c=blue:s=160x120:d=0.3:r=25", "-f", "lavfi", "-i",
-                "color=c=green:s=160x120:d=0.3:r=25", "-f", "lavfi", "-i",
-                "color=c=white:s=160x120:d=0.3:r=25", "-filter_complex",
-                "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0", "-c:v", "libx264",
-                "-pix_fmt", "yuv420p", output.to_str().expect("path"),
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=160x120:d=0.3:r=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=160x120:d=0.3:r=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=160x120:d=0.3:r=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=white:s=160x120:d=0.3:r=25",
+                "-filter_complex",
+                "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                output.to_str().expect("path"),
             ])
             .status()
             .expect("ffmpeg");
