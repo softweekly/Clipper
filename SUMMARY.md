@@ -71,13 +71,14 @@
 - [x] Real Whisper captions with model download and SRT burn-in.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.
 - [x] AI Director with configurable provider (Ollama, OpenAI, OpenRouter, Anthropic, or any custom OpenAI-compatible endpoint).
+- [x] **Edit by text** — search a Whisper transcript for a phrase and either build a cut around every mention (with before/after handles, overlapping handles merged) or cut the mentions out and ripple the gaps closed. Available as tools for the AI Director and as a Transcript panel.
 - [x] **Voiceovers with ElevenLabs** — generate narration from a script using any voice on your account, addressed by common name ("Kevin") rather than voice id; the audio is imported and placed on the audio track.
 - [x] **Voice dictation in the AI Director** — the mic button records a note, transcribes it with local Whisper (or ElevenLabs Scribe as a fallback), and sends it.
 - [x] **New chat** button resets the Director conversation.
 - [x] AI settings persist in localStorage and sync to the Rust backend; the save button no longer hangs if backend commands are absent.
 - [x] fal.ai video, image, and image-to-video generation integrated into the AI Director and Media Bin.
 - [x] Standalone MCP server binary with stdio JSON-RPC transport (proxies to the live app).
-- [x] 39-tool MCP catalog with a shared manifest, schema validation, and structured results (including ElevenLabs voiceovers).
+- [x] 42-tool MCP catalog with a shared manifest, schema validation, and structured results (including ElevenLabs voiceovers).
 - [x] Analysis tools: transcript search, scene-change cut suggestions, colour analysis/auto-colour, and smart B-roll ranking.
 - [x] Jest unit tests and Playwright E2E UI tests.
 - [x] CI pipeline, code signing, installer packaging, and release workflow.

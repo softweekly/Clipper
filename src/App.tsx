@@ -31,6 +31,7 @@ import {
 import { HotkeysDialog } from "./components/HotkeysDialog";
 import { MenuBar, type MenuDefinition } from "./components/MenuBar";
 import { VoiceoverPanel } from "./components/VoiceoverPanel";
+import { TranscriptPanel } from "./components/TranscriptPanel";
 import { formatCombo } from "./lib/hotkeys";
 import { useHotkeyStore } from "./store/hotkeyStore";
 import { projectService } from "./services/projectService";
@@ -54,12 +55,14 @@ import {
   Volume2,
   Keyboard,
   AudioLines,
+  Subtitles,
 } from "lucide-react";
 
 type TopTab =
   | "media"
   | "audio"
   | "titles"
+  | "transcript"
   | "transitions"
   | "effects"
   | "filters"
@@ -534,6 +537,7 @@ export const App: React.FC = () => {
     { id: "media", label: "Media", icon: Film },
     { id: "audio", label: "Audio", icon: Music },
     { id: "titles", label: "Titles", icon: Type },
+    { id: "transcript", label: "Transcript", icon: Subtitles },
     { id: "transitions", label: "Transitions", icon: Wand2 },
     { id: "effects", label: "Effects", icon: Sparkles },
     { id: "filters", label: "Filters", icon: Image },
@@ -691,6 +695,9 @@ export const App: React.FC = () => {
           )}
           {activeTopTab === "audio" && <AudioLibrary selectedClipId={selectedClipId} />}
           {activeTopTab === "titles" && <TitlesLibrary />}
+          {activeTopTab === "transcript" && (
+            <TranscriptPanel selectedAssetId={selectedAssetId} />
+          )}
           {activeTopTab === "transitions" && <TransitionsPanel />}
           {activeTopTab === "effects" && <EffectsPanel selectedClipId={selectedClipId} />}
           {activeTopTab === "filters" && <FiltersLibrary selectedClipId={selectedClipId} />}

@@ -25,7 +25,10 @@ the prompt are required; all others are optional and have defaults.
 
 #### Analysis
 
-- `search_transcripts(query*, asset_id?, limit?, case_sensitive?)`: find quotes or topics in captions and transcripts.
+- `search_transcripts(query*, asset_id?, fuzzy?, min_score?, limit?)`: find quotes or topics; tolerates punctuation, case, and contraction variations.
+- `get_transcript(asset_id?, max_segments?)`: the full timecoded transcript, for planning edits by text.
+- `build_cut_from_transcript(query*, asset_id?, before?, after?, track_id?, start_time?, replace_track?, fuzzy?, min_score?, limit?)`: for every mention of a phrase, add the surrounding source range as a clip (handles merged so footage is never duplicated). "clip ten seconds before to ten seconds after every time Chad says It's bad" → query "It's bad", before 10, after 10.
+- `remove_transcript_segments(query*, asset_id?, before?, after?, ripple?, fuzzy?, min_score?)`: cut spoken phrases out of the timeline, splitting clips and closing the gaps.
 - `generate_captions(asset_id?, path?, add_to_project?)`: Whisper transcription; stores the transcript on the asset.
 - `suggest_cuts(asset_id?, path?, threshold?, min_scene_length?, apply?)`: scene-change detection; `apply` splits the clip.
 - `analyze_color(asset_id?, path?, at?)`: exposure/contrast/saturation stats plus correction suggestions.
@@ -101,6 +104,7 @@ You must maintain a **Project Manifest** in your memory for every session:
 3. **Drafting**: Place primary clips on `v1` → `add_clip`.
 4. **Layering**: Add B-roll on `v2` and music on `a1`.
 5. **Fine-tuning**: Use `adjust_selected_clip` and `add_keyframe` for per-clip edits.
-6. **AI Enhancement**: Generate captions or media with `generate_captions`, `generate_video_with_fal`, `generate_image_with_fal`, or narration with `generate_voiceover`.
-7. **Review & Refine**: Adjust durations and timing.
-8. **Finalize**: Save and render the output → `save_project` / `export_timeline`.
+6. **Text-based cutting**: Use `get_transcript` / `search_transcripts` to find spoken moments, then `build_cut_from_transcript` (keep moments) or `remove_transcript_segments` (drop them).
+7. **AI Enhancement**: Generate captions or media with `generate_captions`, `generate_video_with_fal`, `generate_image_with_fal`, or narration with `generate_voiceover`.
+8. **Review & Refine**: Adjust durations and timing.
+9. **Finalize**: Save and render the output → `save_project` / `export_timeline`.

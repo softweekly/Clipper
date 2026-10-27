@@ -10,6 +10,11 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         fps: 30,
       } as T);
     case "extract_thumbnails":
+    case "generate_captions":
+      return Promise.resolve([
+        { start: 0, end: 1.5, text: "hello world" },
+        { start: 1.5, end: 3, text: "welcome back" },
+      ] as T);
     case "get_cached_thumbnails":
       return Promise.resolve([] as T);
     case "ensure_audio_proxy":

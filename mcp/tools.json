@@ -114,7 +114,7 @@
     },
     {
       "name": "search_transcripts",
-      "description": "Search project captions and per-asset transcripts for a phrase. Returns matching segments with asset, time range, and text. Use it to find quotes, topics, or cut points.",
+      "description": "Search project captions and per-asset transcripts for a phrase, tolerating small transcription differences (case, punctuation, contractions such as \"it's\"/\"it is\"). Returns matching segments with asset, time range, text, and match score.",
       "readOnly": true,
       "inputSchema": {
         "type": "object",
@@ -132,9 +132,145 @@
             "maximum": 200,
             "default": 25
           },
-          "case_sensitive": {
+          "fuzzy": {
+            "type": "boolean",
+            "default": true
+          },
+          "min_score": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 1,
+            "default": 0.8
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "get_transcript",
+      "description": "Return an asset's transcript as timecoded segments so you can plan edits by text. Omit asset_id to use the asset under the playhead.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string"
+          },
+          "max_segments": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000,
+            "default": 500
+          }
+        }
+      }
+    },
+    {
+      "name": "build_cut_from_transcript",
+      "description": "Build a rough cut from what is said. For every time a phrase is spoken in the transcript, add the surrounding source range as a clip on a video track, laid out back to back. Example: \"clip ten seconds before to ten seconds after every time Chad says 'It's bad'\" becomes query \"It's bad\" with before=10 and after=10.",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "before": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600,
+            "default": 0
+          },
+          "after": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600,
+            "default": 0
+          },
+          "track_id": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "replace_track": {
             "type": "boolean",
             "default": false
+          },
+          "fuzzy": {
+            "type": "boolean",
+            "default": true
+          },
+          "min_score": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 1,
+            "default": 0.8
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "remove_transcript_segments",
+      "description": "Cut spoken phrases out of the timeline. Every clip that uses the asset is split around the matches (with optional padding) and the matched ranges are deleted; with ripple (default) the gaps on those tracks are closed. Use it to drop filler words, retakes, or a whole repeated phrase.",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "before": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600,
+            "default": 0
+          },
+          "after": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 600,
+            "default": 0
+          },
+          "fuzzy": {
+            "type": "boolean",
+            "default": true
+          },
+          "min_score": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 1,
+            "default": 0.8
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          },
+          "ripple": {
+            "type": "boolean",
+            "default": true
           }
         },
         "required": [

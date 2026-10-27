@@ -1,4 +1,8 @@
-import { useProjectStore } from "../store/projectStore";
+import {
+  beginHistoryTransaction,
+  endHistoryTransaction,
+  useProjectStore,
+} from "../store/projectStore";
 import { api } from "./api";
 import { importMediaPath } from "./mediaImport";
 import { projectService } from "./projectService";
@@ -6,6 +10,11 @@ import { insertImageOverlay, pickOverlayTrackId } from "../lib/timelinePlacement
 import { applyTemplate } from "./libraryActions";
 import { TEMPLATE_CATALOG, findTemplate } from "../lib/templatesCatalog";
 import { buildRenderSegments } from "../lib/renderSegments";
+import {
+  buildSourceWindows,
+  findTranscriptMatches,
+  intersectWindows,
+} from "../lib/transcriptSearch";
 import {
   isKnownTool,
   toolNames,
@@ -15,6 +24,7 @@ import {
 } from "../lib/toolSchema";
 import type {
   Clip,
+  TranscriptionSegment,
   Effect,
   Keyframe,
   MediaAsset,
@@ -414,41 +424,92 @@ const generateVoiceover: ToolHandler = async (args) => {
   };
 };
 
+/** Resolve which asset a transcript tool should look at. */
+function resolveTranscriptAsset(args: ToolArguments): MediaAsset {
+  const explicit = str(args, "asset_id");
+  if (explicit) return requireAsset(explicit);
+
+  // Prefer the clip under the playhead.
+  const playhead = store().playheadPosition;
+  const under = allClips().find(
+    ({ clip }) => playhead >= clip.startTime && playhead <= clip.startTime + clip.duration,
+  );
+  if (under) {
+    const asset = store().mediaBin.find((candidate) => candidate.id === under.clip.assetId);
+    if (asset) return asset;
+  }
+
+  const withTranscript = store().mediaBin.filter(
+    (asset) => (asset.transcript?.length ?? 0) > 0,
+  );
+  if (withTranscript.length === 1) return withTranscript[0];
+  if (withTranscript.length === 0) {
+    fail("no asset has a transcript yet. Run generate_captions on a video first.");
+  }
+  fail(
+    `several assets have transcripts (${withTranscript
+      .map((asset) => asset.name)
+      .join(", ")}); pass 'asset_id' to choose one.`,
+  );
+}
+
+function requireTranscript(asset: MediaAsset): TranscriptionSegment[] {
+  const transcript = asset.transcript ?? [];
+  if (transcript.length === 0) {
+    fail(`"${asset.name}" has no transcript yet. Run generate_captions on it first.`);
+  }
+  return transcript;
+}
+
+function transcriptSearchOptions(args: ToolArguments) {
+  return {
+    fuzzy: bool(args, "fuzzy") ?? true,
+    minScore: num(args, "min_score") ?? 0.8,
+    limit: num(args, "limit") ?? 500,
+  };
+}
+
 const searchTranscripts: ToolHandler = (args) => {
   const query = str(args, "query");
   if (!query) fail("missing 'query'");
-  const caseSensitive = bool(args, "case_sensitive") ?? false;
   const limit = num(args, "limit") ?? 25;
   const assetFilter = str(args, "asset_id");
-  const needle = caseSensitive ? query : query.toLowerCase();
-  const matches = (text: string) =>
-    (caseSensitive ? text : text.toLowerCase()).includes(needle);
+  const options = transcriptSearchOptions(args);
 
   const results: ToolArgumentValue[] = [];
   const state = store();
 
-  for (const caption of state.captions) {
-    if (assetFilter) continue;
-    if (!matches(caption.text)) continue;
-    results.push({
-      source: "caption",
-      start: round(caption.startTime),
-      end: round(caption.endTime),
+  // Captions live on the timeline; transcripts live on assets.
+  if (!assetFilter && state.captions.length > 0) {
+    const segments: TranscriptionSegment[] = state.captions.map((caption) => ({
+      start: caption.startTime,
+      end: caption.endTime,
       text: caption.text,
-    });
+    }));
+    for (const match of findTranscriptMatches(segments, query, options)) {
+      results.push({
+        source: "caption",
+        start: round(match.start),
+        end: round(match.end),
+        text: match.text,
+        score: round(match.score, 2),
+      });
+    }
   }
 
   for (const asset of state.mediaBin) {
     if (assetFilter && asset.id !== assetFilter) continue;
-    for (const segment of asset.transcript ?? []) {
-      if (!matches(segment.text)) continue;
+    if ((asset.transcript?.length ?? 0) === 0) continue;
+
+    for (const match of findTranscriptMatches(asset.transcript ?? [], query, options)) {
       results.push({
         source: "asset_transcript",
         asset_id: asset.id,
         asset_name: asset.name,
-        start: round(segment.start),
-        end: round(segment.end),
-        text: segment.text,
+        start: round(match.start),
+        end: round(match.end),
+        text: match.text,
+        score: round(match.score, 2),
       });
     }
   }
@@ -461,12 +522,268 @@ const searchTranscripts: ToolHandler = (args) => {
 
   return {
     query,
+    fuzzy: options.fuzzy,
     match_count: results.length,
     matches: results.slice(0, limit),
     truncated: results.length > limit,
     ...(results.length === 0
       ? {
-          hint: "No transcript matches. Run generate_captions on an asset first to build a transcript.",
+          hint: "No transcript matches. Run generate_captions on an asset first, or use a longer phrase / lower min_score.",
+        }
+      : {}),
+  };
+};
+
+const getTranscript: ToolHandler = (args) => {
+  const asset = resolveTranscriptAsset(args);
+  const transcript = requireTranscript(asset);
+  const maxSegments = num(args, "max_segments") ?? 500;
+  const segments = transcript.slice(0, maxSegments).map((segment) => ({
+    start: round(segment.start),
+    end: round(segment.end),
+    text: segment.text,
+  }));
+
+  return {
+    asset_id: asset.id,
+    asset_name: asset.name,
+    duration: round(asset.duration),
+    segment_count: transcript.length,
+    returned: segments.length,
+    segments,
+    ...(transcript.length > segments.length ? { truncated: true } : {}),
+  };
+};
+
+const buildCutFromTranscript: ToolHandler = (args) => {
+  const query = str(args, "query");
+  if (!query) fail("missing 'query'");
+
+  const asset = resolveTranscriptAsset(args);
+  const transcript = requireTranscript(asset);
+  const before = num(args, "before") ?? 0;
+  const after = num(args, "after") ?? 0;
+  const limit = num(args, "limit") ?? 100;
+  const replaceTrack = bool(args, "replace_track") ?? false;
+
+  const matches = findTranscriptMatches(transcript, query, transcriptSearchOptions(args));
+  if (matches.length === 0) {
+    fail(
+      `"${query}" does not appear in the transcript of "${asset.name}". ` +
+        "Try a shorter phrase or a lower min_score.",
+    );
+  }
+
+  const windows = buildSourceWindows(
+    matches.slice(0, limit),
+    before,
+    after,
+    asset.duration > 0 ? asset.duration : undefined,
+  );
+  if (windows.length === 0) fail("the matched moments had no usable duration");
+
+  const tracks = store().timeline.tracks;
+  const trackId = str(args, "track_id") ?? tracks.find((track) => track.type === "video")?.id;
+  if (!trackId) fail("no video track is available");
+  const track = tracks.find((candidate) => candidate.id === trackId);
+  if (!track) fail(`track '${trackId}' does not exist`);
+  if (track.locked) fail(`track '${trackId}' is locked`);
+
+  const sorted = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+  const afterExisting =
+    sorted.length > 0
+      ? sorted[sorted.length - 1].startTime + sorted[sorted.length - 1].duration
+      : 0;
+  const startTime =
+    num(args, "start_time") ?? (replaceTrack ? store().playheadPosition : afterExisting);
+
+  const added: ToolArgumentValue[] = [];
+  beginHistoryTransaction("transcript:build-cut");
+  try {
+    if (replaceTrack) {
+      for (const clip of [...track.clips]) store().removeClip(clip.id);
+    }
+
+    let cursor = startTime;
+    for (const window of windows) {
+      const duration = window.end - window.start;
+      store().addClipToTrack(trackId, {
+        assetId: asset.id,
+        startTime: cursor,
+        duration,
+        offset: window.start,
+        layer: 0,
+        effects: [],
+        opacity: 1,
+        volume: 1,
+        transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+        keyframes: {},
+        speed: 1,
+      });
+      added.push({
+        start_time: round(cursor),
+        duration: round(duration),
+        source_start: round(window.start),
+        matches: window.matchCount,
+      });
+      cursor += duration;
+    }
+
+    return {
+      asset_id: asset.id,
+      asset_name: asset.name,
+      query,
+      match_count: matches.length,
+      windows: windows.length,
+      clips_added: added.length,
+      track_id: trackId,
+      start_time: round(startTime),
+      end_time: round(cursor),
+      replaced_track: replaceTrack,
+      clips: added,
+    };
+  } finally {
+    endHistoryTransaction();
+  }
+};
+
+const removeTranscriptSegments: ToolHandler = (args) => {
+  const query = str(args, "query");
+  if (!query) fail("missing 'query'");
+
+  const asset = resolveTranscriptAsset(args);
+  const transcript = requireTranscript(asset);
+  const before = num(args, "before") ?? 0;
+  const after = num(args, "after") ?? 0;
+  const ripple = bool(args, "ripple") ?? true;
+
+  const matches = findTranscriptMatches(transcript, query, transcriptSearchOptions(args));
+  if (matches.length === 0) {
+    fail(
+      `"${query}" does not appear in the transcript of "${asset.name}". ` +
+        "Try a shorter phrase or a lower min_score.",
+    );
+  }
+
+  const windows = buildSourceWindows(
+    matches,
+    before,
+    after,
+    asset.duration > 0 ? asset.duration : undefined,
+  );
+
+  const affected = allClips().filter(
+    ({ track, clip }) => clip.assetId === asset.id && !track.locked,
+  );
+  if (affected.length === 0) {
+    fail(`no unlocked timeline clips use "${asset.name}", so there is nothing to cut.`);
+  }
+
+  const trackIds = [...new Set(affected.map((entry) => entry.track.id))];
+  let clipsRemoved = 0;
+  let splits = 0;
+  let rangesRemoved = 0;
+
+  beginHistoryTransaction("transcript:remove");
+  try {
+    for (const entry of affected) {
+      const { clip } = entry;
+      const speed = clip.speed ?? 1;
+
+      const ranges = intersectWindows(windows, clip.offset, clip.duration, speed)
+        .map((window) => ({
+          start: clip.startTime + (window.start - clip.offset) / speed,
+          end: clip.startTime + (window.end - clip.offset) / speed,
+        }))
+        .filter(
+          (range) =>
+            range.end > clip.startTime + 0.02 &&
+            range.start < clip.startTime + clip.duration - 0.02,
+        )
+        .map((range) => ({
+          start: Math.max(range.start, clip.startTime),
+          end: Math.min(range.end, clip.startTime + clip.duration),
+        }))
+        // Cut from the end so earlier ranges stay inside the remaining left part.
+        .sort((a, b) => b.start - a.start);
+
+      for (const range of ranges) {
+        const current = findClip(clip.id);
+        if (!current) break; // the whole clip was consumed
+        const currentStart = current.clip.startTime;
+        const currentEnd = currentStart + current.clip.duration;
+
+        if (range.start <= currentStart + 0.02 && range.end >= currentEnd - 0.02) {
+          store().removeClip(clip.id);
+          clipsRemoved += 1;
+          rangesRemoved += 1;
+          break;
+        }
+
+        if (range.end < currentEnd - 0.02) {
+          store().splitClip(clip.id, range.end);
+          splits += 1;
+        }
+        if (range.start > currentStart + 0.02) {
+          store().splitClip(clip.id, range.start);
+          splits += 1;
+        }
+
+        // After splitting, the piece to drop is the one starting at range.start.
+        const piece = allClips().find(
+          (candidate) =>
+            candidate.track.id === current.track.id &&
+            candidate.clip.id !== clip.id &&
+            candidate.clip.assetId === asset.id &&
+            Math.abs(candidate.clip.startTime - range.start) < 0.05,
+        );
+        if (piece) {
+          store().removeClip(piece.clip.id);
+          clipsRemoved += 1;
+          rangesRemoved += 1;
+        }
+      }
+    }
+
+    // Close the holes left behind, keeping the first clip where it is.
+    if (ripple) {
+      for (const trackId of trackIds) {
+        const track = store().timeline.tracks.find((candidate) => candidate.id === trackId);
+        if (!track) continue;
+        const sorted = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+        let cursor: number | null = null;
+        for (const clip of sorted) {
+          if (cursor === null) {
+            cursor = clip.startTime + clip.duration;
+            continue;
+          }
+          if (clip.startTime > cursor + 0.01) {
+            store().moveClip(clip.id, cursor);
+            cursor += clip.duration;
+          } else {
+            cursor = Math.max(cursor, clip.startTime + clip.duration);
+          }
+        }
+      }
+    }
+  } finally {
+    endHistoryTransaction();
+  }
+
+  return {
+    asset_id: asset.id,
+    asset_name: asset.name,
+    query,
+    match_count: matches.length,
+    windows: windows.length,
+    ranges_removed: rangesRemoved,
+    clips_removed: clipsRemoved,
+    splits,
+    tracks: trackIds,
+    rippled: ripple,
+    ...(rangesRemoved === 0
+      ? {
+          hint: "Matches were found but none fell inside a timeline clip. Add the asset to the timeline first.",
         }
       : {}),
   };
@@ -475,6 +792,9 @@ const searchTranscripts: ToolHandler = (args) => {
 const generateCaptions: ToolHandler = async (args) => {
   const { path, asset } = await resolvePath(args);
   const segments = await api.generateCaptions(path);
+  if (!Array.isArray(segments)) {
+    fail("the speech-to-text engine returned no segments");
+  }
   const addToProject = bool(args, "add_to_project") ?? true;
 
   if (asset) {
@@ -1413,6 +1733,9 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   list_voices: listVoices,
   search_transcripts: searchTranscripts,
   generate_captions: generateCaptions,
+  get_transcript: getTranscript,
+  build_cut_from_transcript: buildCutFromTranscript,
+  remove_transcript_segments: removeTranscriptSegments,
   suggest_cuts: suggestCuts,
   analyze_color: analyzeColor,
   auto_color: autoColor,

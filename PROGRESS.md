@@ -126,9 +126,10 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Schema-driven argument validation** in both languages: required fields, types, enums, numeric bounds, integer checks, and defaults, with errors that name the offending argument
 - [x] **Structured MCP results**: `content` + `structuredContent`, with `isError: true` for tool failures and JSON-RPC errors only for protocol problems
 - [x] **Per-tool timeouts** (2 min default, 20 min for analysis/generation, 1 h for exports) instead of a flat 30 s limit that aborted long renders
-- [x] **39-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
+- [x] **42-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
   - Read/state: `get_project_state`, `get_timeline_summary`, `list_assets`, `get_media_metadata`, `get_environment_status`, `list_templates`, `list_stickers`
-  - Analysis: `search_transcripts`, `generate_captions`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`
+  - Analysis: `search_transcripts`, `get_transcript`, `generate_captions`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`
+  - Transcript editing: `build_cut_from_transcript`, `remove_transcript_segments`
   - Editing: `add_asset`, `add_clip`, `add_text_clip`, `add_sticker`, `apply_template`, `move_clip`, `trim_clip`, `split_clip`, `duplicate_clip`, `remove_clip`, `set_clip_properties`, `adjust_selected_clip`, `add_keyframe`, `remove_keyframe`, `add_transition`, `set_track_state`, `set_playhead`, `set_project_settings`, `save_project`, `export_timeline`, `undo`, `redo`
   - Generation: `generate_video_with_fal`, `generate_image_with_fal`, `generate_voiceover` (ElevenLabs, voice by name), `list_voices`
 - [x] **One tool executor** shared by the AI Director chat and the MCP bridge (`src/services/toolRegistry.ts`), replacing two divergent switch statements
@@ -138,6 +139,15 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **OpenAI-compatible provider routing fix**: any provider other than Ollama is sent through the OpenAI-compatible client
 - [x] **AI settings persist in localStorage** and sync to the Tauri backend on every change
 - [x] **Settings save no longer hangs** if backend storage commands are missing — falls back to localStorage
+
+### Edit by Text
+
+- [x] **Transcript matching engine** (`src/lib/transcriptSearch.ts`): whitespace/case/punctuation-insensitive matching with a token window that tolerates contraction variants (“it’s” / “its” / “it is”), word splits, and Whisper typos, reporting a similarity score
+- [x] **`build_cut_from_transcript`**: turns every mention of a phrase into a clip with before/after handles, merging overlapping handles so footage is not duplicated, and laying the result out back to back (optionally replacing the track)
+- [x] **`remove_transcript_segments`**: cuts spoken phrases out of the clips that use the asset — splitting as needed, deleting the ranges, and rippling the gaps closed
+- [x] **`get_transcript`** tool for planning edits by text
+- [x] **Transcript tab**: transcript generation, searchable timecoded lines, click-to-seek, handle inputs, and one-click Build cut / Remove
+- [x] Both transcript operations are a single undo step
 
 ### Voiceovers & Dictation
 
@@ -294,8 +304,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 143 tests passing |
-| `npx playwright test --project=mock` | ✅ 44 tests passing |
+| `npm test` | ✅ 170 tests passing |
+| `npx playwright test --project=mock` | ✅ 49 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test --all-targets` | ✅ 56 tests passing |
@@ -340,6 +350,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Shortcut dialog | `src/components/HotkeysDialog.tsx` |
 | Menu bar | `src/components/MenuBar.tsx` |
 | Voiceover studio | `src/components/VoiceoverPanel.tsx` |
+| Edit by text panel | `src/components/TranscriptPanel.tsx` |
+| Transcript matching | `src/lib/transcriptSearch.ts` |
 | ElevenLabs client (Rust) | `src-tauri/src/elevenlabs_client.rs` |
 | Shared timeline commands | `src/lib/timelineActions.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |

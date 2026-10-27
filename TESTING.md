@@ -209,6 +209,29 @@ cd src-tauri && cargo build --bin mcp_server
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeline_summary","arguments":{}}}' | cargo run --bin mcp_server
 ```
 
+### 5f. Text-Based Editing Tests
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Normalisation | `npx jest tests/transcriptSearch.test.ts` | Case, punctuation, and apostrophes are ignored |
+| Token timing | `npx jest tests/transcriptSearch.test.ts` | Word times stay inside their segment and increase |
+| Exact phrase | `npx jest tests/transcriptSearch.test.ts` | `it's bad` finds every occurrence with score 1 |
+| Contraction variants | `npx jest tests/transcriptSearch.test.ts` | `it's bad` also finds “it is bad” in the transcript |
+| Whisper typos | `npx jest tests/transcriptSearch.test.ts` | `its bad` matches both punctuation forms |
+| No false positives | `npx jest tests/transcriptSearch.test.ts` | A different phrase returns nothing |
+| Overlap merging | `npx jest tests/transcriptSearch.test.ts` | Overlapping handles become one window; clamped to source length |
+| Window math | `npx jest tests/transcriptSearch.test.ts` | Handles add before/after and clip to the clip's visible span (speed-aware) |
+| Build cut | `npx jest tests/toolRegistry.test.ts` | Clips match the computed windows, laid out back to back, offsets correct |
+| Build cut handles | `npx jest tests/toolRegistry.test.ts` | Overlapping handles yield fewer clips than mentions |
+| Remove segments | `npx jest tests/toolRegistry.test.ts` | Matched ranges are gone, gaps closed |
+| Remove without ripple | `npx jest tests/toolRegistry.test.ts` | Gaps remain when `ripple: false` |
+| Single undo step | `npx jest tests/toolRegistry.test.ts` | One undo restores the untouched clip |
+| Transcript tool | `npx jest tests/toolRegistry.test.ts` | Returns timecoded segments; error explains how to generate one |
+| Panel flow | Playwright E2E | Generate transcript → search → Build cut adds a clip |
+| Panel remove | Playwright E2E | Remove splits the clip and reports the removed segment |
+| Click to seek | Playwright E2E | Clicking a transcript line moves the playhead |
+| Fuzzy search in UI | Playwright E2E | A near-miss query (`welcome bak`) still matches |
+
 ### 5e. Voiceover & Dictation Tests
 
 | Test | Command | Expected |

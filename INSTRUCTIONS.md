@@ -29,6 +29,45 @@ npm run tauri dev
 
 ---
 
+## ✂️ Edit by Text
+
+Cut the video by what is said, without scrubbing. This is the fastest way to pull
+every take of a line, or to remove a phrase wherever it appears.
+
+### 1. Get a transcript
+
+Open the **Transcript** tab, pick an asset, and press **Generate transcript
+(Whisper)**. The transcript is stored on the asset, so it is generated once.
+
+### 2. Find what was said
+
+Type a phrase into the search box. Matching ignores case and punctuation and
+tolerates small transcription slips, so `it's bad` also finds “Its bad” and
+“It is bad”. Matching lines are highlighted, and clicking a line jumps the
+playhead to that moment.
+
+### 3. Turn matches into edits
+
+- **Before / After** — handles around each mention, in seconds.
+- **Build cut** — for every mention, adds the surrounding source range as a clip
+  on the video track, laid out back to back. With **Replace the target track**
+  checked you get a clean string-out starting at the playhead.
+- **Remove** — cuts the mentions out of the clips that use this asset (splitting
+  them as needed) and closes the gaps.
+
+Both actions are a single undo step.
+
+### From the AI Director
+
+The same operations are exposed as tools, so you can just ask:
+
+- *“Clip ten seconds before to ten seconds after every time Chad says ‘It’s bad.’”*
+- *“Remove every time I say ‘um’.”*
+- *“Show me the transcript, then cut the part about the price.”*
+
+The Director resolves the phrase against the transcript, merges overlapping
+handles so footage is never duplicated, and places the result on the timeline.
+
 ## 🎙️ Voiceovers (ElevenLabs)
 
 Turn your script into narration with any voice on your ElevenLabs account, then
@@ -236,7 +275,7 @@ cargo build --bin mcp_server
 cargo run --bin mcp_server     # speaks JSON-RPC over stdin/stdout
 ```
 
-- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (37 tools).
+- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (42 tools).
 - **When Clipper is running**, the standalone server detects the app's bridge port (`mcp-port.txt` in the local app-data folder) and proxies every call to the live project, credentials, and media engine.
 - **When Clipper is not running**, it serves the standalone subset (`get_media_metadata`, `get_environment_status`, `generate_captions`, `suggest_cuts`, `analyze_color`, `list_stickers`, `add_asset`, `add_clip`, `export_timeline`) against a small in-memory project, and returns a clear error for app-only tools.
 - Every call is validated against the manifest first: wrong argument names, types, enum values, or out-of-range numbers produce an error naming the argument.

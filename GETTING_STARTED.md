@@ -355,6 +355,7 @@ Projects save the timeline, media references, effects, keyframes, captions, and 
 7. Add a second clip adjacent to the first, then use the **Transitions** tab to add a dissolve.
 8. Add a title with the **Titles** tab.
 9. Preview the result in the timeline viewer. Toggle **Single/Dual** viewer mode to compare source and timeline.
+10. To cut by what was said, open the **Transcript** tab, generate a transcript, and search for a phrase — **Build cut** keeps every mention (with handles), **Remove** cuts them out.
 
 ---
 

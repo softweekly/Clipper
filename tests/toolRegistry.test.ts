@@ -1,6 +1,7 @@
 import { executeTool, missingHandlers, TOOL_HANDLERS } from "../src/services/toolRegistry";
 import { toolNames } from "../src/lib/toolSchema";
 import { useProjectStore } from "../src/store/projectStore";
+import { buildSourceWindows, findTranscriptMatches } from "../src/lib/transcriptSearch";
 import type { MediaAsset } from "../src/types/project";
 
 jest.mock("@tauri-apps/api/core", () => ({
@@ -603,4 +604,215 @@ describe("voiceover tools", () => {
   });
 });
 
+});
+
+describe("transcript-driven editing", () => {
+  const transcript = [
+    { start: 0, end: 3, text: "So this is the new camera." },
+    { start: 3, end: 6, text: "Honestly, It's bad." },
+    { start: 6, end: 9, text: "The autofocus hunts." },
+    { start: 9, end: 12, text: "I think it is bad for the price." },
+  ];
+
+  function seedTranscript(trackId = "v1", startTime = 0, duration = 12) {
+    seed();
+    useProjectStore.getState().updateAsset("asset-1", { transcript });
+    useProjectStore.getState().addClipToTrack(trackId, {
+      assetId: "asset-1",
+      startTime,
+      duration,
+      offset: 0,
+      layer: 0,
+      effects: [],
+      opacity: 1,
+      volume: 1,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+  }
+
+  it("returns a timecoded transcript", async () => {
+    seed();
+    useProjectStore.getState().updateAsset("asset-1", { transcript });
+
+    const outcome = await executeTool("get_transcript", { asset_id: "asset-1" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.segment_count).toBe(4);
+    const segments = result.segments as Record<string, unknown>[];
+    expect(segments[1].text).toContain("bad");
+  });
+
+  it("explains when no transcript exists", async () => {
+    seed();
+    const outcome = await executeTool("get_transcript", { asset_id: "asset-1" });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toContain("generate_captions");
+  });
+
+  it("builds a cut from every mention with handles", async () => {
+    seedTranscript();
+
+    const outcome = await executeTool("build_cut_from_transcript", {
+      query: "it's bad",
+      before: 1,
+      after: 1,
+      replace_track: true,
+      start_time: 0,
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.match_count).toBeGreaterThanOrEqual(2);
+
+    const v1 = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v1");
+    const clips = [...(v1?.clips ?? [])].sort((a, b) => a.startTime - b.startTime);
+    expect(clips.length).toBe(result.clips_added);
+
+    // Expected source windows come from the same (separately tested) matcher.
+    const windows = buildSourceWindows(findTranscriptMatches(transcript, "it's bad"), 1, 1, 12);
+    expect(clips.length).toBe(windows.length);
+
+    // Clips are laid out back to back and each one shows its window.
+    for (let index = 1; index < clips.length; index += 1) {
+      expect(clips[index].startTime).toBeCloseTo(
+        clips[index - 1].startTime + clips[index - 1].duration,
+        5,
+      );
+    }
+    clips.forEach((clip, index) => {
+      expect(clip.offset).toBeCloseTo(windows[index].start, 5);
+      expect(clip.duration).toBeCloseTo(windows[index].end - windows[index].start, 5);
+      expect(clip.duration).toBeGreaterThan(0);
+    });
+  });
+
+  it("merges overlapping handles so footage is not duplicated", async () => {
+    seedTranscript();
+    const outcome = await executeTool("build_cut_from_transcript", {
+      query: "it's bad",
+      before: 6,
+      after: 6,
+      replace_track: true,
+      start_time: 0,
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    expect((result.windows as number)).toBeLessThan((result.match_count as number));
+  });
+
+  it("appends after existing clips and can target another track", async () => {
+    seedTranscript("v1", 0, 4);
+    const outcome = await executeTool("build_cut_from_transcript", {
+      query: "honestly",
+      before: 0,
+      after: 0,
+      track_id: "v2",
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.track_id).toBe("v2");
+    expect(result.start_time).toBe(0);
+
+    const v1 = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v1");
+    expect(v1?.clips).toHaveLength(1);
+  });
+
+  it("fails clearly when the phrase is not in the transcript", async () => {
+    seedTranscript();
+    const outcome = await executeTool("build_cut_from_transcript", {
+      query: "banana",
+      replace_track: true,
+    });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toContain("does not appear");
+  });
+
+  it("removes every mention and ripples the gap closed", async () => {
+    seedTranscript();
+    // Two mentions, each 1s long: 3-4s and 9-10s within the 12s clip.
+    const outcome = await executeTool("remove_transcript_segments", {
+      query: "it's bad",
+      asset_id: "asset-1",
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.ranges_removed).toBeGreaterThanOrEqual(2);
+
+    const v1 = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v1");
+    const clips = [...(v1?.clips ?? [])].sort((a, b) => a.startTime - b.startTime);
+    // No gaps remain after rippling.
+    for (let index = 1; index < clips.length; index += 1) {
+      expect(clips[index].startTime).toBeCloseTo(
+        clips[index - 1].startTime + clips[index - 1].duration,
+        3,
+      );
+    }
+    // None of the spoken ranges survive in the remaining clips.
+    const windows = buildSourceWindows(findTranscriptMatches(transcript, "it's bad"), 0, 0, 12);
+    expect(windows.length).toBeGreaterThanOrEqual(2);
+    for (const clip of clips) {
+      const sourceStart = clip.offset;
+      const sourceEnd = clip.offset + clip.duration * (clip.speed ?? 1);
+      for (const window of windows) {
+        const overlaps = sourceStart < window.end - 0.01 && sourceEnd > window.start + 0.01;
+        expect(overlaps).toBe(false);
+      }
+    }
+  });
+
+  it("is a single undo step", async () => {
+    seedTranscript();
+
+    const outcome = await executeTool("remove_transcript_segments", {
+      query: "it's bad",
+      asset_id: "asset-1",
+    });
+    expect(outcome.ok).toBe(true);
+    expect(useProjectStore.getState().canUndo).toBe(true);
+
+    // One undo must restore the untouched 12s clip (history length is capped at
+    // 50, so counting entries is not a reliable signal here).
+    useProjectStore.getState().undo();
+    const v1 = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v1");
+    expect(v1?.clips).toHaveLength(1);
+    expect(v1?.clips[0].duration).toBeCloseTo(12, 3);
+  });
+
+  it("can leave gaps when ripple is disabled", async () => {
+    seedTranscript();
+    await executeTool("remove_transcript_segments", {
+      query: "it's bad",
+      asset_id: "asset-1",
+      ripple: false,
+    });
+    const v1 = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v1");
+    const clips = [...(v1?.clips ?? [])].sort((a, b) => a.startTime - b.startTime);
+    expect(clips.length).toBeGreaterThan(1);
+    // At least one gap remains.
+    const hasGap = clips.some(
+      (clip, index) =>
+        index > 0 &&
+        clip.startTime - (clips[index - 1].startTime + clips[index - 1].duration) > 0.01,
+    );
+    expect(hasGap).toBe(true);
+  });
+
+  it("search matches contractions and reports a score", async () => {
+    seed();
+    useProjectStore.getState().updateAsset("asset-1", { transcript });
+
+    const outcome = await executeTool("search_transcripts", { query: "it is bad" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    const matches = result.matches as Record<string, unknown>[];
+    expect(matches.length).toBeGreaterThan(0);
+    expect(matches[0].score).toBeGreaterThan(0.75);
+  });
 });
