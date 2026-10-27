@@ -31,7 +31,7 @@
 
 - **In-app bridge**: Chat panel sends project state to a configured LLM provider, parses the JSON tool-call response, and executes tools in the frontend.
 - **Standalone MCP server**: A stdio-based MCP server binary (`mcp_server`) exposes `tools/list` and `tools/call` and transparently proxies to the running app (falling back to a documented in-memory project when it is not running). It can be registered with MCP clients such as Claude Desktop.
-- **One tool catalog, two languages**: `mcp/tools.json` (36 tools) is compiled into the Rust app and imported by the TypeScript executor, so discovery, schemas, validation, defaults, and error messages are identical everywhere. Long-running tools get per-tool timeouts, and failures come back as `isError` results with actionable messages.
+- **One tool catalog, two languages**: `mcp/tools.json` (37 tools) is compiled into the Rust app and imported by the TypeScript executor, so discovery, schemas, validation, defaults, and error messages are identical everywhere. Long-running tools get per-tool timeouts, and failures come back as `isError` results with actionable messages.
 - **fal.ai integration**: Text-to-video, image-to-video, and text-to-image generation with secure API-key storage, prompt enhancement, progress events, cost confirmation, preferred model selection for each service, and automatic import of generated media. Image-to-video can be triggered directly from an image asset in the Media Bin.
 - **Selected-clip awareness**: The Director knows which timeline clip is selected and can apply commands like "shorten this", "add a zoom here", or "lower the volume" directly to it.
 - **Provider picker**: A searchable model dropdown supports Ollama, OpenAI, OpenRouter, Anthropic, and arbitrary custom model IDs, with provider-specific base URL and API key prompts. Settings persist in localStorage and sync to the Tauri backend.
@@ -72,7 +72,7 @@
 - [x] AI settings persist in localStorage and sync to the Rust backend; the save button no longer hangs if backend commands are absent.
 - [x] fal.ai video, image, and image-to-video generation integrated into the AI Director and Media Bin.
 - [x] Standalone MCP server binary with stdio JSON-RPC transport (proxies to the live app).
-- [x] 36-tool MCP catalog with a shared manifest, schema validation, and structured results.
+- [x] 37-tool MCP catalog with a shared manifest, schema validation, and structured results.
 - [x] Analysis tools: transcript search, scene-change cut suggestions, colour analysis/auto-colour, and smart B-roll ranking.
 - [x] Jest unit tests and Playwright E2E UI tests.
 - [x] CI pipeline, code signing, installer packaging, and release workflow.

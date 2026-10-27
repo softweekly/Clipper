@@ -130,7 +130,7 @@ cargo build --bin mcp_server
 cargo run --bin mcp_server     # speaks JSON-RPC over stdin/stdout
 ```
 
-- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (36 tools).
+- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (37 tools).
 - **When Clipper is running**, the standalone server detects the app's bridge port (`mcp-port.txt` in the local app-data folder) and proxies every call to the live project, credentials, and media engine.
 - **When Clipper is not running**, it serves the standalone subset (`get_media_metadata`, `get_environment_status`, `generate_captions`, `suggest_cuts`, `analyze_color`, `list_stickers`, `add_asset`, `add_clip`, `export_timeline`) against a small in-memory project, and returns a clear error for app-only tools.
 - Every call is validated against the manifest first: wrong argument names, types, enum values, or out-of-range numbers produce an error naming the argument.
