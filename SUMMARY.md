@@ -23,6 +23,7 @@
 - **Core**: Rust Tauri commands.
 - **Media Processing**: FFmpeg CLI for metadata, trimming, thumbnail extraction, export, proxy generation, screen recording, and audio waveform extraction.
 - **Export**: renders each timeline clip segment with the best available video encoder (NVENC/AMF/QuickSync fallback to libx264), composites overlapping layers with `filter_complex`, and concatenates them; optional SRT caption burn-in.
+- **Voiceover Suite**: ElevenLabs text-to-speech with name-based voice resolution, per-account voice list caching, and model/voice-setting controls.
 - **AI Suite**:
   - **Speech-to-Text**: Whisper integration via a discoverable `whisper-cli` binary with automatic `ggml-tiny.bin` model download.
   - **Vision**: Segmentation engine with MediaPipe/ONNX model download path and a green-screen chroma-key fallback.
@@ -70,10 +71,13 @@
 - [x] Real Whisper captions with model download and SRT burn-in.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.
 - [x] AI Director with configurable provider (Ollama, OpenAI, OpenRouter, Anthropic, or any custom OpenAI-compatible endpoint).
+- [x] **Voiceovers with ElevenLabs** — generate narration from a script using any voice on your account, addressed by common name ("Kevin") rather than voice id; the audio is imported and placed on the audio track.
+- [x] **Voice dictation in the AI Director** — the mic button records a note, transcribes it with local Whisper (or ElevenLabs Scribe as a fallback), and sends it.
+- [x] **New chat** button resets the Director conversation.
 - [x] AI settings persist in localStorage and sync to the Rust backend; the save button no longer hangs if backend commands are absent.
 - [x] fal.ai video, image, and image-to-video generation integrated into the AI Director and Media Bin.
 - [x] Standalone MCP server binary with stdio JSON-RPC transport (proxies to the live app).
-- [x] 37-tool MCP catalog with a shared manifest, schema validation, and structured results.
+- [x] 39-tool MCP catalog with a shared manifest, schema validation, and structured results (including ElevenLabs voiceovers).
 - [x] Analysis tools: transcript search, scene-change cut suggestions, colour analysis/auto-colour, and smart B-roll ranking.
 - [x] Jest unit tests and Playwright E2E UI tests.
 - [x] CI pipeline, code signing, installer packaging, and release workflow.

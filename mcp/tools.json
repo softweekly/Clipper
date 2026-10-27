@@ -12,8 +12,14 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "include_assets": { "type": "boolean", "default": true },
-          "include_clips": { "type": "boolean", "default": true }
+          "include_assets": {
+            "type": "boolean",
+            "default": true
+          },
+          "include_clips": {
+            "type": "boolean",
+            "default": true
+          }
         }
       }
     },
@@ -21,7 +27,10 @@
       "name": "get_timeline_summary",
       "description": "Return the timeline laid out per track as readable lines (clip id, asset name, start, duration). Use this to plan edits.",
       "readOnly": true,
-      "inputSchema": { "type": "object", "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "list_assets",
@@ -30,8 +39,18 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "type": { "type": "string", "enum": ["video", "audio", "image", "text"] },
-          "name_contains": { "type": "string" }
+          "type": {
+            "type": "string",
+            "enum": [
+              "video",
+              "audio",
+              "image",
+              "text"
+            ]
+          },
+          "name_contains": {
+            "type": "string"
+          }
         }
       }
     },
@@ -41,27 +60,57 @@
       "readOnly": true,
       "inputSchema": {
         "type": "object",
-        "properties": { "path": { "type": "string", "minLength": 1 } },
-        "required": ["path"]
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ]
       }
     },
     {
       "name": "get_environment_status",
       "description": "Report whether FFmpeg, the Whisper CLI, Ollama, and fal.ai are available, plus detected hardware encoders.",
       "readOnly": true,
-      "inputSchema": { "type": "object", "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "list_templates",
       "description": "List the built-in title/lower-third/outro/social templates with id, category, duration, and layers.",
       "readOnly": true,
-      "inputSchema": { "type": "object", "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "list_stickers",
       "description": "List sticker library entries (built-in generated shapes and user imports) with id, name, kind, and shape.",
       "readOnly": true,
-      "inputSchema": { "type": "object", "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "list_voices",
+      "description": "List the ElevenLabs voices available to this account, with the common name to pass to generate_voiceover.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
     },
     {
       "name": "search_transcripts",
@@ -70,12 +119,27 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "query": { "type": "string", "minLength": 1 },
-          "asset_id": { "type": "string" },
-          "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 25 },
-          "case_sensitive": { "type": "boolean", "default": false }
+          "query": {
+            "type": "string",
+            "minLength": 1
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 25
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "default": false
+          }
         },
-        "required": ["query"]
+        "required": [
+          "query"
+        ]
       }
     },
     {
@@ -85,9 +149,16 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_id": { "type": "string" },
-          "path": { "type": "string" },
-          "add_to_project": { "type": "boolean", "default": true }
+          "asset_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "add_to_project": {
+            "type": "boolean",
+            "default": true
+          }
         }
       }
     },
@@ -98,11 +169,28 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_id": { "type": "string" },
-          "path": { "type": "string" },
-          "threshold": { "type": "number", "minimum": 0.05, "maximum": 0.95, "default": 0.35 },
-          "min_scene_length": { "type": "number", "minimum": 0.2, "maximum": 60, "default": 1 },
-          "apply": { "type": "boolean", "default": false }
+          "asset_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 0.95,
+            "default": 0.35
+          },
+          "min_scene_length": {
+            "type": "number",
+            "minimum": 0.2,
+            "maximum": 60,
+            "default": 1
+          },
+          "apply": {
+            "type": "boolean",
+            "default": false
+          }
         }
       }
     },
@@ -113,9 +201,17 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_id": { "type": "string" },
-          "path": { "type": "string" },
-          "at": { "type": "number", "minimum": 0, "default": 0 }
+          "asset_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "at": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          }
         }
       }
     },
@@ -126,9 +222,16 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string" },
-          "asset_id": { "type": "string" },
-          "all_clips": { "type": "boolean", "default": false }
+          "clip_id": {
+            "type": "string"
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "all_clips": {
+            "type": "boolean",
+            "default": false
+          }
         }
       }
     },
@@ -139,14 +242,37 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "topic": { "type": "string", "minLength": 1 },
-          "duration": { "type": "number", "minimum": 0.5, "maximum": 120, "default": 3 },
-          "limit": { "type": "integer", "minimum": 1, "maximum": 20, "default": 5 },
-          "exclude_asset_id": { "type": "string" },
-          "insert": { "type": "boolean", "default": false },
-          "start_time": { "type": "number", "minimum": 0 }
+          "topic": {
+            "type": "string",
+            "minLength": 1
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 120,
+            "default": 3
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 5
+          },
+          "exclude_asset_id": {
+            "type": "string"
+          },
+          "insert": {
+            "type": "boolean",
+            "default": false
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          }
         },
-        "required": ["topic"]
+        "required": [
+          "topic"
+        ]
       }
     },
     {
@@ -155,8 +281,15 @@
       "readOnly": false,
       "inputSchema": {
         "type": "object",
-        "properties": { "path": { "type": "string", "minLength": 1 } },
-        "required": ["path"]
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ]
       }
     },
     {
@@ -166,15 +299,40 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_id": { "type": "string", "minLength": 1 },
-          "track_id": { "type": "string" },
-          "start_time": { "type": "number", "minimum": 0 },
-          "duration": { "type": "number", "minimum": 0.05 },
-          "offset": { "type": "number", "minimum": 0, "default": 0 },
-          "volume": { "type": "number", "minimum": 0, "maximum": 1 },
-          "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+          "asset_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "track_id": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.05
+          },
+          "offset": {
+            "type": "number",
+            "minimum": 0,
+            "default": 0
+          },
+          "volume": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "opacity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
         },
-        "required": ["asset_id"]
+        "required": [
+          "asset_id"
+        ]
       }
     },
     {
@@ -184,15 +342,47 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "text": { "type": "string", "minLength": 1 },
-          "start_time": { "type": "number", "minimum": 0 },
-          "duration": { "type": "number", "minimum": 0.2, "maximum": 600, "default": 4 },
-          "position": { "type": "string", "enum": ["center", "lower_third", "top"], "default": "center" },
-          "font_size": { "type": "number", "minimum": 8, "maximum": 400, "default": 48 },
-          "color": { "type": "string", "default": "#ffffff" },
-          "background": { "type": "string", "default": "transparent" }
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.2,
+            "maximum": 600,
+            "default": 4
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "center",
+              "lower_third",
+              "top"
+            ],
+            "default": "center"
+          },
+          "font_size": {
+            "type": "number",
+            "minimum": 8,
+            "maximum": 400,
+            "default": 48
+          },
+          "color": {
+            "type": "string",
+            "default": "#ffffff"
+          },
+          "background": {
+            "type": "string",
+            "default": "transparent"
+          }
         },
-        "required": ["text"]
+        "required": [
+          "text"
+        ]
       }
     },
     {
@@ -202,13 +392,38 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "shape": { "type": "string" },
-          "path": { "type": "string" },
-          "color": { "type": "string", "default": "#ffd23f" },
-          "size": { "type": "integer", "minimum": 64, "maximum": 2048, "default": 512 },
-          "scale": { "type": "number", "minimum": 0.05, "maximum": 4, "default": 0.35 },
-          "start_time": { "type": "number", "minimum": 0 },
-          "duration": { "type": "number", "minimum": 0.2, "maximum": 600, "default": 3 }
+          "shape": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "default": "#ffd23f"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 64,
+            "maximum": 2048,
+            "default": 512
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 4,
+            "default": 0.35
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.2,
+            "maximum": 600,
+            "default": 3
+          }
         }
       }
     },
@@ -219,11 +434,21 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "template_id": { "type": "string", "minLength": 1 },
-          "texts": { "type": "object" },
-          "start_time": { "type": "number", "minimum": 0 }
+          "template_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "texts": {
+            "type": "object"
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          }
         },
-        "required": ["template_id"]
+        "required": [
+          "template_id"
+        ]
       }
     },
     {
@@ -233,11 +458,22 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string", "minLength": 1 },
-          "start_time": { "type": "number", "minimum": 0 },
-          "track_id": { "type": "string" }
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "track_id": {
+            "type": "string"
+          }
         },
-        "required": ["clip_id", "start_time"]
+        "required": [
+          "clip_id",
+          "start_time"
+        ]
       }
     },
     {
@@ -247,11 +483,28 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string", "minLength": 1 },
-          "edge": { "type": "string", "enum": ["start", "end"], "default": "end" },
-          "seconds": { "type": "number", "minimum": -600, "maximum": 600 }
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "edge": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end"
+            ],
+            "default": "end"
+          },
+          "seconds": {
+            "type": "number",
+            "minimum": -600,
+            "maximum": 600
+          }
         },
-        "required": ["clip_id", "seconds"]
+        "required": [
+          "clip_id",
+          "seconds"
+        ]
       }
     },
     {
@@ -261,8 +514,13 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string" },
-          "at_time": { "type": "number", "minimum": 0 }
+          "clip_id": {
+            "type": "string"
+          },
+          "at_time": {
+            "type": "number",
+            "minimum": 0
+          }
         }
       }
     },
@@ -272,8 +530,15 @@
       "readOnly": false,
       "inputSchema": {
         "type": "object",
-        "properties": { "clip_id": { "type": "string", "minLength": 1 } },
-        "required": ["clip_id"]
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "clip_id"
+        ]
       }
     },
     {
@@ -282,7 +547,11 @@
       "readOnly": false,
       "inputSchema": {
         "type": "object",
-        "properties": { "clip_id": { "type": "string" } }
+        "properties": {
+          "clip_id": {
+            "type": "string"
+          }
+        }
       }
     },
     {
@@ -292,21 +561,65 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string", "minLength": 1 },
-          "volume": { "type": "number", "minimum": 0, "maximum": 1 },
-          "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
-          "speed": { "type": "number", "minimum": 0.125, "maximum": 8 },
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "volume": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "opacity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "speed": {
+            "type": "number",
+            "minimum": 0.125,
+            "maximum": 8
+          },
           "blend_mode": {
             "type": "string",
-            "enum": ["normal", "multiply", "screen", "overlay", "soft-light", "hard-light", "color-dodge", "color-burn", "difference", "exclusion"]
+            "enum": [
+              "normal",
+              "multiply",
+              "screen",
+              "overlay",
+              "soft-light",
+              "hard-light",
+              "color-dodge",
+              "color-burn",
+              "difference",
+              "exclusion"
+            ]
           },
-          "x": { "type": "number" },
-          "y": { "type": "number" },
-          "scale_x": { "type": "number", "minimum": 0.01, "maximum": 20 },
-          "scale_y": { "type": "number", "minimum": 0.01, "maximum": 20 },
-          "rotation": { "type": "number", "minimum": -3600, "maximum": 3600 }
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "scale_x": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 20
+          },
+          "scale_y": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 20
+          },
+          "rotation": {
+            "type": "number",
+            "minimum": -3600,
+            "maximum": 3600
+          }
         },
-        "required": ["clip_id"]
+        "required": [
+          "clip_id"
+        ]
       }
     },
     {
@@ -316,7 +629,9 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string" },
+          "clip_id": {
+            "type": "string"
+          },
           "action": {
             "type": "string",
             "enum": [
@@ -337,10 +652,16 @@
               "add_effect"
             ]
           },
-          "value": { "type": "number" },
-          "effect_id": { "type": "string" }
+          "value": {
+            "type": "number"
+          },
+          "effect_id": {
+            "type": "string"
+          }
         },
-        "required": ["action"]
+        "required": [
+          "action"
+        ]
       }
     },
     {
@@ -350,13 +671,34 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string" },
-          "property": { "type": "string", "minLength": 1 },
-          "time": { "type": "number", "minimum": 0 },
-          "value": { "type": "number" },
-          "interpolation": { "type": "string", "enum": ["linear", "hold"], "default": "linear" }
+          "clip_id": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string",
+            "minLength": 1
+          },
+          "time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "value": {
+            "type": "number"
+          },
+          "interpolation": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "hold"
+            ],
+            "default": "linear"
+          }
         },
-        "required": ["property", "time", "value"]
+        "required": [
+          "property",
+          "time",
+          "value"
+        ]
       }
     },
     {
@@ -366,11 +708,24 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "clip_id": { "type": "string", "minLength": 1 },
-          "property": { "type": "string", "minLength": 1 },
-          "time": { "type": "number", "minimum": 0 }
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "property": {
+            "type": "string",
+            "minLength": 1
+          },
+          "time": {
+            "type": "number",
+            "minimum": 0
+          }
         },
-        "required": ["clip_id", "property", "time"]
+        "required": [
+          "clip_id",
+          "property",
+          "time"
+        ]
       }
     },
     {
@@ -380,19 +735,49 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "from_clip_id": { "type": "string" },
-          "to_clip_id": { "type": "string" },
-          "at_playhead": { "type": "boolean", "default": false },
+          "from_clip_id": {
+            "type": "string"
+          },
+          "to_clip_id": {
+            "type": "string"
+          },
+          "at_playhead": {
+            "type": "boolean",
+            "default": false
+          },
           "type": {
             "type": "string",
             "enum": [
-              "dissolve", "fade_to_black", "fade_from_black", "wipe_right", "wipe_left", "wipe_up", "wipe_down",
-              "slide_left", "slide_right", "slide_up", "slide_down", "zoom_in", "zoom_out", "blur", "pixelate",
-              "circle_open", "circle_close", "diag_tl", "diag_tr", "diag_bl", "diag_br"
+              "dissolve",
+              "fade_to_black",
+              "fade_from_black",
+              "wipe_right",
+              "wipe_left",
+              "wipe_up",
+              "wipe_down",
+              "slide_left",
+              "slide_right",
+              "slide_up",
+              "slide_down",
+              "zoom_in",
+              "zoom_out",
+              "blur",
+              "pixelate",
+              "circle_open",
+              "circle_close",
+              "diag_tl",
+              "diag_tr",
+              "diag_bl",
+              "diag_br"
             ],
             "default": "dissolve"
           },
-          "duration": { "type": "number", "minimum": 0.1, "maximum": 10, "default": 0.5 }
+          "duration": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10,
+            "default": 0.5
+          }
         }
       }
     },
@@ -403,14 +788,31 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "track_id": { "type": "string", "minLength": 1 },
-          "locked": { "type": "boolean" },
-          "muted": { "type": "boolean" },
-          "solo": { "type": "boolean" },
-          "visible": { "type": "boolean" },
-          "volume": { "type": "number", "minimum": 0, "maximum": 1 }
+          "track_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "solo": {
+            "type": "boolean"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "volume": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
         },
-        "required": ["track_id"]
+        "required": [
+          "track_id"
+        ]
       }
     },
     {
@@ -419,8 +821,15 @@
       "readOnly": false,
       "inputSchema": {
         "type": "object",
-        "properties": { "time": { "type": "number", "minimum": 0 } },
-        "required": ["time"]
+        "properties": {
+          "time": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "time"
+        ]
       }
     },
     {
@@ -430,10 +839,25 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": { "type": "string", "minLength": 1 },
-          "width": { "type": "integer", "minimum": 16, "maximum": 16384 },
-          "height": { "type": "integer", "minimum": 16, "maximum": 16384 },
-          "fps": { "type": "number", "minimum": 1, "maximum": 240 }
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 16384
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 16384
+          },
+          "fps": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 240
+          }
         }
       }
     },
@@ -443,7 +867,11 @@
       "readOnly": false,
       "inputSchema": {
         "type": "object",
-        "properties": { "path": { "type": "string" } }
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
       }
     },
     {
@@ -453,24 +881,44 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "output_path": { "type": "string", "minLength": 1 },
-          "codec": { "type": "string", "enum": ["h264", "hevc", "prores"] },
-          "bitrate": { "type": "string" }
+          "output_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "codec": {
+            "type": "string",
+            "enum": [
+              "h264",
+              "hevc",
+              "prores"
+            ]
+          },
+          "bitrate": {
+            "type": "string"
+          }
         },
-        "required": ["output_path"]
+        "required": [
+          "output_path"
+        ]
       }
     },
     {
       "name": "undo",
       "description": "Undo the last timeline edit and restore the previous state.",
       "readOnly": false,
-      "inputSchema": { "type": "object", "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "redo",
       "description": "Redo the most recently undone edit.",
       "readOnly": false,
-      "inputSchema": { "type": "object", "properties": {} }
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "generate_video_with_fal",
@@ -479,17 +927,46 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "prompt": { "type": "string", "minLength": 1 },
-          "mode": { "type": "string", "enum": ["text_to_video", "image_to_video"], "default": "text_to_video" },
-          "image_asset_id": { "type": "string" },
-          "image_path": { "type": "string" },
-          "duration": { "type": "number", "minimum": 1, "maximum": 30 },
-          "aspect_ratio": { "type": "string" },
-          "model": { "type": "string" },
-          "enhance_prompt": { "type": "boolean" },
-          "add_to_timeline": { "type": "boolean", "default": false }
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "text_to_video",
+              "image_to_video"
+            ],
+            "default": "text_to_video"
+          },
+          "image_asset_id": {
+            "type": "string"
+          },
+          "image_path": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "enhance_prompt": {
+            "type": "boolean"
+          },
+          "add_to_timeline": {
+            "type": "boolean",
+            "default": false
+          }
         },
-        "required": ["prompt"]
+        "required": [
+          "prompt"
+        ]
       }
     },
     {
@@ -499,12 +976,69 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "prompt": { "type": "string", "minLength": 1 },
-          "aspect_ratio": { "type": "string" },
-          "model": { "type": "string" },
-          "enhance_prompt": { "type": "boolean" }
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "enhance_prompt": {
+            "type": "boolean"
+          }
         },
-        "required": ["prompt"]
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "generate_voiceover",
+      "description": "Generate a voiceover from text with an ElevenLabs voice. Address the voice by its common name (for example \"Kevin\" or \"Rachel\") or its voice id; the audio is imported into the media bin and placed on an audio track.",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "voice": {
+            "type": "string"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "stability": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "similarity_boost": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "style": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "add_to_timeline": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "text"
+        ]
       }
     }
   ]

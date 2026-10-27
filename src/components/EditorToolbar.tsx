@@ -170,7 +170,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   const handleGenerateVideoFromImage = async () => {
     if (!selectedAsset?.path || selectedAsset.type !== "image") return;
     if (!falEnabled) {
-      alert("Enable fal.ai generation in AI Director Settings first.");
+      alert("Enable fal.ai generation in Settings first.");
       return;
     }
     const prompt = window.prompt(

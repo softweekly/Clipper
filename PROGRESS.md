@@ -28,6 +28,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Consolidated Editor Toolbar** above the timeline — timeline actions (split, delete, undo/redo, group/ungroup) plus relocated per-asset AI actions (background removal, captions, proxy, generate video from image, remove background, image-to-video)
 - [x] **Dual-viewer mode** — independent source and timeline previews, each with their own transport controls and a single/dual layout toggle
 - [x] **Mixer toggle in the top header** for quick access to the audio mixer
+- [x] **Voiceover tab**: ElevenLabs narration from a script, with a searchable voice picker that accepts common names ("Kevin") instead of voice ids
+- [x] **AI Director chat controls**: a **New** button for a fresh conversation and a **microphone** button for dictation (Whisper locally, ElevenLabs Scribe as fallback)
 - [x] **Library panels** for Effects, Transitions, Titles, Audio, Filters, Stickers, and Templates (previously placeholder tabs)
 - [x] **Draggable playhead** — click or drag the ruler and track background to scrub smoothly through time
 
@@ -124,11 +126,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Schema-driven argument validation** in both languages: required fields, types, enums, numeric bounds, integer checks, and defaults, with errors that name the offending argument
 - [x] **Structured MCP results**: `content` + `structuredContent`, with `isError: true` for tool failures and JSON-RPC errors only for protocol problems
 - [x] **Per-tool timeouts** (2 min default, 20 min for analysis/generation, 1 h for exports) instead of a flat 30 s limit that aborted long renders
-- [x] **37-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
+- [x] **39-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
   - Read/state: `get_project_state`, `get_timeline_summary`, `list_assets`, `get_media_metadata`, `get_environment_status`, `list_templates`, `list_stickers`
   - Analysis: `search_transcripts`, `generate_captions`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`
   - Editing: `add_asset`, `add_clip`, `add_text_clip`, `add_sticker`, `apply_template`, `move_clip`, `trim_clip`, `split_clip`, `duplicate_clip`, `remove_clip`, `set_clip_properties`, `adjust_selected_clip`, `add_keyframe`, `remove_keyframe`, `add_transition`, `set_track_state`, `set_playhead`, `set_project_settings`, `save_project`, `export_timeline`, `undo`, `redo`
-  - Generation: `generate_video_with_fal`, `generate_image_with_fal`
+  - Generation: `generate_video_with_fal`, `generate_image_with_fal`, `generate_voiceover` (ElevenLabs, voice by name), `list_voices`
 - [x] **One tool executor** shared by the AI Director chat and the MCP bridge (`src/services/toolRegistry.ts`), replacing two divergent switch statements
 - [x] **Scene-change detection** (`ffmpeg scdet`) and **colour analysis** (frame luma/contrast/saturation with correction suggestions)
 - [x] The AI Director system prompt is generated from the same manifest, so the chat advertises exactly what MCP clients see
@@ -136,6 +138,15 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **OpenAI-compatible provider routing fix**: any provider other than Ollama is sent through the OpenAI-compatible client
 - [x] **AI settings persist in localStorage** and sync to the Tauri backend on every change
 - [x] **Settings save no longer hangs** if backend storage commands are missing — falls back to localStorage
+
+### Voiceovers & Dictation
+
+- [x] **ElevenLabs integration** (`src-tauri/src/elevenlabs_client.rs`): API key in the OS credential manager, account voice list (cached 5 minutes), text-to-speech with model + stability/similarity/style settings
+- [x] **Voices addressed by common name** — `"Kevin"` resolves to `"Kevin - Warm, Friendly"`; resolver handles exact ids, exact names, descriptor suffixes, prefixes, and partial matches, and lists available names when nothing matches
+- [x] **Voiceover studio panel** with script editor, voice picker (datalist of account voices), model selector, and one-click placement on the audio track
+- [x] **Voiceover settings** in the Settings dialog (enable, API key, default voice, model, sliders)
+- [x] **AI Director dictation** — record with the mic button; transcribes via local Whisper or ElevenLabs Scribe, then sends the prompt automatically
+- [x] **New chat** button clears the conversation (and stops any in-flight dictation)
 
 ### Proxy & Performance
 
@@ -244,6 +255,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🐛 Fixed in this pass
 
+### Voiceovers and chat
+
+- **The chat could crash on a non-string model reply.** `parseDirectorResponse` assumed a JSON string; a provider (or a test double) returning an object made React render the object and blank the panel. The parser now accepts a string **or** a decoded object and always exposes a string `raw` for display.
+- **App title** is now simply **Clipper** (window title and `index.html`), and the settings dialog is titled **Settings** since it covers AI, fal.ai, and voiceovers.
+
 ### Undo/redo and dead controls
 
 - **Undo/redo appeared broken because history was per-mouse-move.** A 30-step clip drag created 30 undo entries, so one Undo click moved the clip by a few pixels and earlier edits were pushed out of the 50-entry history. History is now gesture-based: `pushHistory` takes a key, collapses consecutive updates of the same gesture within 600 ms, and timeline drags open an explicit `beginHistoryTransaction` / `endHistoryTransaction` span. One drag = one undo step, and no-op edits (a click that does not move a clip, a slider that lands on the same value) no longer touch history at all.
@@ -278,11 +294,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 136 tests passing |
-| `npx playwright test --project=mock` | ✅ 38 tests passing |
+| `npm test` | ✅ 143 tests passing |
+| `npx playwright test --project=mock` | ✅ 44 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 47 tests passing |
+| `cargo test --all-targets` | ✅ 56 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---
@@ -323,6 +339,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Shortcut hook | `src/hooks/useGlobalHotkeys.ts` |
 | Shortcut dialog | `src/components/HotkeysDialog.tsx` |
 | Menu bar | `src/components/MenuBar.tsx` |
+| Voiceover studio | `src/components/VoiceoverPanel.tsx` |
+| ElevenLabs client (Rust) | `src-tauri/src/elevenlabs_client.rs` |
 | Shared timeline commands | `src/lib/timelineActions.ts` |
 | Audio mixer | `src/components/AudioMixer.tsx` |
 | Audio waveforms | `src/components/AudioWaveform.tsx`, `src/services/waveforms.ts` |

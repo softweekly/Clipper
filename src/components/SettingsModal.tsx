@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import { api } from "../services/api";
+import { api, type ElevenLabsVoice } from "../services/api";
 import { Search, Check, ChevronDown } from "lucide-react";
 
 export interface AiProviderConfig {
@@ -21,6 +21,13 @@ export interface AiSettings {
   falImageToVideoModel: string;
   falEnhancePrompt: boolean;
   falDefaultDuration: number;
+  elevenLabsEnabled: boolean;
+  /** Default voice, addressed by common name (e.g. "Kevin"). */
+  elevenLabsVoice: string;
+  elevenLabsModel: string;
+  elevenLabsStability: number;
+  elevenLabsSimilarity: number;
+  elevenLabsStyle: number;
 }
 
 interface SettingsModalProps {
@@ -151,8 +158,22 @@ const FAL_IMAGE_TO_VIDEO_MODELS = [
   { id: "fal-ai/mochi-1", name: "Mochi 1" },
 ];
 
-const Toggle: React.FC<{ checked: boolean; onChange: () => void }> = ({ checked, onChange }) => (
+const ELEVENLABS_MODELS = [
+  { id: "eleven_multilingual_v2", name: "Multilingual v2 (best quality)" },
+  { id: "eleven_turbo_v2_5", name: "Turbo v2.5 (fast, low latency)" },
+  { id: "eleven_flash_v2_5", name: "Flash v2.5 (fastest)" },
+  { id: "eleven_monolingual_v1", name: "Monolingual v1 (English legacy)" },
+];
+
+const Toggle: React.FC<{ checked: boolean; onChange: () => void; testId?: string }> = ({
+  checked,
+  onChange,
+  testId,
+}) => (
   <button
+    type="button"
+    data-testid={testId}
+    aria-pressed={checked}
     onClick={onChange}
     className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
       checked ? "bg-blue-600" : "bg-gray-700"
@@ -569,6 +590,187 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
   );
 };
 
+interface VoiceoverSettingsSectionProps {
+  enabled: boolean;
+  setEnabled: (value: boolean) => void;
+  voice: string;
+  setVoice: (value: string) => void;
+  modelId: string;
+  setModelId: (value: string) => void;
+  stability: number;
+  setStability: (value: number) => void;
+  similarity: number;
+  setSimilarity: (value: number) => void;
+  style: number;
+  setStyle: (value: number) => void;
+  keyValue: string;
+  setKeyValue: (value: string) => void;
+  keyStored: boolean;
+  onRemoveKey: () => void;
+  voices: ElevenLabsVoice[];
+  loadingVoices: boolean;
+  onLoadVoices: () => void;
+  error: string | null;
+}
+
+const PercentSlider: React.FC<{
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  hint?: string;
+}> = ({ label, value, onChange, hint }) => (
+  <div>
+    <div className="flex items-center justify-between mb-1">
+      <label className="text-xs text-gray-400 uppercase font-semibold">{label}</label>
+      <span className="text-[10px] font-mono text-gray-500">{Math.round(value * 100)}%</span>
+    </div>
+    <input
+      type="range"
+      min={0}
+      max={1}
+      step={0.05}
+      value={value}
+      onChange={(event) => onChange(Number(event.target.value))}
+      className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
+    />
+    {hint && <p className="text-[10px] text-gray-500 mt-0.5">{hint}</p>}
+  </div>
+);
+
+const VoiceoverSettingsSection: React.FC<VoiceoverSettingsSectionProps> = ({
+  enabled,
+  setEnabled,
+  voice,
+  setVoice,
+  modelId,
+  setModelId,
+  stability,
+  setStability,
+  similarity,
+  setSimilarity,
+  style,
+  setStyle,
+  keyValue,
+  setKeyValue,
+  keyStored,
+  onRemoveKey,
+  voices,
+  loadingVoices,
+  onLoadVoices,
+  error,
+}) => {
+  return (
+    <div className="border-t border-gray-800 pt-4" data-testid="voiceover-settings">
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <span className="text-sm font-semibold text-white">Voiceovers (ElevenLabs)</span>
+          <p className="text-[10px] text-gray-500">
+            Generate narration with any voice on your account — refer to it by name, e.g. “Kevin”.
+          </p>
+        </div>
+        <Toggle checked={enabled} onChange={() => setEnabled(!enabled)} testId="elevenlabs-toggle" />
+      </div>
+
+      {enabled && (
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">
+              ElevenLabs API Key
+            </label>
+            {keyStored ? (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-green-400">API key stored securely</span>
+                <button
+                  onClick={onRemoveKey}
+                  className="text-xs text-red-400 hover:text-red-300 underline"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <input
+                data-testid="elevenlabs-key-input"
+                type="password"
+                value={keyValue}
+                onChange={(event) => setKeyValue(event.target.value)}
+                placeholder="Paste your ElevenLabs API key"
+                className="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+              />
+            )}
+            <p className="text-[10px] text-gray-500 mt-1">
+              Created at elevenlabs.io → Profile → API keys. Stored in your OS credential manager.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">
+              Default voice
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                data-testid="elevenlabs-voice-input"
+                type="text"
+                list="clipper-elevenlabs-voices"
+                value={voice}
+                onChange={(event) => setVoice(event.target.value)}
+                placeholder="Kevin"
+                className="flex-1 bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+              />
+              <button
+                onClick={onLoadVoices}
+                disabled={loadingVoices}
+                className="text-xs bg-gray-800 hover:bg-gray-700 disabled:opacity-50 rounded px-2 py-2 whitespace-nowrap transition"
+              >
+                {loadingVoices ? "Loading…" : "Load voices"}
+              </button>
+            </div>
+            <datalist id="clipper-elevenlabs-voices">
+              {voices.map((entry) => (
+                <option key={entry.voiceId} value={entry.name} />
+              ))}
+            </datalist>
+            <p className="text-[10px] text-gray-500 mt-1">
+              Use the voice’s common name — “Kevin” matches “Kevin - Warm, Friendly”. A voice id
+              also works.
+            </p>
+            {error && (
+              <p role="alert" className="text-[10px] text-red-400 mt-1">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <ModelSelect
+            label="Voice model"
+            value={modelId}
+            options={ELEVENLABS_MODELS}
+            onChange={setModelId}
+          />
+
+          <PercentSlider
+            label="Stability"
+            value={stability}
+            onChange={setStability}
+            hint="Lower is more expressive, higher is more consistent."
+          />
+          <PercentSlider
+            label="Similarity"
+            value={similarity}
+            onChange={setSimilarity}
+            hint="How closely to match the original voice."
+          />
+          <PercentSlider
+            label="Style exaggeration"
+            value={style}
+            onChange={setStyle}
+            hint="Adds emphasis, at the cost of latency."
+          />
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, settings, onSave }) => {
   const [providerId, setProviderId] = useState(settings.provider ?? "ollama");
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl ?? "http://localhost:11434");
@@ -583,6 +785,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   const [falDefaultDuration, setFalDefaultDuration] = useState(settings.falDefaultDuration ?? 5);
   const [falKey, setFalKey] = useState("");
   const [falKeyStored, setFalKeyStored] = useState(false);
+  const [elEnabled, setElEnabled] = useState(settings.elevenLabsEnabled ?? false);
+  const [elVoice, setElVoice] = useState(settings.elevenLabsVoice ?? "Rachel");
+  const [elModelId, setElModelId] = useState(
+    settings.elevenLabsModel ?? "eleven_multilingual_v2",
+  );
+  const [elStability, setElStability] = useState(settings.elevenLabsStability ?? 0.5);
+  const [elSimilarity, setElSimilarity] = useState(settings.elevenLabsSimilarity ?? 0.75);
+  const [elStyle, setElStyle] = useState(settings.elevenLabsStyle ?? 0);
+  const [elKey, setElKey] = useState("");
+  const [elKeyStored, setElKeyStored] = useState(false);
+  const [elVoices, setElVoices] = useState<ElevenLabsVoice[]>([]);
+  const [elVoicesLoading, setElVoicesLoading] = useState(false);
+  const [elError, setElError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -600,7 +815,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setFalEnhancePrompt(settings.falEnhancePrompt ?? true);
     setFalDefaultDuration(settings.falDefaultDuration ?? 5);
     setFalKey("");
+    setElEnabled(settings.elevenLabsEnabled ?? false);
+    setElVoice(settings.elevenLabsVoice ?? "Rachel");
+    setElModelId(settings.elevenLabsModel ?? "eleven_multilingual_v2");
+    setElStability(settings.elevenLabsStability ?? 0.5);
+    setElSimilarity(settings.elevenLabsSimilarity ?? 0.75);
+    setElStyle(settings.elevenLabsStyle ?? 0);
+    setElKey("");
+    setElVoices([]);
+    setElError(null);
     void api.getFalApiKey().then((key) => setFalKeyStored(!!key)).catch(() => setFalKeyStored(false));
+    void api
+      .getElevenLabsApiKey()
+      .then((key) => setElKeyStored(!!key))
+      .catch(() => setElKeyStored(false));
     void api.getAiProviderApiKey().then((key) => setApiKeyStored(!!key)).catch(() => setApiKeyStored(false));
   }, [isOpen, settings]);
 
@@ -614,6 +842,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       }
       if (falKey.trim()) {
         await api.storeFalApiKey(falKey.trim());
+      }
+      if (elKey.trim()) {
+        await api.storeElevenLabsApiKey(elKey.trim());
       }
       await api.setAiProviderConfig({
         provider: providerId,
@@ -638,6 +869,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       falImageToVideoModel,
       falEnhancePrompt,
       falDefaultDuration,
+      elevenLabsEnabled: elEnabled,
+      elevenLabsVoice: elVoice.trim() || "Rachel",
+      elevenLabsModel: elModelId,
+      elevenLabsStability: elStability,
+      elevenLabsSimilarity: elSimilarity,
+      elevenLabsStyle: elStyle,
     };
     try {
       localStorage.setItem("clipper-ai-settings", JSON.stringify(next));
@@ -658,13 +895,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setFalKeyStored(false);
   };
 
+  const handleRemoveElevenLabsKey = async () => {
+    await api.deleteElevenLabsApiKey();
+    setElKeyStored(false);
+    setElVoices([]);
+  };
+
+  const handleLoadVoices = async () => {
+    setElVoicesLoading(true);
+    setElError(null);
+    try {
+      // Persist a freshly typed key first: the voice list needs it.
+      if (elKey.trim()) {
+        await api.storeElevenLabsApiKey(elKey.trim());
+        setElKeyStored(true);
+        setElKey("");
+      }
+      const voices = await api.listElevenLabsVoices(true);
+      setElVoices(voices);
+      if (voices.length === 0) {
+        setElError("No voices were returned for this account.");
+      }
+    } catch (error) {
+      setElError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setElVoicesLoading(false);
+    }
+  };
+
   return (
     <div
       data-hotkeys-disabled
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
     >
       <div data-testid="settings-modal" className="bg-gray-900 border border-gray-800 p-6 rounded-xl w-[32rem] max-w-[92vw] shadow-2xl">
-        <h2 className="text-xl font-bold mb-4">AI Director Settings</h2>
+        <h2 className="text-xl font-bold mb-1">Settings</h2>
+        <p className="text-xs text-gray-500 mb-4">AI Director, fal.ai generation, and ElevenLabs voiceovers.</p>
 
         <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
           <ProviderSection
@@ -697,6 +963,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             setKeyValue={setFalKey}
             keyStored={falKeyStored}
             onRemoveKey={handleRemoveFalKey}
+          />
+
+          <VoiceoverSettingsSection
+            enabled={elEnabled}
+            setEnabled={setElEnabled}
+            voice={elVoice}
+            setVoice={setElVoice}
+            modelId={elModelId}
+            setModelId={setElModelId}
+            stability={elStability}
+            setStability={setElStability}
+            similarity={elSimilarity}
+            setSimilarity={setElSimilarity}
+            style={elStyle}
+            setStyle={setElStyle}
+            keyValue={elKey}
+            setKeyValue={setElKey}
+            keyStored={elKeyStored}
+            onRemoveKey={handleRemoveElevenLabsKey}
+            voices={elVoices}
+            loadingVoices={elVoicesLoading}
+            onLoadVoices={handleLoadVoices}
+            error={elError}
           />
         </div>
 

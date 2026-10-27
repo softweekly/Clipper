@@ -29,6 +29,53 @@ npm run tauri dev
 
 ---
 
+## 🎙️ Voiceovers (ElevenLabs)
+
+Turn your script into narration with any voice on your ElevenLabs account, then
+drop it straight onto the timeline. You refer to voices **by name — “Kevin”,
+“Rachel” — not by voice id**.
+
+### One-time setup
+
+1. Create an API key at [elevenlabs.io](https://elevenlabs.io) → your profile → **API keys**.
+2. In Clipper open **Settings → Voiceovers (ElevenLabs)** and switch it on.
+3. Paste the key (it is stored in your operating system's credential manager).
+4. Set the **default voice** by typing a name such as `Kevin`, or press **Load voices**
+   to fetch the names on your account into the suggestion list.
+5. Pick a model — **Multilingual v2** for quality, **Turbo/Flash v2.5** for speed —
+   and adjust stability, similarity, and style if you want.
+
+### Generating a voiceover
+
+1. Open the **Voiceover** tab in the top bar.
+2. Type or paste your script.
+3. Enter the voice name (for example `Kevin`). Matching is case-insensitive and
+   ignores the description suffix, so `Kevin` finds `Kevin - Warm, Friendly`.
+   A voice id also works.
+4. Keep **Add to timeline** checked to drop the narration on the audio track at
+   the playhead, then press **Generate voiceover**.
+
+The generated MP3 is imported into the media bin (so you can reuse it) and added
+as an audio clip. You can also ask the AI Director, for example:
+
+- *“Generate a voiceover with Kevin: welcome back to the channel.”*
+- *“Narrate this script with Rachel and put it at 12 seconds.”*
+
+> ElevenLabs is a paid API — each generation consumes credits from your account.
+
+### Talking to the AI Director (dictation)
+
+The microphone button in the AI Director chat records a short note, transcribes
+it, and sends it as your prompt:
+
+- **Speech-to-text** uses your local **Whisper** install when available; otherwise
+  it falls back to ElevenLabs Scribe if an API key is configured.
+- Click the mic to start, click it again to stop — transcription runs
+  automatically and the message is sent when it finishes.
+- Recordings are capped at two minutes and deleted after transcription.
+
+The **New** button at the top of the chat starts a fresh conversation.
+
 ## 🗂️ Menus
 
 The top bar has real menus, each showing the shortcut for the action:
@@ -36,7 +83,7 @@ The top bar has real menus, each showing the shortcut for the action:
 - **File** — New Project, Open Project…, Save Project, Export Video…, Render Queue.
 - **Edit** — Undo, Redo, Split at Playhead, Delete Clip (disabled when they would do nothing).
 - **View** — Show/hide the AI Director and audio mixer, toggle snapping, switch single/dual viewer.
-- **Tools** — AI Director Settings…, Keyboard Shortcuts…, Record Screen.
+- **Tools** — Settings…, Keyboard Shortcuts…, Voiceover Studio, Record Screen.
 - **Help** — Keyboard Shortcuts…, About Clipper.
 
 ### Undo behaves like a video editor
@@ -142,7 +189,7 @@ The **AI Director** is a chat panel that can edit your timeline, generate media,
 
 ### 2. Provider Configuration
 
-1. Open **Settings** → **AI Director Settings**.
+1. Open **Settings**.
 2. Select the provider:
    - **Ollama (local)**: enter your Ollama server URL and model name (e.g. `llama3.2`).
    - **OpenAI-compatible**: enter the base URL (e.g. `https://api.openai.com/v1` or `https://openrouter.ai/api/v1`), paste your API key, and enter the model name (e.g. `gpt-4o-mini`, `openai/gpt-4o-mini`, or any custom ID).
@@ -214,7 +261,7 @@ The Director receives your current project state (assets, clips, selected clip, 
 To generate video clips or images directly inside the AI Director:
 
 1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key.
-2. Open **Settings** → **AI Director Settings**.
+2. Open **Settings**.
 3. Enable **fal.ai Generation**, paste your API key, and pick preferred default models for each service:
    - **Default Video Model** — used for text-to-video.
    - **Default Image Model** — used for text-to-image.

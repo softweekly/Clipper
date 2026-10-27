@@ -19,6 +19,7 @@ the prompt are required; all others are optional and have defaults.
 - `get_timeline_summary()`: readable per-track clip lines with ids, names, and time ranges.
 - `list_assets(type?, name_contains?)`: media bin ids, durations, proxy/transcript availability.
 - `list_templates()`, `list_stickers()`: available template ids and sticker shapes.
+- `list_voices()`: ElevenLabs voices on the account, with the common name to use.
 - `get_environment_status()`: FFmpeg, Whisper, Ollama, fal.ai, and encoder availability.
 - `get_media_metadata(path*)`: ffprobe metadata for any file.
 
@@ -46,6 +47,7 @@ the prompt are required; all others are optional and have defaults.
 - `adjust_selected_clip(clip_id?, action*, value?, effect_id?)` for "this clip" / "here" requests.
 - `undo()`, `redo()`, `save_project(path?)`, `export_timeline(output_path*, codec?, bitrate?)`.
 - `generate_video_with_fal(...)`, `generate_image_with_fal(...)` (require fal.ai to be enabled; these cost money).
+- `generate_voiceover(text*, voice?, model_id?, stability?, similarity_boost?, style?, start_time?, add_to_timeline?)`: ElevenLabs narration. Address the voice by common name — "Kevin", "Rachel" — not by id; the audio lands on the audio track.
 
 #### Behaviour notes
 
@@ -99,6 +101,6 @@ You must maintain a **Project Manifest** in your memory for every session:
 3. **Drafting**: Place primary clips on `v1` → `add_clip`.
 4. **Layering**: Add B-roll on `v2` and music on `a1`.
 5. **Fine-tuning**: Use `adjust_selected_clip` and `add_keyframe` for per-clip edits.
-6. **AI Enhancement**: Generate captions or media with `generate_captions`, `generate_video_with_fal`, or `generate_image_with_fal`.
+6. **AI Enhancement**: Generate captions or media with `generate_captions`, `generate_video_with_fal`, `generate_image_with_fal`, or narration with `generate_voiceover`.
 7. **Review & Refine**: Adjust durations and timing.
 8. **Finalize**: Save and render the output → `save_project` / `export_timeline`.

@@ -345,6 +345,75 @@ const listStickers: ToolHandler = async () => {
   };
 };
 
+const listVoices: ToolHandler = async (args) => {
+  const voices = await api.listElevenLabsVoices(bool(args, "refresh") ?? false);
+  const list = Array.isArray(voices) ? voices : [];
+  return {
+    count: list.length,
+    voices: list.map((voice) => ({
+      id: voice.voiceId,
+      name: voice.name,
+      category: voice.category ?? "",
+      // What the user would type to pick this voice.
+      call_name: voice.name.split(" - ")[0],
+    })),
+    ...(list.length === 0
+      ? { hint: "Add an ElevenLabs API key in Settings → Voiceover to enable voiceovers." }
+      : {}),
+  };
+};
+
+const generateVoiceover: ToolHandler = async (args) => {
+  const text = str(args, "text");
+  if (!text) fail("missing 'text'");
+
+  const result = await api.generateVoiceover({
+    text,
+    voice: str(args, "voice"),
+    modelId: str(args, "model_id"),
+    stability: num(args, "stability"),
+    similarityBoost: num(args, "similarity_boost"),
+    style: num(args, "style"),
+  });
+
+  const asset = await importMediaPath(result.path);
+  store().addAsset(asset);
+
+  let clip: ToolArgumentValue = null;
+  if (bool(args, "add_to_timeline") ?? true) {
+    const trackId = defaultTrackId(asset);
+    const startTime = num(args, "start_time") ?? store().playheadPosition;
+    const duration = asset.duration > 0 ? asset.duration : 3;
+    store().addClipToTrack(trackId, {
+      assetId: asset.id,
+      startTime,
+      duration,
+      offset: 0,
+      layer: 0,
+      effects: [],
+      opacity: 1,
+      volume: 1,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+    clip = {
+      track_id: trackId,
+      start_time: round(startTime),
+      duration: round(duration),
+    };
+  }
+
+  return {
+    path: result.path,
+    asset_id: asset.id,
+    voice_name: result.voiceName,
+    voice_id: result.voiceId,
+    model_id: result.modelId,
+    clip,
+  };
+};
+
 const searchTranscripts: ToolHandler = (args) => {
   const query = str(args, "query");
   if (!query) fail("missing 'query'");
@@ -991,7 +1060,6 @@ const adjustSelectedClip: ToolHandler = (args, context) => {
   const action = str(args, "action");
   if (!action) fail("missing 'action'");
   const value = num(args, "value");
-  const speed = clip.speed ?? 1;
 
   switch (action) {
     case "shorten_start":
@@ -1056,9 +1124,9 @@ const adjustSelectedClip: ToolHandler = (args, context) => {
         `unsupported action '${action}'. Use one of: shorten_start, shorten_end, lengthen_start, lengthen_end, set_volume, set_opacity, set_scale, set_rotation, set_x, set_y, set_speed, add_zoom, fade_volume_in, fade_volume_out, add_effect`,
       );
   }
-  // Unreachable: `fail` always throws, and every branch returns.
-  return { clip_id: clip.id, speed };
 };
+
+
 
 const addKeyframe: ToolHandler = (args, context) => {
   const clipId = str(args, "clip_id") ?? context.selectedClipId ?? undefined;
@@ -1249,7 +1317,7 @@ async function confirmPaidAction(context: ToolContext, message: string): Promise
 
 const generateVideoWithFal: ToolHandler = async (args, context) => {
   const fal = context.fal;
-  if (!fal?.enabled) fail("fal.ai generation is disabled. Enable it in Settings → AI Director Settings.");
+  if (!fal?.enabled) fail("fal.ai generation is disabled. Enable it in Settings.");
   const prompt = str(args, "prompt");
   if (!prompt) fail("missing 'prompt'");
 
@@ -1312,7 +1380,7 @@ const generateVideoWithFal: ToolHandler = async (args, context) => {
 
 const generateImageWithFal: ToolHandler = async (args, context) => {
   const fal = context.fal;
-  if (!fal?.enabled) fail("fal.ai generation is disabled. Enable it in Settings → AI Director Settings.");
+  if (!fal?.enabled) fail("fal.ai generation is disabled. Enable it in Settings.");
   const prompt = str(args, "prompt");
   if (!prompt) fail("missing 'prompt'");
 
@@ -1342,6 +1410,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_environment_status: getEnvironmentStatus,
   list_templates: listTemplates,
   list_stickers: listStickers,
+  list_voices: listVoices,
   search_transcripts: searchTranscripts,
   generate_captions: generateCaptions,
   suggest_cuts: suggestCuts,
@@ -1372,6 +1441,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   redo,
   generate_video_with_fal: generateVideoWithFal,
   generate_image_with_fal: generateImageWithFal,
+  generate_voiceover: generateVoiceover,
 };
 
 /**

@@ -1,6 +1,7 @@
 pub mod ai_engine;
 pub mod analysis_engine;
 pub mod ai_provider;
+pub mod elevenlabs_client;
 pub mod fal_client;
 pub mod mcp_bridge;
 pub mod mcp_commands;

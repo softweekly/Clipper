@@ -40,6 +40,18 @@ jest.mock("@tauri-apps/api/core", () => ({
         return [
           { id: "a", name: "Star", path: "C:/stickers/star.png", kind: "builtin", shape: "star" },
         ];
+      case "list_elevenlabs_voices":
+        return [
+          { voiceId: "v-kevin", name: "Kevin - Warm, Friendly", category: "premade" },
+          { voiceId: "v-rachel", name: "Rachel", category: "premade" },
+        ];
+      case "generate_voiceover":
+        return {
+          path: "C:/voice/voiceover.mp3",
+          voiceId: "v-kevin",
+          voiceName: "Kevin - Warm, Friendly",
+          modelId: "eleven_multilingual_v2",
+        };
       case "generate_sticker":
         return "C:/stickers/star.png";
       default:
@@ -533,4 +545,62 @@ describe("tool registry", () => {
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.error).toContain("cancelled");
   });
+describe("voiceover tools", () => {
+  beforeEach(() => {
+    seed();
+  });
+
+  it("lists voices with the name a user would call them by", async () => {
+    const outcome = await executeTool("list_voices", {});
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.count).toBe(2);
+    const voices = result.voices as Record<string, unknown>[];
+    expect(voices[0].call_name).toBe("Kevin");
+    expect(voices[1].name).toBe("Rachel");
+  });
+
+  it("generates a voiceover by name and places it on the audio track", async () => {
+    const outcome = await executeTool("generate_voiceover", {
+      text: "Welcome back to the channel.",
+      voice: "Kevin",
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.voice_name).toContain("Kevin - Warm");
+    expect(result.model_id).toBe("eleven_multilingual_v2");
+    expect((result.clip as Record<string, unknown>).track_id).toBe("a1");
+
+    const audio = useProjectStore
+      .getState()
+      .mediaBin.find((asset) => asset.id === result.asset_id);
+    expect(audio?.type).toBe("audio");
+
+    const audioTrack = useProjectStore.getState().timeline.tracks.find((track) => track.id === "a1");
+    expect(audioTrack?.clips).toHaveLength(1);
+  });
+
+  it("can generate a voiceover without touching the timeline", async () => {
+    const outcome = await executeTool("generate_voiceover", {
+      text: "Just the file, please.",
+      add_to_timeline: false,
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect((outcome.result as Record<string, unknown>).clip).toBeNull();
+    const audioTrack = useProjectStore.getState().timeline.tracks.find((track) => track.id === "a1");
+    expect(audioTrack?.clips).toHaveLength(0);
+  });
+
+  it("requires text", async () => {
+    const outcome = await executeTool("generate_voiceover", {});
+    expect(outcome.ok).toBe(false);
+  });
+});
+
 });

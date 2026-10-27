@@ -1,0 +1,619 @@
+//! ElevenLabs integration: account voices, name-based resolution, text-to-speech,
+//! and (as a fallback) speech-to-text.
+//!
+//! Voices are addressed by their **common name** ("Kevin", "Rachel") rather than
+//! the opaque `voice_id`, because that is how people talk about them. The
+//! resolution rules live in [`resolve_voice`] and are unit-tested without network
+//! access.
+
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+use serde::{Deserialize, Serialize};
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const ELEVENLABS_API_BASE: &str = "https://api.elevenlabs.io/v1";
+const CREDENTIAL_SERVICE: &str = "clipper";
+const CREDENTIAL_USER: &str = "elevenlabs_api_key";
+
+/// Default model: highest quality multi-language v2.
+pub const DEFAULT_MODEL: &str = "eleven_multilingual_v2";
+/// Model used for speech-to-text when Whisper is unavailable.
+pub const DEFAULT_STT_MODEL: &str = "scribe_v1";
+
+/// How long a fetched voice list stays fresh.
+const VOICE_CACHE_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Voice {
+    pub voice_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub preview_url: Option<String>,
+    #[serde(default)]
+    pub labels: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct VoicesResponse {
+    #[serde(default)]
+    voices: Vec<Voice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSettings {
+    pub stability: f64,
+    pub similarity_boost: f64,
+    pub style: f64,
+    pub use_speaker_boost: bool,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            stability: 0.5,
+            similarity_boost: 0.75,
+            style: 0.0,
+            use_speaker_boost: true,
+        }
+    }
+}
+
+impl VoiceSettings {
+    fn clamped(&self) -> Self {
+        Self {
+            stability: self.stability.clamp(0.0, 1.0),
+            similarity_boost: self.similarity_boost.clamp(0.0, 1.0),
+            style: self.style.clamp(0.0, 1.0),
+            use_speaker_boost: self.use_speaker_boost,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedVoiceover {
+    pub path: String,
+    pub voice_id: String,
+    pub voice_name: String,
+    pub model_id: String,
+}
+
+// ---------------------------------------------------------------------------
+// Credentials
+// ---------------------------------------------------------------------------
+
+pub fn get_api_key() -> Result<String, Box<dyn Error + Send + Sync>> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(CREDENTIAL_SERVICE, CREDENTIAL_USER)?;
+        match entry.get_password() {
+            Ok(key) => Ok(key),
+            Err(keyring::Error::NoEntry) => Err("ElevenLabs API key not configured".into()),
+            Err(e) => Err(format!("failed to read ElevenLabs API key: {}", e).into()),
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("secure credential storage is not supported on this platform".into())
+    }
+}
+
+pub fn set_api_key(key: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(CREDENTIAL_SERVICE, CREDENTIAL_USER)?;
+        entry.set_password(key)?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("secure credential storage is not supported on this platform".into())
+    }
+}
+
+pub fn delete_api_key() -> Result<(), Box<dyn Error + Send + Sync>> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(CREDENTIAL_SERVICE, CREDENTIAL_USER)?;
+        entry.delete_password()?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Err("secure credential storage is not supported on this platform".into())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Name resolution
+// ---------------------------------------------------------------------------
+
+fn normalize(value: &str) -> String {
+    value
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Voice names in ElevenLabs often look like `Kevin - Warm, Friendly`; people
+/// refer to them as just "Kevin".
+fn base_name(name: &str) -> String {
+    name.split(" - ").next().unwrap_or(name).trim().to_string()
+}
+
+fn score_voice(voice: &Voice, query: &str) -> i32 {
+    let name = normalize(&voice.name);
+    let base = normalize(&base_name(&voice.name));
+    let q = query;
+
+    let mut score = 0;
+    if base == q {
+        score += 100;
+    } else if name == q {
+        score += 95;
+    } else if base.starts_with(q) {
+        score += 80;
+    } else if name.starts_with(q) {
+        score += 70;
+    } else if base.split_whitespace().any(|word| word == q) {
+        score += 65;
+    } else if name.contains(q) {
+        score += 50;
+    }
+
+    if score > 0 {
+        // Prefer the public/premade library when names collide, then the shorter
+        // (closer) name.
+        if normalize(&voice.category) == "premade" {
+            score += 5;
+        }
+        if voice.category.is_empty() {
+            score += 1;
+        }
+    }
+    score
+}
+
+/// Find a voice by common name, with the voice id accepted as an exact match.
+///
+/// Matching is case-insensitive and tolerates ElevenLabs' `Name - description`
+/// form, so `"Kevin"` finds `"Kevin - Warm, Friendly"`.
+pub fn resolve_voice(voices: &[Voice], query: &str) -> Result<Voice, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Err("a voice name (for example \"Kevin\") or voice id is required".to_string());
+    }
+    if voices.is_empty() {
+        return Err("no voices are available on this ElevenLabs account".to_string());
+    }
+
+    if let Some(exact) = voices
+        .iter()
+        .find(|voice| voice.voice_id.eq_ignore_ascii_case(trimmed))
+    {
+        return Ok(exact.clone());
+    }
+
+    let needle = normalize(trimmed);
+    let mut scored: Vec<(i32, &Voice)> = voices
+        .iter()
+        .map(|voice| (score_voice(voice, &needle), voice))
+        .filter(|(score, _)| *score > 0)
+        .collect();
+
+    if scored.is_empty() {
+        let mut available: Vec<String> = voices
+            .iter()
+            .map(|voice| base_name(&voice.name))
+            .collect();
+        available.sort();
+        available.dedup();
+        available.truncate(20);
+        return Err(format!(
+            "no voice matches \"{}\". Available voices: {}",
+            trimmed,
+            available.join(", ")
+        ));
+    }
+
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.name.len().cmp(&b.1.name.len()))
+            .then_with(|| a.1.name.cmp(&b.1.name))
+    });
+
+    let best = scored.remove(0).1;
+    let runner_up = scored
+        .first()
+        .filter(|(score, _)| *score == score_voice(best, &needle));
+
+    if let Some((_, other)) = runner_up {
+        // Ambiguous, but we still pick the closest match and let the caller know.
+        eprintln!(
+            "ElevenLabs voice \"{}\" is ambiguous (also matches \"{}\"); using \"{}\"",
+            trimmed, other.name, best.name
+        );
+    }
+
+    Ok(best.clone())
+}
+
+// ---------------------------------------------------------------------------
+// Client
+// ---------------------------------------------------------------------------
+
+pub struct ElevenLabsClient {
+    client: reqwest::Client,
+    api_key: String,
+}
+
+fn response_error(status: reqwest::StatusCode, body: &str) -> String {
+    // ElevenLabs returns {"detail": {"message": "..."}} for most failures.
+    let detail = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("detail")
+                .and_then(|detail| {
+                    detail
+                        .get("message")
+                        .and_then(|message| message.as_str())
+                        .or_else(|| detail.as_str())
+                })
+                .map(|message| message.to_string())
+        })
+        .unwrap_or_else(|| body.trim().chars().take(300).collect());
+
+    if status.as_u16() == 401 {
+        format!("ElevenLabs rejected the API key (401). Check it in Settings. {}", detail)
+    } else {
+        format!("ElevenLabs request failed ({}): {}", status, detail)
+    }
+}
+
+impl ElevenLabsClient {
+    pub fn from_keyring() -> Result<Self, String> {
+        let api_key = get_api_key().map_err(|e| e.to_string())?;
+        Ok(Self::new(api_key))
+    }
+
+    pub fn new(api_key: String) -> Self {
+        Self {
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(120))
+                .build()
+                .unwrap_or_default(),
+            api_key,
+        }
+    }
+
+    pub async fn list_voices(&self) -> Result<Vec<Voice>, String> {
+        let response = self
+            .client
+            .get(format!("{}/voices", ELEVENLABS_API_BASE))
+            .header("xi-api-key", &self.api_key)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("could not read ElevenLabs response: {}", e))?;
+
+        if !status.is_success() {
+            return Err(response_error(status, &body));
+        }
+
+        let parsed: VoicesResponse = serde_json::from_str(&body)
+            .map_err(|e| format!("could not parse the ElevenLabs voice list: {}", e))?;
+        Ok(parsed.voices)
+    }
+
+    pub async fn synthesize(
+        &self,
+        text: &str,
+        voice_id: &str,
+        model_id: &str,
+        settings: &VoiceSettings,
+    ) -> Result<Vec<u8>, String> {
+        let body = serde_json::json!({
+            "text": text,
+            "model_id": model_id,
+            "voice_settings": {
+                "stability": settings.stability,
+                "similarity_boost": settings.similarity_boost,
+                "style": settings.style,
+                "use_speaker_boost": settings.use_speaker_boost,
+            }
+        });
+
+        let response = self
+            .client
+            .post(format!(
+                "{}/text-to-speech/{}?output_format=mp3_44100_128",
+                ELEVENLABS_API_BASE, voice_id
+            ))
+            .header("xi-api-key", &self.api_key)
+            .header("accept", "audio/mpeg")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(response_error(status, &body));
+        }
+
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| format!("could not download the generated audio: {}", e))?;
+        if bytes.is_empty() {
+            return Err("ElevenLabs returned an empty audio file".to_string());
+        }
+        Ok(bytes.to_vec())
+    }
+
+    /// Speech-to-text (Scribe). Used when Whisper is not installed.
+    pub async fn transcribe(&self, audio: &Path, model_id: &str) -> Result<String, String> {
+        let bytes = std::fs::read(audio)
+            .map_err(|e| format!("could not read the recording: {}", e))?;
+        let file_name = audio
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("recording.webm")
+            .to_string();
+
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(file_name)
+            .mime_str("application/octet-stream")
+            .map_err(|e| e.to_string())?;
+        let form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("model_id", model_id.to_string());
+
+        let response = self
+            .client
+            .post(format!("{}/speech-to-text", ELEVENLABS_API_BASE))
+            .header("xi-api-key", &self.api_key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("could not read ElevenLabs response: {}", e))?;
+        if !status.is_success() {
+            return Err(response_error(status, &body));
+        }
+
+        let parsed: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| format!("could not parse the transcription: {}", e))?;
+        parsed
+            .get("text")
+            .and_then(|text| text.as_str())
+            .map(|text| text.trim().to_string())
+            .ok_or_else(|| "ElevenLabs returned no transcription text".to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Voice cache + high-level helpers
+// ---------------------------------------------------------------------------
+
+/// Voices fetched from the API, with the time they were fetched.
+type CachedVoices = (Instant, Vec<Voice>);
+
+fn voice_cache() -> &'static Mutex<Option<CachedVoices>> {
+    static CACHE: OnceLock<Mutex<Option<CachedVoices>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// List voices, reusing a short-lived cache so opening the UI does not hammer the
+/// API (voice lists change rarely).
+pub async fn voices_cached(force_refresh: bool) -> Result<Vec<Voice>, String> {
+    if !force_refresh {
+        if let Ok(guard) = voice_cache().lock() {
+            if let Some((fetched_at, voices)) = guard.as_ref() {
+                if fetched_at.elapsed() < VOICE_CACHE_TTL {
+                    return Ok(voices.clone());
+                }
+            }
+        }
+    }
+
+    let client = ElevenLabsClient::from_keyring()?;
+    let voices = client.list_voices().await?;
+    if let Ok(mut guard) = voice_cache().lock() {
+        *guard = Some((Instant::now(), voices.clone()));
+    }
+    Ok(voices)
+}
+
+fn voiceover_dir() -> Result<PathBuf, String> {
+    let dir = dirs::cache_dir()
+        .ok_or("could not resolve the cache directory")?
+        .join("clipper")
+        .join("voiceovers");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create voiceover dir: {}", e))?;
+    Ok(dir)
+}
+
+/// Generate speech for `text` using a voice addressed by name or id.
+pub async fn generate_voiceover(
+    text: &str,
+    voice_query: Option<&str>,
+    model_id: Option<&str>,
+    settings: Option<VoiceSettings>,
+) -> Result<GeneratedVoiceover, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("voiceover text is empty".to_string());
+    }
+
+    let client = ElevenLabsClient::from_keyring()?;
+    let voices = voices_cached(false).await?;
+    let voice = resolve_voice(&voices, voice_query.unwrap_or(""))?;
+
+    let model = model_id.unwrap_or(DEFAULT_MODEL).to_string();
+    let settings = settings.unwrap_or_default().clamped();
+
+    let bytes = client
+        .synthesize(text, &voice.voice_id, &model, &settings)
+        .await?;
+
+    let path = voiceover_dir()?.join(format!("voiceover-{}.mp3", uuid()));
+    std::fs::write(&path, bytes).map_err(|e| format!("could not save the voiceover: {}", e))?;
+
+    Ok(GeneratedVoiceover {
+        path: path.to_string_lossy().to_string(),
+        voice_id: voice.voice_id,
+        voice_name: voice.name,
+        model_id: model,
+    })
+}
+
+/// Decode a base64 audio note and save it for transcription.
+pub fn save_voice_note(data_base64: &str, extension: &str) -> Result<PathBuf, String> {
+    let raw = BASE64_STANDARD
+        .decode(data_base64)
+        .map_err(|e| format!("the recording could not be decoded: {}", e))?;
+    if raw.is_empty() {
+        return Err("the recording was empty".to_string());
+    }
+
+    let safe_extension: String = extension
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(5)
+        .collect();
+    let extension = if safe_extension.is_empty() {
+        "webm".to_string()
+    } else {
+        safe_extension
+    };
+
+    let dir = crate::media_engine::resolve_scratch_dir("voice-notes")?;
+    let path = dir.join(format!("note-{}.{}", uuid(), extension));
+    std::fs::write(&path, raw).map_err(|e| format!("could not save the recording: {}", e))?;
+    Ok(path)
+}
+
+fn uuid() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 8];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voice(id: &str, name: &str, category: &str) -> Voice {
+        Voice {
+            voice_id: id.to_string(),
+            name: name.to_string(),
+            category: category.to_string(),
+            description: None,
+            preview_url: None,
+            labels: serde_json::json!({}),
+        }
+    }
+
+    fn sample() -> Vec<Voice> {
+        vec![
+            voice("id-kevin", "Kevin - Warm, Friendly", "premade"),
+            voice("id-rachel", "Rachel", "premade"),
+            voice("id-adam", "Adam - Deep Narrator", "premade"),
+            voice("id-clone", "Kevin Clone", "cloned"),
+            voice("id-custom", "Studio Kevin", "generated"),
+        ]
+    }
+
+    #[test]
+    fn resolves_by_voice_id() {
+        let found = resolve_voice(&sample(), "id-rachel").expect("by id");
+        assert_eq!(found.name, "Rachel");
+    }
+
+    #[test]
+    fn resolves_by_common_name_including_descriptor_suffix() {
+        let found = resolve_voice(&sample(), "Kevin").expect("by name");
+        assert_eq!(found.voice_id, "id-kevin");
+        assert_eq!(found.name, "Kevin - Warm, Friendly");
+    }
+
+    #[test]
+    fn matching_is_case_insensitive_and_trims() {
+        let found = resolve_voice(&sample(), "  rAcHeL ").expect("by name");
+        assert_eq!(found.voice_id, "id-rachel");
+    }
+
+    #[test]
+    fn prefers_exact_base_name_over_looser_matches() {
+        // "Studio Kevin" contains "kevin" but "Kevin - ..." is the exact base name.
+        let found = resolve_voice(&sample(), "kevin").expect("by name");
+        assert_eq!(found.voice_id, "id-kevin");
+    }
+
+    #[test]
+    fn resolves_partial_names() {
+        let found = resolve_voice(&sample(), "adam").expect("by name");
+        assert_eq!(found.voice_id, "id-adam");
+    }
+
+    #[test]
+    fn reports_available_names_when_nothing_matches() {
+        let error = resolve_voice(&sample(), "nobody").expect_err("no match");
+        assert!(error.contains("no voice matches"), "{}", error);
+        assert!(error.contains("Rachel"), "{}", error);
+    }
+
+    #[test]
+    fn rejects_empty_query_and_empty_library() {
+        assert!(resolve_voice(&sample(), "   ").is_err());
+        assert!(resolve_voice(&[], "kevin").is_err());
+    }
+
+    #[test]
+    fn voice_settings_are_clamped() {
+        let clamped = VoiceSettings {
+            stability: 4.0,
+            similarity_boost: -2.0,
+            style: 0.5,
+            use_speaker_boost: false,
+        }
+        .clamped();
+        assert!((clamped.stability - 1.0).abs() < f64::EPSILON);
+        assert!((clamped.similarity_boost - 0.0).abs() < f64::EPSILON);
+        assert!(!clamped.use_speaker_boost);
+    }
+
+    #[test]
+    fn api_errors_are_readable() {
+        let message = response_error(
+            reqwest::StatusCode::UNAUTHORIZED,
+            r#"{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}"#,
+        );
+        assert!(message.contains("401"));
+        assert!(message.contains("Invalid API key"));
+    }
+}

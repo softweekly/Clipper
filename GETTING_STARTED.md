@@ -199,7 +199,7 @@ The AI Director chat panel uses a local **Ollama** server by default.
 
 If you prefer to use OpenAI, Groq, OpenRouter, Anthropic, or any other OpenAI-compatible endpoint instead of Ollama:
 
-1. Open Clipper and click **Settings** → **AI Director Settings**.
+1. Open Clipper and click **Settings**.
 2. Change **AI Provider** to the desired option (OpenAI, OpenRouter, Anthropic, or Custom).
 3. Enter the **Base URL** (e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, or your local vLLM/llama.cpp server).
 4. Enter your **API key**. It is stored in your operating system's credential manager when the Rust commands are available, and otherwise persisted securely via localStorage fallback.
@@ -227,7 +227,7 @@ The Director uses the selected clip as the target for adjustments like trim, vol
 Clipper can generate short video clips, still images, and image-to-video clips directly through **fal.ai**. This is optional and disabled by default.
 
 1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key from your dashboard.
-2. Open Clipper and click **Settings** → **AI Director Settings**.
+2. Open Clipper and click **Settings**.
 3. Turn on **fal.ai Generation**, paste your API key, and choose preferred default models:
    - **Default Video Model** for text-to-video.
    - **Default Image Model** for text-to-image.
@@ -253,6 +253,18 @@ You can also turn any imported image into a video from the Media Bin:
 Generated clips are automatically downloaded, imported into the media bin, and placed on the timeline. Generated images are imported into the media bin. While generation is running, the AI Director panel shows live status updates (Queued, generating, downloading). You will be asked to confirm before each generation because fal.ai is a paid API.
 
 > **Note:** fal.ai is a paid API. Each generation consumes credits from your fal.ai account.
+
+### ElevenLabs (for voiceovers)
+
+Optional but recommended if you want narration with professional voices.
+
+1. Create an account at [elevenlabs.io](https://elevenlabs.io) and copy an API key.
+2. In Clipper open **Settings → Voiceovers (ElevenLabs)**, enable it, and paste the key.
+3. Type a voice name such as `Kevin` (or press **Load voices** to see the names on
+   your account) and pick a model.
+4. Use the **Voiceover** tab, or ask the AI Director to narrate a script.
+
+Voices are chosen by name, not by id. ElevenLabs is a paid API.
 
 ### Whisper (for AI captions)
 
@@ -365,7 +377,7 @@ Projects save the timeline, media references, effects, keyframes, captions, and 
 | `ffprobe failed` or import produces no metadata | FFmpeg not in `PATH` | Install FFmpeg and restart Clipper |
 | Video preview is blank | Proxy not generated or WebView2 missing | Wait for proxy generation; on Windows, install WebView2 |
 | AI Director says it cannot connect | Ollama not running | Run `ollama serve` and ensure the correct URL/model are in **Settings** |
-| AI Director 404 on model | Wrong provider/model | Open **Settings → AI Director Settings** and verify the provider, base URL, and exact model name |
+| AI Director 404 on model | Wrong provider/model | Open **Settings** and verify the provider, base URL, and exact model name |
 | Caption generation fails | `whisper-cli` not found | Build and add whisper.cpp to `PATH` |
 | Export fails immediately | No clips on the timeline | Add at least one clip before exporting |
 | Audio is choppy in preview | Too many overlapping video clips | Mute unused tracks or reduce preview quality in the preview header |

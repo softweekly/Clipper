@@ -30,6 +30,7 @@ import {
 } from "./lib/timelineActions";
 import { HotkeysDialog } from "./components/HotkeysDialog";
 import { MenuBar, type MenuDefinition } from "./components/MenuBar";
+import { VoiceoverPanel } from "./components/VoiceoverPanel";
 import { formatCombo } from "./lib/hotkeys";
 import { useHotkeyStore } from "./store/hotkeyStore";
 import { projectService } from "./services/projectService";
@@ -52,9 +53,20 @@ import {
   Monitor,
   Volume2,
   Keyboard,
+  AudioLines,
 } from "lucide-react";
 
-type TopTab = "media" | "audio" | "titles" | "transitions" | "effects" | "filters" | "stickers" | "templates" | "record";
+type TopTab =
+  | "media"
+  | "audio"
+  | "titles"
+  | "transitions"
+  | "effects"
+  | "filters"
+  | "stickers"
+  | "templates"
+  | "voiceover"
+  | "record";
 
 export const App: React.FC = () => {
   const [activeTopTab, setActiveTopTab] = useState<TopTab>("media");
@@ -83,6 +95,12 @@ export const App: React.FC = () => {
           falImageToVideoModel: parsed.falImageToVideoModel ?? "fal-ai/luma-dream-machine",
           falEnhancePrompt: parsed.falEnhancePrompt ?? true,
           falDefaultDuration: parsed.falDefaultDuration ?? 5,
+          elevenLabsEnabled: parsed.elevenLabsEnabled ?? false,
+          elevenLabsVoice: parsed.elevenLabsVoice ?? "Rachel",
+          elevenLabsModel: parsed.elevenLabsModel ?? "eleven_multilingual_v2",
+          elevenLabsStability: parsed.elevenLabsStability ?? 0.5,
+          elevenLabsSimilarity: parsed.elevenLabsSimilarity ?? 0.75,
+          elevenLabsStyle: parsed.elevenLabsStyle ?? 0,
         };
       }
     } catch {
@@ -100,6 +118,12 @@ export const App: React.FC = () => {
       falImageToVideoModel: "fal-ai/luma-dream-machine",
       falEnhancePrompt: true,
       falDefaultDuration: 5,
+      elevenLabsEnabled: false,
+      elevenLabsVoice: "Rachel",
+      elevenLabsModel: "eleven_multilingual_v2",
+      elevenLabsStability: 0.5,
+      elevenLabsSimilarity: 0.75,
+      elevenLabsStyle: 0,
     };
   });
 
@@ -458,7 +482,7 @@ export const App: React.FC = () => {
       items: [
         {
           id: "settings",
-          label: "AI Director Settings…",
+          label: "Settings…",
           onSelect: () => setIsSettingsOpen(true),
         },
         {
@@ -468,9 +492,14 @@ export const App: React.FC = () => {
           onSelect: () => setIsHotkeysOpen(true),
         },
         {
+          id: "voiceover",
+          label: "Voiceover Studio",
+          separatorBefore: true,
+          onSelect: () => setActiveTopTab("voiceover"),
+        },
+        {
           id: "record",
           label: "Record Screen",
-          separatorBefore: true,
           onSelect: () => setActiveTopTab("record"),
         },
       ],
@@ -510,6 +539,7 @@ export const App: React.FC = () => {
     { id: "filters", label: "Filters", icon: Image },
     { id: "stickers", label: "Stickers", icon: Clapperboard },
     { id: "templates", label: "Templates", icon: Layers },
+    { id: "voiceover", label: "Voiceover", icon: AudioLines },
     { id: "record", label: "Record", icon: Monitor },
   ];
 
@@ -666,6 +696,17 @@ export const App: React.FC = () => {
           {activeTopTab === "filters" && <FiltersLibrary selectedClipId={selectedClipId} />}
           {activeTopTab === "stickers" && <StickersLibrary />}
           {activeTopTab === "templates" && <TemplatesLibrary />}
+          {activeTopTab === "voiceover" && (
+            <VoiceoverPanel
+              enabled={aiSettings.elevenLabsEnabled ?? false}
+              defaultVoice={aiSettings.elevenLabsVoice ?? "Rachel"}
+              defaultModel={aiSettings.elevenLabsModel ?? "eleven_multilingual_v2"}
+              stability={aiSettings.elevenLabsStability ?? 0.5}
+              similarity={aiSettings.elevenLabsSimilarity ?? 0.75}
+              style={aiSettings.elevenLabsStyle ?? 0}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+            />
+          )}
           {activeTopTab === "record" && <RecordingPanel />}
         </aside>
 

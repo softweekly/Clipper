@@ -1,0 +1,89 @@
+import { test, expect } from "@playwright/test";
+
+test.describe("Voiceovers and chat controls", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("the window title is just Clipper", async ({ page }) => {
+    await expect(page).toHaveTitle("Clipper");
+  });
+
+  test("settings exposes the ElevenLabs voiceover section", async ({ page }) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const modal = page.locator('[data-testid="settings-modal"]');
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText("Voiceovers (ElevenLabs)");
+
+    // The key field only appears once voiceovers are switched on.
+    await expect(page.locator('[data-testid="elevenlabs-key-input"]')).toHaveCount(0);
+    await page.locator('[data-testid="elevenlabs-toggle"]').click();
+    await expect(page.locator('[data-testid="elevenlabs-key-input"]')).toBeVisible();
+    await expect(page.locator('[data-testid="elevenlabs-voice-input"]')).toHaveValue("Rachel");
+
+    // Voice names are explained, not just ids.
+    await expect(modal).toContainText("Kevin");
+  });
+
+  test("voiceover panel is gated until ElevenLabs is enabled", async ({ page }) => {
+    await page.locator("header").getByRole("button", { name: "Voiceover", exact: true }).click();
+    const panel = page.locator('[data-testid="voiceover-panel"]');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText("Enable it in Settings");
+
+    // The call-to-action opens Settings.
+    await page.locator('[data-testid="voiceover-open-settings"]').click();
+    await expect(page.locator('[data-testid="settings-modal"]')).toBeVisible();
+  });
+
+  test("generates a voiceover with a voice addressed by name", async ({ page }) => {
+    // Enable ElevenLabs in Settings and save.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.locator('[data-testid="elevenlabs-toggle"]').click();
+    await page.getByRole("button", { name: "Save Settings" }).click();
+    await expect(page.locator('[data-testid="settings-modal"]')).not.toBeVisible();
+
+    await page.locator("header").getByRole("button", { name: "Voiceover", exact: true }).click();
+    const panel = page.locator('[data-testid="voiceover-panel"]');
+
+    // Address the voice by common name, not a voice id.
+    await panel.locator('[data-testid="voiceover-voice"]').fill("Kevin");
+    await panel.locator('[data-testid="voiceover-script"]').fill("Welcome back to the channel.");
+
+    const generate = panel.locator('[data-testid="voiceover-generate"]');
+    await expect(generate).toBeEnabled();
+    await generate.click();
+
+    await expect(panel.locator('[data-testid="voiceover-status"]')).toContainText("Kevin");
+    await expect(page.locator('[data-testid="voiceover-status"]')).toContainText("audio track");
+
+    // The narration lands on the audio track as a real clip.
+    const audioTrack = page.locator('[data-testid="timeline-track-a1-dropzone"]');
+    await expect(audioTrack.locator('[data-testid="timeline-clip"]')).toHaveCount(1);
+  });
+
+  test("chat has a New button that clears the conversation", async ({ page }) => {
+    await page.getByRole("button", { name: "AI Director", exact: true }).click();
+    const field = page.getByPlaceholder("Command the director...");
+    await field.fill("hello there");
+    await field.press("Enter");
+
+    await expect(page.getByText("Hello", { exact: true })).toBeVisible();
+
+    const newChat = page.locator('[data-testid="ai-new-chat"]');
+    await expect(newChat).toBeEnabled();
+    await newChat.click();
+
+    await expect(page.getByText("Hello", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/Ready to direct/)).toBeVisible();
+    await expect(newChat).toBeDisabled();
+  });
+
+  test("chat exposes a microphone button for dictation", async ({ page }) => {
+    await page.getByRole("button", { name: "AI Director", exact: true }).click();
+    const mic = page.locator('[data-testid="ai-mic"]');
+    await expect(mic).toBeVisible();
+    await expect(mic).toHaveAttribute("aria-label", "Talk to the director");
+  });
+});

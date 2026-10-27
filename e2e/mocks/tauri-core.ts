@@ -29,6 +29,25 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         saturationEffect: 100,
         diagnosis: "exposure looks good",
       } as T);
+    case "get_elevenlabs_api_key_command":
+      return Promise.resolve(null as T);
+    case "store_elevenlabs_api_key":
+    case "delete_elevenlabs_api_key_command":
+      return Promise.resolve(undefined as T);
+    case "list_elevenlabs_voices":
+      return Promise.resolve([
+        { voiceId: "v-kevin", name: "Kevin - Warm, Friendly", category: "premade" },
+        { voiceId: "v-rachel", name: "Rachel", category: "premade" },
+      ] as T);
+    case "generate_voiceover":
+      return Promise.resolve({
+        path: "C:/mock/voice/voiceover.mp3",
+        voiceId: "v-kevin",
+        voiceName: "Kevin - Warm, Friendly",
+        modelId: "eleven_multilingual_v2",
+      } as T);
+    case "transcribe_voice_note":
+      return Promise.resolve({ text: "make this clip shorter", source: "whisper" } as T);
     case "get_environment_status":
       return Promise.resolve({
         ffmpeg: { available: true, version: "ffmpeg 7" },
@@ -48,11 +67,10 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
     case "check_whisper_status":
       return Promise.resolve({ available: false, missing: ["whisper-cli"] } as T);
     case "chat_with_ai":
-      return Promise.resolve({
-        thought: "test",
-        response: "Hello",
-        tool_calls: [],
-      } as T);
+      // The real command returns the model's reply as a JSON string.
+      return Promise.resolve(
+        JSON.stringify({ thought: "test", response: "Hello", tool_calls: [] }) as T,
+      );
     case "save_project":
       return Promise.resolve(undefined as T);
     case "mcp_invoke_tool":

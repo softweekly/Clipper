@@ -69,6 +69,28 @@ export interface StickerSpecInput {
   size?: number;
 }
 
+export interface ElevenLabsVoice {
+  voiceId: string;
+  name: string;
+  category?: string;
+  description?: string | null;
+  previewUrl?: string | null;
+  labels?: Record<string, unknown>;
+}
+
+export interface VoiceoverResult {
+  path: string;
+  voiceId: string;
+  voiceName: string;
+  modelId: string;
+}
+
+export interface VoiceNoteTranscript {
+  text: string;
+  /** Which engine produced the transcript. */
+  source: "whisper" | "elevenlabs";
+}
+
 export interface SceneCut {
   time: number;
   score: number;
@@ -247,6 +269,55 @@ export const api = {
 
   async checkWhisperStatus(): Promise<boolean> {
     return invoke("check_whisper_status");
+  },
+
+  // ElevenLabs voiceovers ---------------------------------------------------
+  async storeElevenLabsApiKey(key: string): Promise<void> {
+    return invoke("store_elevenlabs_api_key", { key });
+  },
+
+  async getElevenLabsApiKey(): Promise<string | null> {
+    return invoke("get_elevenlabs_api_key_command");
+  },
+
+  async deleteElevenLabsApiKey(): Promise<void> {
+    return invoke("delete_elevenlabs_api_key_command");
+  },
+
+  /** Voices on the account. `refresh` bypasses the 5-minute cache. */
+  async listElevenLabsVoices(refresh = false): Promise<ElevenLabsVoice[]> {
+    return invoke("list_elevenlabs_voices", { forceRefresh: refresh });
+  },
+
+  /** Generate speech for `text`, addressing the voice by common name or id. */
+  async generateVoiceover(options: {
+    text: string;
+    voice?: string;
+    modelId?: string;
+    stability?: number;
+    similarityBoost?: number;
+    style?: number;
+    speakerBoost?: boolean;
+  }): Promise<VoiceoverResult> {
+    return invoke("generate_voiceover", {
+      request: {
+        text: options.text,
+        voice: options.voice ?? null,
+        modelId: options.modelId ?? null,
+        stability: options.stability ?? null,
+        similarityBoost: options.similarityBoost ?? null,
+        style: options.style ?? null,
+        speakerBoost: options.speakerBoost ?? null,
+      },
+    });
+  },
+
+  /**
+   * Transcribe a recorded voice note (base64 audio).
+   * Uses local Whisper when available, otherwise ElevenLabs Scribe.
+   */
+  async transcribeVoiceNote(dataBase64: string, extension = "webm"): Promise<VoiceNoteTranscript> {
+    return invoke("transcribe_voice_note", { dataBase64, extension });
   },
 
   // Analysis ---------------------------------------------------------------

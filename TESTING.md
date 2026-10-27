@@ -209,6 +209,31 @@ cd src-tauri && cargo build --bin mcp_server
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeline_summary","arguments":{}}}' | cargo run --bin mcp_server
 ```
 
+### 5e. Voiceover & Dictation Tests
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Voice id lookup | `cargo test --lib elevenlabs` | An exact `voice_id` resolves |
+| Common-name lookup | `cargo test --lib elevenlabs` | `"Kevin"` resolves `"Kevin - Warm, Friendly"` |
+| Case/whitespace | `cargo test --lib elevenlabs` | `"  rAcHeL "` resolves `Rachel` |
+| Exact base preferred | `cargo test --lib elevenlabs` | `kevin` picks `Kevin - …` over `Studio Kevin` |
+| Partial names | `cargo test --lib elevenlabs` | `adam` resolves `Adam - Deep Narrator` |
+| No match | `cargo test --lib elevenlabs` | Error lists the available voice names |
+| Empty input/library | `cargo test --lib elevenlabs` | Both are rejected |
+| Setting clamps | `cargo test --lib elevenlabs` | Stability/similarity/style clamp to 0–1 |
+| Error text | `cargo test --lib elevenlabs` | 401 responses surface the API message |
+| Manifest parity | `npx jest tests/toolRegistry.test.ts` | `list_voices` and `generate_voiceover` have handlers |
+| Generate by name | `npx jest tests/toolRegistry.test.ts` | Voice name is echoed, audio asset created, clip lands on `a1` |
+| Skip timeline | `npx jest tests/toolRegistry.test.ts` | `add_to_timeline: false` leaves the timeline untouched |
+| Voice list naming | `npx jest tests/toolRegistry.test.ts` | `call_name` is the short name (`Kevin`) |
+| Settings section | Playwright E2E | ElevenLabs toggle reveals key + voice fields; default voice is `Rachel` |
+| Gated panel | Playwright E2E | Voiceover tab explains how to enable it and opens Settings |
+| End-to-end generation | Playwright E2E | Generating with voice “Kevin” reports the resolved name and adds a clip to `a1` |
+| New chat | Playwright E2E | Clears the conversation and disables itself when empty |
+| Mic button | Playwright E2E | Present with the “Talk to the director” label |
+| Window title | Playwright E2E | The page title is exactly `Clipper` |
+| Reply shape robustness | `npx jest tests/aiDirector.test.ts` | Object replies parse; malformed payloads never yield a non-string `raw` |
+
 ### 6. End-to-End (E2E) Engine Tests
 
 **Goal:** Validate the complete import-to-export pipeline using real FFmpeg invocations and synthetic test media.

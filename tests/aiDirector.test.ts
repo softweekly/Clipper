@@ -73,3 +73,32 @@ describe("parseDirectorResponse", () => {
     expect(result.response.tool_calls[0].tool).toBe("add_keyframe");
   });
 });
+
+describe("parseDirectorResponse — response shapes", () => {
+  it("accepts an already-decoded object", () => {
+    const result = parseDirectorResponse({
+      thought: "thinking",
+      response: "Done",
+      tool_calls: [],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.response.response).toBe("Done");
+  });
+
+  it("never returns a non-string raw payload", () => {
+    const result = parseDirectorResponse({ nonsense: true });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(typeof result.raw).toBe("string");
+      expect(result.raw).toContain("nonsense");
+    }
+  });
+
+  it("rejects null and non-object payloads without throwing", () => {
+    for (const payload of [null, 42, true, [1, 2, 3]]) {
+      const result = parseDirectorResponse(payload);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(typeof result.raw).toBe("string");
+    }
+  });
+});

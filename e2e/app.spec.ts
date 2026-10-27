@@ -229,7 +229,7 @@ test.describe("Clipper E2E UI", () => {
   test("AI settings provider picker, searchable model dropdown, and custom model ID with Enter work", async ({ page }) => {
     const modal = page.locator('[data-testid="settings-modal"]');
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "AI Director Settings" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 
     // Open provider picker and select OpenRouter.
     await modal.getByRole("button", { name: "Ollama (local)", exact: false }).click();
@@ -254,7 +254,7 @@ test.describe("Clipper E2E UI", () => {
 
     // Save should close modal.
     await modal.getByRole("button", { name: "Save Settings" }).click();
-    await expect(page.getByRole("heading", { name: "AI Director Settings" })).not.toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings" })).not.toBeVisible();
   });
 
   test("stickers library lists built-in shapes and places one on the overlay track", async ({ page }) => {

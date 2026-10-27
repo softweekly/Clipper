@@ -9,6 +9,9 @@ use app::fal_client::{
     set_ai_provider_api_key as set_ai_provider_key, set_fal_api_key, FalClient,
     FalGenerationOptions, FalMode,
 };
+use app::elevenlabs_client::{
+    self as elevenlabs, GeneratedVoiceover, Voice, VoiceSettings,
+};
 use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
 use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
@@ -286,6 +289,126 @@ async fn download_model(name: String) -> Result<String, String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// ElevenLabs voiceovers
+// ---------------------------------------------------------------------------
+
+#[command]
+async fn store_elevenlabs_api_key(key: String) -> Result<(), String> {
+    elevenlabs::set_api_key(&key).map_err(|e| e.to_string())
+}
+
+#[command]
+async fn get_elevenlabs_api_key_command() -> Result<Option<String>, String> {
+    match elevenlabs::get_api_key() {
+        Ok(key) => Ok(Some(key)),
+        Err(e) if e.to_string().contains("not configured") => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[command]
+async fn delete_elevenlabs_api_key_command() -> Result<(), String> {
+    elevenlabs::delete_api_key().map_err(|e| e.to_string())
+}
+
+#[command]
+async fn list_elevenlabs_voices(force_refresh: Option<bool>) -> Result<Vec<Voice>, String> {
+    elevenlabs::voices_cached(force_refresh.unwrap_or(false)).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerateVoiceoverRequest {
+    text: String,
+    voice: Option<String>,
+    model_id: Option<String>,
+    stability: Option<f64>,
+    similarity_boost: Option<f64>,
+    style: Option<f64>,
+    speaker_boost: Option<bool>,
+}
+
+#[command]
+async fn generate_voiceover(request: GenerateVoiceoverRequest) -> Result<GeneratedVoiceover, String> {
+    let settings = VoiceSettings {
+        stability: request.stability.unwrap_or(0.5),
+        similarity_boost: request.similarity_boost.unwrap_or(0.75),
+        style: request.style.unwrap_or(0.0),
+        use_speaker_boost: request.speaker_boost.unwrap_or(true),
+    };
+
+    elevenlabs::generate_voiceover(
+        &request.text,
+        request.voice.as_deref(),
+        request.model_id.as_deref(),
+        Some(settings),
+    )
+    .await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VoiceNoteTranscript {
+    text: String,
+    /// `whisper` (local) or `elevenlabs`.
+    source: String,
+}
+
+/// Transcribe a short dictation recorded in the app.
+///
+/// Prefers the local Whisper binary (private and free); falls back to ElevenLabs
+/// Scribe when Whisper is not installed but a key is configured.
+#[command]
+async fn transcribe_voice_note(
+    data_base64: String,
+    extension: Option<String>,
+) -> Result<VoiceNoteTranscript, String> {
+    let path = elevenlabs::save_voice_note(
+        &data_base64,
+        extension.as_deref().unwrap_or("webm"),
+    )?;
+
+    if AiEngine::discover_whisper_binary().is_some() {
+        match AiEngine::transcribe(&path).await {
+            Ok(segments) => {
+                let text = segments
+                    .iter()
+                    .map(|segment| segment.text.trim().to_string())
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let _ = std::fs::remove_file(&path);
+                return Ok(VoiceNoteTranscript {
+                    text,
+                    source: "whisper".to_string(),
+                });
+            }
+            Err(error) => {
+                eprintln!("Whisper dictation failed, trying ElevenLabs: {}", error);
+            }
+        }
+    }
+
+    if elevenlabs::get_api_key().is_ok() {
+        let client = elevenlabs::ElevenLabsClient::from_keyring()?;
+        let text = client
+            .transcribe(&path, elevenlabs::DEFAULT_STT_MODEL)
+            .await?;
+        let _ = std::fs::remove_file(&path);
+        return Ok(VoiceNoteTranscript {
+            text,
+            source: "elevenlabs".to_string(),
+        });
+    }
+
+    let _ = std::fs::remove_file(&path);
+    Err(
+        "Dictation needs a speech-to-text engine: install whisper-cli, or add an ElevenLabs API key in Settings."
+            .to_string(),
+    )
+}
+
 #[command]
 async fn detect_scene_cuts(
     path: String,
@@ -344,6 +467,9 @@ async fn get_environment_status() -> Result<Value, String> {
         },
         "fal": {
             "configured": fal_configured,
+        },
+        "elevenlabs": {
+            "configured": elevenlabs::get_api_key().is_ok(),
         },
         "encoders": MediaEngine::detect_hw_encoders(),
         "mcp": {
@@ -824,6 +950,12 @@ fn main() {
             remove_background,
             download_model,
             check_whisper_status,
+            store_elevenlabs_api_key,
+            get_elevenlabs_api_key_command,
+            delete_elevenlabs_api_key_command,
+            list_elevenlabs_voices,
+            generate_voiceover,
+            transcribe_voice_note,
             detect_scene_cuts,
             analyze_media_color,
             get_environment_status,
