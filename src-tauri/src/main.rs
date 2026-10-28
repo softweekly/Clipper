@@ -421,6 +421,80 @@ async fn transcribe_voice_note(
 /// The webview runs it through MediaPipe Tasks, so the bytes are handed over
 /// base64-encoded instead of as a path (the wasm loader fetches buffers).
 /// The media-pool and exports folders (created on first use).
+// ---------------------------------------------------------------------------
+// Motion graphics (HyperFrames)
+// ---------------------------------------------------------------------------
+
+#[command]
+async fn hyperframes_status() -> Result<app::hyperframes::HyperframesStatus, String> {
+    tauri::async_runtime::spawn_blocking(app::hyperframes::status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+async fn list_motion_graphics() -> Result<Vec<app::hyperframes::MotionGraphicTemplate>, String> {
+    Ok(app::hyperframes::templates())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderMotionGraphicRequest {
+    template_id: String,
+    #[serde(default)]
+    variables: std::collections::HashMap<String, String>,
+    #[serde(default = "default_graphic_duration")]
+    duration: f64,
+    #[serde(default = "default_graphic_width")]
+    width: u32,
+    #[serde(default = "default_graphic_height")]
+    height: u32,
+    /// Backdrop colour; green keeps the graphic keyable.
+    #[serde(default = "default_graphic_background")]
+    background: String,
+    #[serde(default = "default_graphic_quality")]
+    quality: String,
+}
+
+fn default_graphic_duration() -> f64 {
+    4.0
+}
+
+fn default_graphic_width() -> u32 {
+    1920
+}
+
+fn default_graphic_height() -> u32 {
+    1080
+}
+
+fn default_graphic_background() -> String {
+    "#00ff00".to_string()
+}
+
+fn default_graphic_quality() -> String {
+    "draft".to_string()
+}
+
+#[command]
+async fn render_motion_graphic(
+    request: RenderMotionGraphicRequest,
+) -> Result<app::hyperframes::RenderedGraphic, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app::hyperframes::render(
+            &request.template_id,
+            request.variables,
+            request.duration,
+            request.width,
+            request.height,
+            &request.background,
+            &request.quality,
+        )
+    })
+    .await
+    .map_err(|e| format!("motion graphic render task failed: {}", e))?
+}
+
 #[command]
 async fn get_app_dirs() -> Result<AppDirs, String> {
     app::media_engine::ensure_app_dirs()
@@ -1000,6 +1074,9 @@ fn main() {
             list_elevenlabs_voices,
             generate_voiceover,
             transcribe_voice_note,
+            hyperframes_status,
+            list_motion_graphics,
+            render_motion_graphic,
             get_app_dirs,
             list_media_pool,
             ensure_live_segmenter_model,

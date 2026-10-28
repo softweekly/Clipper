@@ -120,6 +120,76 @@
       }
     },
     {
+      "name": "list_motion_graphics",
+      "description": "List the animated motion-graphic templates (lower third, title card, stat count-up) rendered by HyperFrames, with the variables each accepts. Use render_motion_graphic to produce one.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "render_motion_graphic",
+      "description": "Render an animated motion graphic with HyperFrames and place it on an overlay track above the video. Takes 30-60s on first use (it runs npx). Background defaults to green so the graphic stays keyable; pass '#000000' for light-on-black graphics, which are blended with screen mode instead.",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "variables": {
+            "type": "object"
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 15,
+            "default": 4
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 4096,
+            "default": 1920
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 4096,
+            "default": 1080
+          },
+          "background": {
+            "type": "string",
+            "default": "#00ff00"
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "high"
+            ],
+            "default": "draft"
+          },
+          "track_id": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "add_to_timeline": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "template_id"
+        ]
+      }
+    },
+    {
       "name": "list_stickers",
       "description": "List sticker library entries (built-in generated shapes and user imports) with id, name, kind, and shape.",
       "readOnly": true,

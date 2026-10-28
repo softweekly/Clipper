@@ -306,6 +306,18 @@ covered in the browser suite.
 | Window title | Playwright E2E | The page title is exactly `Clipper` |
 | Reply shape robustness | `npx jest tests/aiDirector.test.ts` | Object replies parse; malformed payloads never yield a non-string `raw` |
 
+### 5j. Motion Graphics Tests
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Catalog + markup | `cargo test --lib hyperframes` | Every template generates a composition with `data-composition-id`, a paused timeline, no leftover placeholders |
+| Size/duration/background | `cargo test --lib hyperframes` | Requested width/height/duration/background appear in the markup; duration clamps to 0.5–15s |
+| Escaping + colours | `cargo test --lib hyperframes` | Text is HTML-escaped; invalid colours fall back to the template default |
+| Unknown template / bad numbers | `cargo test --lib hyperframes` | Rejected; non-numeric numbers fall back safely |
+| Real render (opt-in) | `cargo test --lib hyperframes -- --ignored` | Renders through the actual CLI and produces a ~duration MP4 (needs Node + network) |
+| Panel flow | Playwright E2E | Clicking a motion graphic renders it and places a clip on the overlay track |
+| Panel coexistence | Playwright E2E | Static title cards and motion graphics are both listed |
+
 ### 5i. Audio Mixing & Folders Tests
 
 | Test | Command | Expected |

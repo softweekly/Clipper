@@ -99,6 +99,14 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **3D LUT color grading export** via `lut3d`
 - [x] **Cancelable export** via shared atomic flag and `cancel_export` command
 
+### Motion Graphics (HyperFrames)
+
+- [x] **Motion-graphic factory**: three curated templates (`lower-third`, `title-card`, `stat-count-up`) generated as HyperFrames compositions, rendered to MP4 through the pinned CLI and imported as assets
+- [x] Tools `list_motion_graphics` (read-only catalog) and `render_motion_graphic` (render → import → place on the overlay track), so the Director can add animated titles
+- [x] Graphics render on green and import with the Chroma Key effect (or black + screen blend mode), keeping them editable in the timeline
+- [x] Titles panel section with render status; template variables are validated and HTML-escaped, durations clamped to 0.5–15 s
+- [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
+
 ### Audio & Folders
 
 - [x] **Audio-only tracks are mixed into the export** — MP3/WAV/M4A clips on audio tracks (music beds, voiceovers, external audio) are summed into the rendered file with clip volume, track fader, mute/solo and volume keyframes; previously they played in the mixer but were missing from the output
@@ -149,7 +157,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Schema-driven argument validation** in both languages: required fields, types, enums, numeric bounds, integer checks, and defaults, with errors that name the offending argument
 - [x] **Structured MCP results**: `content` + `structuredContent`, with `isError: true` for tool failures and JSON-RPC errors only for protocol problems
 - [x] **Per-tool timeouts** (2 min default, 20 min for analysis/generation, 1 h for exports) instead of a flat 30 s limit that aborted long renders
-- [x] **42-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
+- [x] **46-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
   - Read/state: `get_project_state`, `get_timeline_summary`, `list_assets`, `get_media_metadata`, `get_environment_status`, `list_templates`, `list_stickers`
   - Analysis: `search_transcripts`, `get_transcript`, `generate_captions`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`
   - Transcript editing: `build_cut_from_transcript`, `remove_transcript_segments`
@@ -333,10 +341,10 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
 | `npm test` | ✅ 211 tests passing |
-| `npx playwright test --project=mock` | ✅ 57 tests passing |
+| `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 73 tests passing |
+| `cargo test --all-targets` | ✅ 79 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

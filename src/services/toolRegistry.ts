@@ -505,6 +505,97 @@ const listMediaPool: ToolHandler = async (args) => {
   };
 };
 
+/** Coerce a tool argument object into the string map the templates expect. */
+function stringMap(value: ToolArgumentValue | undefined): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string") out[key] = entry;
+    else if (typeof entry === "number" || typeof entry === "boolean") out[key] = String(entry);
+  }
+  return out;
+}
+
+const listMotionGraphics: ToolHandler = async () => {
+  const templates = await api.listMotionGraphics();
+  const list = Array.isArray(templates) ? templates : [];
+
+  return {
+    count: list.length,
+    templates: list.map((template) => ({
+      id: template.id,
+      label: template.label,
+      description: template.description,
+      default_duration: template.defaultDuration,
+      variables: template.variables.map((variable) => ({
+        name: variable.name,
+        label: variable.label,
+        default: variable.defaultValue,
+        kind: variable.kind,
+      })),
+    })),
+    ...(list.length === 0
+      ? { hint: "Motion graphics are unavailable in this build." }
+      : {}),
+  };
+};
+
+const renderMotionGraphic: ToolHandler = async (args) => {
+  const templateId = str(args, "template_id");
+  if (!templateId) fail("missing 'template_id'");
+  const background = str(args, "background") ?? "#00ff00";
+
+  const result = await api.renderMotionGraphic({
+    templateId,
+    variables: stringMap(args.variables),
+    duration: num(args, "duration"),
+    width: num(args, "width"),
+    height: num(args, "height"),
+    background,
+    quality: (str(args, "quality") as "draft" | "high" | undefined) ?? "draft",
+  });
+
+  const asset = await importMediaPath(result.path);
+  store().addAsset(asset);
+
+  // Green is composited on purpose so the graphic stays keyable; a black
+  // backdrop is a light-on-black design that blends better with screen mode.
+  const keyTheGreen = background.trim().toLowerCase() !== "#000000";
+  let clip: ToolArgumentValue = null;
+
+  if (bool(args, "add_to_timeline") ?? true) {
+    const trackId = str(args, "track_id") ?? overlayTrackId();
+    const startTime = num(args, "start_time") ?? store().playheadPosition;
+    store().addClipToTrack(trackId, {
+      assetId: asset.id,
+      startTime,
+      duration: result.duration,
+      offset: 0,
+      layer: 1,
+      effects: keyTheGreen
+        ? [makeEffect("chroma-key", "color", { color: "#00ff00", similarity: 0.3, blend: 0.1 })]
+        : [makeEffect("blend-mode", "transform", { value: "screen" })],
+      opacity: 1,
+      volume: 0,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+    clip = { track_id: trackId, start_time: round(startTime), duration: result.duration };
+  }
+
+  return {
+    path: result.path,
+    asset_id: asset.id,
+    template_id: templateId,
+    width: result.width,
+    height: result.height,
+    duration: result.duration,
+    keyed: keyTheGreen,
+    clip,
+  };
+};
+
 const searchTranscripts: ToolHandler = (args) => {
   const query = str(args, "query");
   if (!query) fail("missing 'query'");
@@ -1782,6 +1873,8 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_media_metadata: getMediaMetadata,
   get_environment_status: getEnvironmentStatus,
   list_templates: listTemplates,
+  list_motion_graphics: listMotionGraphics,
+  render_motion_graphic: renderMotionGraphic,
   list_stickers: listStickers,
   list_voices: listVoices,
   search_transcripts: searchTranscripts,

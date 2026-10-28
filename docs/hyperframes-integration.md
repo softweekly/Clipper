@@ -132,9 +132,9 @@ transcript. More work (per-word timing, karaoke), high perceived quality.
 1. **Done (this spike):** CLI + render verified on this machine; numbers above.
 2. **Gate it:** `Settings → Motion graphics` toggle, pinned version, availability
    in `get_environment_status`; no tools exposed when unavailable.
-3. **Ship A with 3 templates** (`lower-third`, `title-card`, `stat-count-up`),
+3. **Shipped:** 3 templates (`lower-third`, `title-card`, `stat-count-up`),
    `list_motion_graphics` + `render_motion_graphic`, and a "Motion graphics"
-   section in the Titles panel.
+   section in the Titles panel. Graphics render on green and import keyed.
 4. **Add C** (grain/vignette overlays) — small, visible win.
 5. **Then B** (whole-sequence) for intros/outros and the "make me a 45 s promo"
    scenario, where the Director composes and renders a hero segment.

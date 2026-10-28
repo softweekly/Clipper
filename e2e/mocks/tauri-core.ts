@@ -16,6 +16,42 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
       return Promise.resolve("bm90LWEtbW9kZWw=" as T);
     case "save_capture_blob":
       return Promise.resolve("C:/mock/recordings/live-capture.webm" as T);
+    case "hyperframes_status":
+      return Promise.resolve({
+        available: true,
+        pinnedVersion: "0.8.214",
+        node: "v24.12.0",
+        cliVersion: "0.8.214",
+        reason: null,
+      } as T);
+    case "list_motion_graphics":
+      return Promise.resolve([
+        {
+          id: "lower-third",
+          label: "Lower Third",
+          description: "Name and role slide in on an accent bar.",
+          defaultDuration: 4,
+          variables: [
+            { name: "name", label: "Name", defaultValue: "Jordan Smith", kind: "text" },
+            { name: "role", label: "Role", defaultValue: "Director", kind: "text" },
+          ],
+        },
+        {
+          id: "title-card",
+          label: "Title Card",
+          description: "Centred title with a subtitle.",
+          defaultDuration: 4,
+          variables: [{ name: "title", label: "Title", defaultValue: "Episode 01", kind: "text" }],
+        },
+      ] as T);
+    case "render_motion_graphic":
+      return Promise.resolve({
+        path: "C:/mock/hyperframes/graphic.mp4",
+        templateId: "lower-third",
+        width: 1920,
+        height: 1080,
+        duration: 4,
+      } as T);
     case "get_app_dirs":
       return Promise.resolve({
         mediaPool: "C:/Users/mock/Videos/Clipper/Media",

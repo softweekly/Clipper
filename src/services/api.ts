@@ -103,6 +103,37 @@ export interface VoiceNoteTranscript {
   source: "whisper" | "elevenlabs";
 }
 
+export interface MotionGraphicVariable {
+  name: string;
+  label: string;
+  defaultValue: string;
+  kind: "text" | "color" | "number";
+}
+
+export interface MotionGraphicTemplate {
+  id: string;
+  label: string;
+  description: string;
+  defaultDuration: number;
+  variables: MotionGraphicVariable[];
+}
+
+export interface RenderedGraphic {
+  path: string;
+  templateId: string;
+  width: number;
+  height: number;
+  duration: number;
+}
+
+export interface HyperframesStatus {
+  available: boolean;
+  pinnedVersion: string;
+  node: string | null;
+  cliVersion: string | null;
+  reason: string | null;
+}
+
 export interface AppDirs {
   /** Folder the AI Director may read media from. */
   mediaPool: string;
@@ -323,6 +354,37 @@ export const api = {
 
   async checkWhisperStatus(): Promise<boolean> {
     return invoke("check_whisper_status");
+  },
+
+  // Motion graphics (HyperFrames) ------------------------------------------
+  async hyperframesStatus(): Promise<HyperframesStatus> {
+    return invoke("hyperframes_status");
+  },
+
+  async listMotionGraphics(): Promise<MotionGraphicTemplate[]> {
+    return invoke("list_motion_graphics");
+  },
+
+  async renderMotionGraphic(options: {
+    templateId: string;
+    variables?: Record<string, string>;
+    duration?: number;
+    width?: number;
+    height?: number;
+    background?: string;
+    quality?: "draft" | "high";
+  }): Promise<RenderedGraphic> {
+    return invoke("render_motion_graphic", {
+      request: {
+        templateId: options.templateId,
+        variables: options.variables ?? {},
+        duration: options.duration ?? null,
+        width: options.width ?? null,
+        height: options.height ?? null,
+        background: options.background ?? null,
+        quality: options.quality ?? null,
+      },
+    });
   },
 
   /** Media-pool and exports folders (created on first use). */

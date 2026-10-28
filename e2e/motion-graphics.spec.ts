@@ -1,0 +1,36 @@
+import { test, expect } from "@playwright/test";
+
+test.describe("Motion graphics (HyperFrames)", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("renders a motion graphic from the Titles panel onto the overlay track", async ({ page }) => {
+    // The panel prompts for the template's primary variable.
+    page.on("dialog", async (dialog) => {
+      await dialog.accept("Ada Lovelace");
+    });
+
+    await page.locator("header").getByRole("button", { name: "Titles", exact: true }).click();
+    await expect(page.getByText("Motion Graphics (HyperFrames)")).toBeVisible();
+
+    // "Lower Third" also exists as a static title template, so target the
+    // motion-graphic entry explicitly.
+    await page.locator('[data-library-item="mg:lower-third"]').click();
+
+    const status = page.locator('[data-testid="titles-status"]');
+    await expect(status).toContainText("Added");
+    await expect(status).toContainText("overlay track");
+
+    // The graphic lands on the overlay track (v2) as a real clip.
+    const overlay = page.locator('[data-testid="timeline-track-v2-dropzone"]');
+    await expect(overlay.locator('[data-testid="timeline-clip"]')).toHaveCount(1);
+  });
+
+  test("keeps the static title cards alongside motion graphics", async ({ page }) => {
+    await page.locator("header").getByRole("button", { name: "Titles", exact: true }).click();
+    await expect(page.getByText("Title Cards")).toBeVisible();
+    await expect(page.getByText("Motion Graphics (HyperFrames)")).toBeVisible();
+  });
+});

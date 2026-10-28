@@ -96,12 +96,16 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                 {category.label}
                 <span className="text-[10px] text-[#666]">{expanded[category.id] ? "−" : "+"}</span>
               </button>
-              {expanded[category.id] && (
+              {/* Categories that arrive after mount (e.g. async templates) default
+                  to expanded, so their items are not silently hidden. */}
+              {expanded[category.id] !== false && (
                 <div className="grid grid-cols-2 gap-2">
                   {category.items.map((item) => (
                     <button
                       key={`${category.id}-${item.id}-${item.label}`}
                       type="button"
+                      data-testid="library-item"
+                      data-library-item={item.id}
                       disabled={item.disabled}
                       onClick={() => onItemClick(item, category)}
                       title={item.description}

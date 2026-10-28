@@ -1,0 +1,624 @@
+//! Motion graphics rendered by the HyperFrames CLI.
+//!
+//! HyperFrames renders video from HTML (a paused GSAP timeline per composition),
+//! which makes it a good fit for short, motion-driven assets: lower thirds, title
+//! cards and stat hits. Clipper keeps owning the edit; this module only produces
+//! assets for the timeline.
+//!
+//! The CLI is invoked through `npx`, so the feature is opt-in and reports its
+//! availability instead of failing silently. See `docs/hyperframes-integration.md`.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Pinned CLI version. Renders stay reproducible and the pin is visible here.
+pub const HYPERFRAMES_VERSION: &str = "0.8.214";
+/// GSAP version referenced by the generated compositions (same pin the CLI scaffold uses).
+const GSAP_VERSION: &str = "3.14.2";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateVariable {
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub default_value: String,
+    /// `text`, `color` or `number`.
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MotionGraphicTemplate {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub default_duration: f64,
+    /// Variables the template accepts (all optional; defaults are used).
+    pub variables: Vec<TemplateVariable>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderedGraphic {
+    pub path: String,
+    pub template_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub duration: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HyperframesStatus {
+    pub available: bool,
+    pub pinned_version: String,
+    /// Node version reported by `node --version`, when present.
+    pub node: Option<String>,
+    /// CLI version reported by the pinned package, when it could be resolved.
+    pub cli_version: Option<String>,
+    pub reason: Option<String>,
+}
+
+fn variable(name: &str, label: &str, default_value: &str, kind: &str) -> TemplateVariable {
+    TemplateVariable {
+        name: name.to_string(),
+        label: label.to_string(),
+        default_value: default_value.to_string(),
+        kind: kind.to_string(),
+    }
+}
+
+/// The curated catalog. Deliberately small: each template is a maintained HTML
+/// generator here rather than a registry block fetched at runtime.
+pub fn templates() -> Vec<MotionGraphicTemplate> {
+    vec![
+        MotionGraphicTemplate {
+            id: "lower-third".to_string(),
+            label: "Lower Third".to_string(),
+            description: "Name and role slide in on an accent bar.".to_string(),
+            default_duration: 4.0,
+            variables: vec![
+                variable("name", "Name", "Jordan Smith", "text"),
+                variable("role", "Role", "Director of Photography", "text"),
+                variable("accent", "Accent colour", "#22c55e", "color"),
+                variable("text_color", "Text colour", "#ffffff", "color"),
+            ],
+        },
+        MotionGraphicTemplate {
+            id: "title-card".to_string(),
+            label: "Title Card".to_string(),
+            description: "Centred title with a subtitle that fades in after it.".to_string(),
+            default_duration: 4.0,
+            variables: vec![
+                variable("title", "Title", "Episode 01", "text"),
+                variable("subtitle", "Subtitle", "The new camera", "text"),
+                variable("accent", "Accent colour", "#22c55e", "color"),
+                variable("text_color", "Text colour", "#ffffff", "color"),
+            ],
+        },
+        MotionGraphicTemplate {
+            id: "stat-count-up".to_string(),
+            label: "Stat Count-Up".to_string(),
+            description: "A number counts up to the value with a supporting label.".to_string(),
+            default_duration: 3.5,
+            variables: vec![
+                variable("value", "Value", "45", "number"),
+                variable("suffix", "Suffix", "%", "text"),
+                variable("label", "Label", "faster exports", "text"),
+                variable("accent", "Accent colour", "#22c55e", "color"),
+                variable("text_color", "Text colour", "#ffffff", "color"),
+            ],
+        },
+    ]
+}
+
+pub fn find_template(id: &str) -> Option<MotionGraphicTemplate> {
+    templates().into_iter().find(|template| template.id == id)
+}
+
+/// Replace `{{name}}` placeholders, HTML-escaping the values.
+fn fill(template: &str, values: &[(String, String)]) -> String {
+    let mut output = template.to_string();
+    for (key, value) in values {
+        output = output.replace(&format!("{{{{{}}}}}", key), value);
+    }
+    output
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn css_color(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim();
+    let valid = trimmed.starts_with('#')
+        && matches!(trimmed.len(), 4 | 7)
+        && trimmed[1..].chars().all(|c| c.is_ascii_hexdigit());
+    if valid {
+        trimmed.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn number(value: &str, fallback: f64) -> String {
+    value
+        .trim()
+        .parse::<f64>()
+        .map(|parsed| format!("{}", parsed))
+        .unwrap_or_else(|_| format!("{}", fallback))
+}
+
+fn variable_map(
+    template: &MotionGraphicTemplate,
+    provided: &std::collections::HashMap<String, String>,
+) -> Vec<(String, String)> {
+    let mut values: Vec<(String, String)> = Vec::new();
+    for variable in &template.variables {
+        let raw = provided
+            .get(&variable.name)
+            .cloned()
+            .unwrap_or_else(|| variable.default_value.clone());
+        let value = match variable.kind.as_str() {
+            "color" => css_color(&raw, &variable.default_value),
+            "number" => number(&raw, 0.0),
+            _ => html_escape(&raw),
+        };
+        values.push((variable.name.clone(), value));
+    }
+    values
+}
+
+/// Build the composition HTML for a template.
+///
+/// Kept pure so the generated markup can be unit-tested without the CLI.
+pub fn build_composition(
+    template_id: &str,
+    variables: &std::collections::HashMap<String, String>,
+    duration: f64,
+    width: u32,
+    height: u32,
+    background: &str,
+) -> Result<String, String> {
+    let template = find_template(template_id)
+        .ok_or_else(|| format!("unknown motion graphic template '{}'", template_id))?;
+
+    let duration = if duration.is_finite() && duration >= 0.5 {
+        duration.min(15.0)
+    } else {
+        template.default_duration
+    };
+    let width = width.clamp(16, 4096);
+    let height = height.clamp(16, 4096);
+    let background = css_color(background, "#00ff00");
+    let composition_id = format!("clipper-{}", template_id);
+
+    let mut values = variable_map(&template, variables);
+    values.push(("duration".to_string(), format!("{:.3}", duration)));
+    values.push(("background".to_string(), background.clone()));
+    values.push(("composition_id".to_string(), composition_id.clone()));
+    values.push(("gsap_version".to_string(), GSAP_VERSION.to_string()));
+
+    let body = match template_id {
+        "lower-third" => LOWER_THIRD_TEMPLATE,
+        "title-card" => TITLE_CARD_TEMPLATE,
+        "stat-count-up" => STAT_TEMPLATE,
+        other => return Err(format!("no composition for template '{}'", other)),
+    };
+
+    let html = fill(COMPOSITION_SHELL, &values);
+    let html = html.replace("{{width}}", &width.to_string());
+    let html = html.replace("{{height}}", &height.to_string());
+    let html = html.replace("{{body}}", &fill(body, &values));
+
+    // Sanity check catches a template that forgot a placeholder.
+    if html.contains("{{") {
+        return Err("internal error: an unresolved placeholder was left in the composition".to_string());
+    }
+    Ok(html)
+}
+
+const COMPOSITION_SHELL: &str = r##"<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{width}}, height={{height}}" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@{{gsap_version}}/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; }
+      #root { position: relative; width: {{width}}px; height: {{height}}px; overflow: hidden;
+              font-family: "Segoe UI", Inter, system-ui, sans-serif; }
+      #backdrop { position: absolute; inset: 0; background: {{background}}; }
+      .stage { position: absolute; inset: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="{{composition_id}}" data-start="0"
+         data-duration="{{duration}}" data-width="{{width}}" data-height="{{height}}">
+      <div id="backdrop" class="clip" data-start="0" data-duration="{{duration}}" data-track-index="0"></div>
+      <div id="scene" class="clip stage" data-start="0" data-duration="{{duration}}" data-track-index="1">
+        {{body}}
+      </div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["{{composition_id}}"] = tl;
+      buildTimeline(tl);
+      tl.seek(0);
+    </script>
+  </body>
+</html>
+"##;
+
+const LOWER_THIRD_TEMPLATE: &str = r##"
+<div id="wrap">
+  <div id="bar"></div>
+  <div id="text">
+    <div id="name">{{name}}</div>
+    <div id="role">{{role}}</div>
+  </div>
+</div>
+<style>
+  #wrap { position: absolute; left: 96px; bottom: 132px; display: flex; align-items: stretch; gap: 0; }
+  #bar { width: 10px; background: {{accent}}; border-radius: 6px; transform-origin: bottom center; }
+  #text { padding-left: 22px; display: flex; flex-direction: column; justify-content: center; }
+  #name { color: {{text_color}}; font-size: 62px; font-weight: 700; line-height: 1.02; }
+  #role { color: {{text_color}}; opacity: 0.78; font-size: 30px; font-weight: 500; margin-top: 10px; }
+</style>
+<script>
+  function buildTimeline(tl) {
+    const hold = {{duration}};
+    tl.fromTo("#bar", { scaleY: 0 }, { scaleY: 1, duration: 0.45, ease: "power3.out" }, 0);
+    tl.fromTo("#text", { x: -40, autoAlpha: 0 }, { x: 0, autoAlpha: 1, duration: 0.5, ease: "power3.out" }, 0.12);
+    tl.to("#text", { autoAlpha: 0, duration: 0.3, ease: "power2.in" }, Math.max(0.6, hold - 0.45));
+    tl.to("#bar", { scaleY: 0, duration: 0.3, ease: "power2.in" }, Math.max(0.6, hold - 0.45));
+  }
+</script>
+"##;
+
+const TITLE_CARD_TEMPLATE: &str = r##"
+<div id="center">
+  <div id="title">{{title}}</div>
+  <div id="subtitle">{{subtitle}}</div>
+  <div id="rule"></div>
+</div>
+<style>
+  #center { position: absolute; inset: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; text-align: center; padding: 0 120px; }
+  #title { color: {{text_color}}; font-size: 104px; font-weight: 800; letter-spacing: -0.02em; }
+  #rule { width: 120px; height: 6px; background: {{accent}}; border-radius: 4px; margin: 28px 0; }
+  #subtitle { color: {{text_color}}; opacity: 0.8; font-size: 38px; font-weight: 500; }
+</style>
+<script>
+  function buildTimeline(tl) {
+    const hold = {{duration}};
+    tl.fromTo("#title", { autoAlpha: 0, scale: 0.94 }, { autoAlpha: 1, scale: 1, duration: 0.6, ease: "power3.out" }, 0);
+    tl.fromTo("#rule", { scaleX: 0 }, { scaleX: 1, duration: 0.4, ease: "power3.out" }, 0.25);
+    tl.fromTo("#subtitle", { autoAlpha: 0, y: 18 }, { autoAlpha: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.4);
+    tl.to("#center", { autoAlpha: 0, duration: 0.35, ease: "power2.in" }, Math.max(0.6, hold - 0.4));
+  }
+</script>
+"##;
+
+const STAT_TEMPLATE: &str = r##"
+<div id="center">
+  <div id="row"><span id="number">0</span><span id="suffix">{{suffix}}</span></div>
+  <div id="label">{{label}}</div>
+</div>
+<style>
+  #center { position: absolute; inset: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; text-align: center; }
+  #row { display: flex; align-items: baseline; color: {{text_color}}; }
+  #number { font-size: 190px; font-weight: 800; letter-spacing: -0.03em; color: {{accent}}; }
+  #suffix { font-size: 96px; font-weight: 700; margin-left: 8px; }
+  #label { color: {{text_color}}; opacity: 0.85; font-size: 40px; font-weight: 500; margin-top: 12px; }
+</style>
+<script>
+  function buildTimeline(tl) {
+    const hold = {{duration}};
+    const target = {{value}};
+    const counter = { value: 0 };
+    const el = document.getElementById("number");
+    tl.fromTo("#center", { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.3, ease: "power2.out" }, 0);
+    tl.to(counter, {
+      value: target,
+      duration: Math.max(0.6, Math.min(1.6, hold - 0.9)),
+      ease: "power2.out",
+      onUpdate: () => { el.textContent = String(Math.round(counter.value)); },
+    }, 0.2);
+    tl.fromTo("#label", { autoAlpha: 0, y: 14 }, { autoAlpha: 1, y: 0, duration: 0.4, ease: "power2.out" }, 0.6);
+    tl.to("#center", { autoAlpha: 0, duration: 0.3, ease: "power2.in" }, Math.max(0.6, hold - 0.35));
+  }
+</script>
+"##;
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+fn run_npx(args: &[String], cwd: &Path) -> std::io::Result<std::process::Output> {
+    // On Windows `npx` is a .cmd shim, which `Command` cannot execute directly.
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("cmd");
+        command.arg("/C").arg("npx");
+        command.args(args).current_dir(cwd);
+        command.output()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut command = Command::new("npx");
+        command.args(args).current_dir(cwd);
+        command.output()
+    }
+}
+
+fn cli_args(args: &[&str]) -> Vec<String> {
+    let mut all = vec!["--yes".to_string(), format!("hyperframes@{}", HYPERFRAMES_VERSION)];
+    all.extend(args.iter().map(|value| value.to_string()));
+    all
+}
+
+/// Report whether motion graphics can be rendered here.
+pub fn status() -> HyperframesStatus {
+    let node = Command::new("node")
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+
+    if node.is_none() {
+        return HyperframesStatus {
+            available: false,
+            pinned_version: HYPERFRAMES_VERSION.to_string(),
+            node: None,
+            cli_version: None,
+            reason: Some("Node.js is not installed or not on PATH".to_string()),
+        };
+    }
+
+    // Resolving the pinned package proves both network access and the CLI.
+    let version = run_npx(&cli_args(&["--version"]), &std::env::temp_dir())
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    HyperframesStatus {
+        available: version.is_some(),
+        pinned_version: HYPERFRAMES_VERSION.to_string(),
+        node,
+        cli_version: version.clone(),
+        reason: if version.is_some() {
+            None
+        } else {
+            Some(
+                "could not run the pinned HyperFrames CLI (needs Node.js and network access the first time)"
+                    .to_string(),
+            )
+        },
+    }
+}
+
+fn project_dir() -> Result<PathBuf, String> {
+    let dir = crate::media_engine::cache_subdir("hyperframes")?
+        .join(format!("render-{}", uuid()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create the render folder: {}", e))?;
+    Ok(dir)
+}
+
+/// Render a motion graphic and return the produced file.
+pub fn render(
+    template_id: &str,
+    variables: std::collections::HashMap<String, String>,
+    duration: f64,
+    width: u32,
+    height: u32,
+    background: &str,
+    quality: &str,
+) -> Result<RenderedGraphic, String> {
+    let html = build_composition(template_id, &variables, duration, width, height, background)?;
+    let project = project_dir()?;
+
+    std::fs::write(project.join("index.html"), html)
+        .map_err(|e| format!("could not write the composition: {}", e))?;
+    std::fs::write(
+        project.join("hyperframes.json"),
+        r#"{
+  "registry": "https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry",
+  "paths": { "blocks": "compositions", "components": "compositions/components", "assets": "assets" }
+}"#,
+    )
+    .map_err(|e| format!("could not write the project manifest: {}", e))?;
+
+    let quality = if quality == "high" { "high" } else { "draft" };
+    let output = project.join("graphic.mp4");
+    let args = cli_args(&[
+        "render",
+        "--quality",
+        quality,
+        "--output",
+        output.to_str().ok_or("invalid output path")?,
+    ]);
+
+    let result = run_npx(&args, &project)
+        .map_err(|e| format!("could not run the HyperFrames CLI: {}", e))?;
+
+    if !result.status.success() || !output.exists() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let detail = format!("{}{}", stdout, stderr);
+        let detail = detail.trim();
+        let detail = detail.chars().take(600).collect::<String>();
+        return Err(format!(
+            "HyperFrames could not render the graphic. {}",
+            if detail.is_empty() {
+                "No output was produced.".to_string()
+            } else {
+                detail
+            }
+        ));
+    }
+
+    let effective_duration = if duration.is_finite() && duration >= 0.5 {
+        duration.min(15.0)
+    } else {
+        find_template(template_id)
+            .map(|template| template.default_duration)
+            .unwrap_or(4.0)
+    };
+
+    Ok(RenderedGraphic {
+        path: output.to_string_lossy().to_string(),
+        template_id: template_id.to_string(),
+        width: width.clamp(16, 4096),
+        height: height.clamp(16, 4096),
+        duration: effective_duration,
+    })
+}
+
+fn uuid() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 8];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn catalog_ids_are_unique_and_renderable() {
+        let templates = templates();
+        assert!(templates.len() >= 3);
+
+        let mut ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
+        ids.sort_unstable();
+        let unique = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), unique, "duplicate template ids");
+
+        for template in templates {
+            let html = build_composition(
+                &template.id,
+                &HashMap::new(),
+                template.default_duration,
+                1920,
+                1080,
+                "#00ff00",
+            )
+            .unwrap_or_else(|error| panic!("{} failed: {}", template.id, error));
+            assert!(html.contains("data-composition-id=\"clipper-"), "{}", template.id);
+            assert!(html.contains("window.__timelines["), "{}", template.id);
+            assert!(!html.contains("{{"), "{} left a placeholder", template.id);
+        }
+    }
+
+    #[test]
+    fn generated_html_uses_the_requested_size_duration_and_background() {
+        let html = build_composition("title-card", &HashMap::new(), 3.0, 1080, 1920, "#000000")
+            .expect("composition");
+
+        assert!(html.contains("data-width=\"1080\""));
+        assert!(html.contains("data-height=\"1920\""));
+        assert!(html.contains("data-duration=\"3.000\""));
+        assert!(html.contains("background: #000000"));
+        assert_eq!(html.matches("class=\"clip").count(), 2);
+    }
+
+    #[test]
+    fn variables_are_escaped_and_colours_validated() {
+        let mut vars = HashMap::new();
+        vars.insert("name".to_string(), "<script>alert(1)</script>".to_string());
+        vars.insert("accent".to_string(), "javascript:evil".to_string());
+
+        let html = build_composition("lower-third", &vars, 4.0, 1920, 1080, "#00ff00").expect("html");
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        // Invalid colours fall back to the template default.
+        assert!(html.contains("#22c55e"));
+        assert!(!html.contains("javascript:evil"));
+    }
+
+    #[test]
+    fn durations_are_clamped_to_a_sane_range() {
+        let long = build_composition("title-card", &HashMap::new(), 600.0, 1920, 1080, "#00ff00")
+            .expect("html");
+        assert!(long.contains("data-duration=\"15.000\""));
+
+        let tiny = build_composition("title-card", &HashMap::new(), 0.01, 1920, 1080, "#00ff00")
+            .expect("html");
+        // Falls back to the template default (4s).
+        assert!(tiny.contains("data-duration=\"4.000\""));
+    }
+
+    #[test]
+    fn unknown_template_is_rejected() {
+        let error = build_composition("nope", &HashMap::new(), 4.0, 1920, 1080, "#00ff00")
+            .expect_err("should fail");
+        assert!(error.contains("unknown motion graphic template"));
+    }
+
+    #[test]
+    fn numeric_variables_are_validated() {
+        let mut vars = HashMap::new();
+        vars.insert("value".to_string(), "abc".to_string());
+        let html = build_composition("stat-count-up", &vars, 3.0, 1920, 1080, "#00ff00").expect("html");
+        assert!(html.contains("const target = 0;"));
+    }
+
+    /// Opt-in end-to-end render: needs Node.js and network access for `npx`.
+    ///
+    /// Run with:
+    /// `cargo test --lib hyperframes::tests::renders_a_lower_third -- --ignored --nocapture`
+    #[test]
+    #[ignore = "renders through the HyperFrames CLI (Node.js + network)"]
+    fn renders_a_lower_third_through_the_cli() {
+        let mut vars = HashMap::new();
+        vars.insert("name".to_string(), "Ada Lovelace".to_string());
+        vars.insert("role".to_string(), "Analyst".to_string());
+
+        let graphic = render("lower-third", vars, 2.0, 1280, 720, "#00ff00", "draft")
+            .expect("render should succeed");
+
+        let path = Path::new(&graphic.path);
+        assert!(path.exists(), "output should exist at {}", graphic.path);
+        let size = std::fs::metadata(path).expect("metadata").len();
+        assert!(size > 5_000, "output should not be empty (was {} bytes)", size);
+
+        // The CLI writes real video: probe the duration with ffprobe.
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+                path.to_str().expect("path"),
+            ])
+            .output();
+        if let Ok(probe) = probe {
+            let text = String::from_utf8_lossy(&probe.stdout);
+            let duration: f64 = text.trim().parse().unwrap_or(0.0);
+            assert!(
+                (duration - 2.0).abs() < 0.5,
+                "expected a ~2s graphic, ffprobe reported {}",
+                duration
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap_or(Path::new(".")));
+    }
+}

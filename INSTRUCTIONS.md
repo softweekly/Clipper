@@ -281,6 +281,33 @@ already in use is rejected with a message naming the action that owns it.
 - **Stickers** tab: pick a colour, then click any built-in shape to place it above the video at the playhead. **Import Sticker** copies your own PNG/WebP/GIF/JPG into the library; imported stickers can be removed with the trash button on hover.
 - **Templates** tab: choose an intro, lower third, outro, or social template. Clipper prompts for the text of each layer and creates editable text clips with entrance animations at the playhead.
 
+### Motion graphics (HyperFrames)
+
+The **Titles** panel has a *Motion Graphics (HyperFrames)* section with three
+animated graphics: **Lower Third**, **Title Card** and **Stat Count-Up**. They are
+rendered from HTML by HyperFrames, so they have real motion (wipes, count-ups,
+fades) rather than static text.
+
+Click one, enter the main text, and it renders and lands on the overlay track:
+
+- Rendering runs the pinned HyperFrames CLI through `npx`, so the **first run can
+  take 30–60 s** and needs Node.js plus network access; later runs are cached.
+- The graphic is rendered on **green** and imported with the **Chroma Key** effect
+  enabled, so it keys over your footage and stays adjustable (colour, similarity,
+  blend). Pass `background: "#000000"` on the tool for a light-on-black design,
+  which is blended with *screen* mode instead.
+- Output size defaults to the project's 1920×1080 and duration to the template's
+  default (3.5–4 s); both are adjustable.
+
+The AI Director can use the same thing:
+
+- *“Add a lower third for Ada Lovelace, Analyst.”*
+- *“Put a title card on screen for 3 seconds.”*
+- *“Show a count-up of 45% faster exports.”*
+
+It calls `list_motion_graphics` to see the templates and `render_motion_graphic`
+to produce one.
+
 ### Audio tracks and music
 
 MP3/WAV/M4A files import like any other media and live on **audio tracks** (A1):

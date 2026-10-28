@@ -1931,8 +1931,7 @@ pub fn ensure_app_dirs() -> Result<AppDirs, String> {
     let dirs = app_dirs_under(&base);
 
     for path in [&dirs.media_pool, &dirs.exports] {
-        std::fs::create_dir_all(path)
-            .map_err(|e| format!("could not create {}: {}", path, e))?;
+        std::fs::create_dir_all(path).map_err(|e| format!("could not create {}: {}", path, e))?;
     }
     Ok(dirs)
 }
@@ -2649,8 +2648,14 @@ mod app_dirs_tests {
         let exports = std::path::PathBuf::from(&dirs.exports);
 
         // Compare path components so the test works on either path separator.
-        assert_eq!(media.file_name().and_then(|name| name.to_str()), Some("Media"));
-        assert_eq!(exports.file_name().and_then(|name| name.to_str()), Some("Exports"));
+        assert_eq!(
+            media.file_name().and_then(|name| name.to_str()),
+            Some("Media")
+        );
+        assert_eq!(
+            exports.file_name().and_then(|name| name.to_str()),
+            Some("Exports")
+        );
         assert_eq!(media.parent(), exports.parent());
         assert_eq!(
             media.parent().and_then(|parent| parent.file_name()),
