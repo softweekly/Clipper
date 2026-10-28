@@ -114,7 +114,13 @@ export interface MotionGraphicTemplate {
   id: string;
   label: string;
   description: string;
+  /** `motion` for title-like graphics, `overlay` for full-frame textures. */
+  category: "motion" | "overlay";
   defaultDuration: number;
+  /** Backdrop the template renders on. */
+  defaultBackground: string;
+  /** Suggested compositing when imported: normal, screen or multiply. */
+  blendMode: string;
   variables: MotionGraphicVariable[];
 }
 
@@ -124,6 +130,9 @@ export interface RenderedGraphic {
   width: number;
   height: number;
   duration: number;
+  /** Backdrop it was rendered on (green means "key it out"). */
+  background: string;
+  blendMode: string;
 }
 
 export interface HyperframesStatus {
@@ -371,6 +380,7 @@ export const api = {
     duration?: number;
     width?: number;
     height?: number;
+    /** Omit to let the template choose (green/black/white). */
     background?: string;
     quality?: "draft" | "high";
   }): Promise<RenderedGraphic> {

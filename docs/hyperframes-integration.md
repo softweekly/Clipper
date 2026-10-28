@@ -123,7 +123,7 @@ transcript. More work (per-word timing, karaoke), high perceived quality.
 | `npx` at runtime = network + supply-chain surface | pin an exact CLI version, run `check` before `render`, fail closed with a clear message when offline |
 | Browser dependency (~150–300 MB) | treat as optional; surface availability in `get_environment_status`, disable the tools when missing |
 | Render ≈ 1.6× realtime | restrict to assets ≤ 15 s; show progress; keep quality `draft` for previews and `high` only for export |
-| GSAP via CDN in scaffolds | vendor GSAP into the template generator |
+| GSAP via CDN in scaffolds | **Done** — `src-tauri/vendor/gsap.min.js` is inlined into every composition |
 | Two sources of truth (HTML timeline vs our JSON timeline) | assets only; never let a composition own the edit |
 | Long-term maintenance | keep templates in-repo and versioned, not fetched from a registry at runtime |
 
@@ -135,7 +135,7 @@ transcript. More work (per-word timing, karaoke), high perceived quality.
 3. **Shipped:** 3 templates (`lower-third`, `title-card`, `stat-count-up`),
    `list_motion_graphics` + `render_motion_graphic`, and a "Motion graphics"
    section in the Titles panel. Graphics render on green and import keyed.
-4. **Add C** (grain/vignette overlays) — small, visible win.
+4. **Shipped:** grain + vignette overlays (screen/multiply blends).
 5. **Then B** (whole-sequence) for intros/outros and the "make me a 45 s promo"
    scenario, where the Director composes and renders a hero segment.
 

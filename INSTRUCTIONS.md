@@ -283,8 +283,9 @@ already in use is rejected with a message naming the action that owns it.
 
 ### Motion graphics (HyperFrames)
 
-The **Titles** panel has a *Motion Graphics (HyperFrames)* section with three
-animated graphics: **Lower Third**, **Title Card** and **Stat Count-Up**. They are
+The **Titles** panel has a *Motion Graphics (HyperFrames)* section with five
+templates: **Lower Third**, **Title Card**, **Stat Count-Up**, **Film Grain** and
+**Vignette**. They are
 rendered from HTML by HyperFrames, so they have real motion (wipes, count-ups,
 fades) rather than static text.
 
@@ -292,10 +293,14 @@ Click one, enter the main text, and it renders and lands on the overlay track:
 
 - Rendering runs the pinned HyperFrames CLI through `npx`, so the **first run can
   take 30–60 s** and needs Node.js plus network access; later runs are cached.
-- The graphic is rendered on **green** and imported with the **Chroma Key** effect
-  enabled, so it keys over your footage and stays adjustable (colour, similarity,
-  blend). Pass `background: "#000000"` on the tool for a light-on-black design,
-  which is blended with *screen* mode instead.
+- Titles render on **green** and import with the **Chroma Key** effect enabled, so
+  they key over your footage and stay adjustable. The **overlays** work
+  differently: *Film Grain* renders on black and imports with **screen** blend,
+  *Vignette* renders on white and imports with **multiply** blend — both are
+  already finished, so no keying is involved (and no prompt: they only have
+  numeric settings).
+- GSAP is **vendored into the composition** (no CDN), so a render needs no network
+  once the HyperFrames CLI itself is cached.
 - Output size defaults to the project's 1920×1080 and duration to the template's
   default (3.5–4 s); both are adjustable.
 

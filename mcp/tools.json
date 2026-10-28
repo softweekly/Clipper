@@ -130,7 +130,7 @@
     },
     {
       "name": "render_motion_graphic",
-      "description": "Render an animated motion graphic with HyperFrames and place it on an overlay track above the video. Takes 30-60s on first use (it runs npx). Background defaults to green so the graphic stays keyable; pass '#000000' for light-on-black graphics, which are blended with screen mode instead.",
+      "description": "Render a motion graphic or overlay with HyperFrames and place it on an overlay track. Templates: lower-third, title-card, stat-count-up (green backdrop, keyed on import), grain-overlay (screen blend) and vignette (multiply blend). Takes 30-60s on first use (it runs npx). Omit 'background' to let the template choose its own backdrop.",
       "readOnly": false,
       "inputSchema": {
         "type": "object",
@@ -162,7 +162,7 @@
           },
           "background": {
             "type": "string",
-            "default": "#00ff00"
+            "description": "Backdrop colour; omit to use the template's default (green/black/white)."
           },
           "quality": {
             "type": "string",

@@ -15,7 +15,9 @@ use std::process::Command;
 /// Pinned CLI version. Renders stay reproducible and the pin is visible here.
 pub const HYPERFRAMES_VERSION: &str = "0.8.214";
 /// GSAP version referenced by the generated compositions (same pin the CLI scaffold uses).
-const GSAP_VERSION: &str = "3.14.2";
+/// GSAP is vendored (`src-tauri/vendor/gsap.min.js`) and inlined into every
+/// composition, so rendering does not depend on a CDN.
+const GSAP_SOURCE: &str = include_str!("../vendor/gsap.min.js");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,7 +36,12 @@ pub struct MotionGraphicTemplate {
     pub id: String,
     pub label: String,
     pub description: String,
+    /// `motion` (a title-like graphic) or `overlay` (a full-frame texture).
+    pub category: String,
     pub default_duration: f64,
+    /// Backdrop the template is rendered on, and how it should be composited.
+    pub default_background: String,
+    pub blend_mode: String,
     /// Variables the template accepts (all optional; defaults are used).
     pub variables: Vec<TemplateVariable>,
 }
@@ -47,6 +54,10 @@ pub struct RenderedGraphic {
     pub width: u32,
     pub height: u32,
     pub duration: f64,
+    /// Backdrop the graphic was rendered on (green means it should be keyed).
+    pub background: String,
+    /// Suggested compositing for the imported clip (normal/screen/multiply).
+    pub blend_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +87,9 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
     vec![
         MotionGraphicTemplate {
             id: "lower-third".to_string(),
+            category: "motion".to_string(),
+            default_background: "#00ff00".to_string(),
+            blend_mode: "normal".to_string(),
             label: "Lower Third".to_string(),
             description: "Name and role slide in on an accent bar.".to_string(),
             default_duration: 4.0,
@@ -88,6 +102,9 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
         },
         MotionGraphicTemplate {
             id: "title-card".to_string(),
+            category: "motion".to_string(),
+            default_background: "#00ff00".to_string(),
+            blend_mode: "normal".to_string(),
             label: "Title Card".to_string(),
             description: "Centred title with a subtitle that fades in after it.".to_string(),
             default_duration: 4.0,
@@ -100,6 +117,9 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
         },
         MotionGraphicTemplate {
             id: "stat-count-up".to_string(),
+            category: "motion".to_string(),
+            default_background: "#00ff00".to_string(),
+            blend_mode: "normal".to_string(),
             label: "Stat Count-Up".to_string(),
             description: "A number counts up to the value with a supporting label.".to_string(),
             default_duration: 3.5,
@@ -110,6 +130,26 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
                 variable("accent", "Accent colour", "#22c55e", "color"),
                 variable("text_color", "Text colour", "#ffffff", "color"),
             ],
+        },
+        MotionGraphicTemplate {
+            id: "grain-overlay".to_string(),
+            category: "overlay".to_string(),
+            default_background: "#000000".to_string(),
+            blend_mode: "screen".to_string(),
+            label: "Film Grain".to_string(),
+            description: "Animated grain texture to lay over footage (screen blend).".to_string(),
+            default_duration: 8.0,
+            variables: vec![variable("opacity", "Opacity", "0.35", "number")],
+        },
+        MotionGraphicTemplate {
+            id: "vignette".to_string(),
+            category: "overlay".to_string(),
+            default_background: "#ffffff".to_string(),
+            blend_mode: "multiply".to_string(),
+            label: "Vignette".to_string(),
+            description: "Soft darkened edges to focus the frame (multiply blend).".to_string(),
+            default_duration: 8.0,
+            variables: vec![variable("strength", "Strength", "0.55", "number")],
         },
     ]
 }
@@ -204,12 +244,13 @@ pub fn build_composition(
     values.push(("duration".to_string(), format!("{:.3}", duration)));
     values.push(("background".to_string(), background.clone()));
     values.push(("composition_id".to_string(), composition_id.clone()));
-    values.push(("gsap_version".to_string(), GSAP_VERSION.to_string()));
 
     let body = match template_id {
         "lower-third" => LOWER_THIRD_TEMPLATE,
         "title-card" => TITLE_CARD_TEMPLATE,
         "stat-count-up" => STAT_TEMPLATE,
+        "grain-overlay" => GRAIN_TEMPLATE,
+        "vignette" => VIGNETTE_TEMPLATE,
         other => return Err(format!("no composition for template '{}'", other)),
     };
 
@@ -218,11 +259,18 @@ pub fn build_composition(
     let html = html.replace("{{height}}", &height.to_string());
     let html = html.replace("{{body}}", &fill(body, &values));
 
-    // Sanity check catches a template that forgot a placeholder.
-    if html.contains("{{") {
-        return Err("internal error: an unresolved placeholder was left in the composition".to_string());
+    // Sanity check catches a template that forgot a placeholder. The vendored
+    // library is injected afterwards so its contents can never be mistaken for
+    // an unresolved placeholder.
+    if !html.contains("{{gsap_source}}") {
+        return Err("internal error: the composition is missing its script slot".to_string());
     }
-    Ok(html)
+    if html.replace("{{gsap_source}}", "").contains("{{") {
+        return Err(
+            "internal error: an unresolved placeholder was left in the composition".to_string(),
+        );
+    }
+    Ok(html.replace("{{gsap_source}}", GSAP_SOURCE))
 }
 
 const COMPOSITION_SHELL: &str = r##"<!doctype html>
@@ -230,7 +278,7 @@ const COMPOSITION_SHELL: &str = r##"<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width={{width}}, height={{height}}" />
-    <script src="https://cdn.jsdelivr.net/npm/gsap@{{gsap_version}}/dist/gsap.min.js"></script>
+    <script>{{gsap_source}}</script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; }
@@ -308,6 +356,44 @@ const TITLE_CARD_TEMPLATE: &str = r##"
 </script>
 "##;
 
+const GRAIN_TEMPLATE: &str = r##"
+<svg id="grain" width="100%" height="100%" preserveAspectRatio="none">
+  <filter id="noise">
+    <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="7" />
+    <feColorMatrix type="saturate" values="0" />
+  </filter>
+  <rect width="100%" height="100%" filter="url(#noise)" />
+</svg>
+<style>
+  #grain { position: absolute; inset: -12%; opacity: {{opacity}}; }
+</style>
+<script>
+  function buildTimeline(tl) {
+    // Deterministic drift: two fixed offsets, no randomness or clocks.
+    tl.fromTo("#grain", { x: 0, y: 0 }, { x: 14, y: -10, duration: {{duration}}, ease: "none" }, 0);
+  }
+</script>
+"##;
+
+const VIGNETTE_TEMPLATE: &str = r##"
+<div id="vignette"></div>
+<style>
+  #vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at center,
+      rgba(255, 255, 255, 0) 38%,
+      rgba(0, 0, 0, {{strength}}) 100%);
+  }
+</style>
+<script>
+  function buildTimeline(tl) {
+    const hold = {{duration}};
+    tl.fromTo("#vignette", { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.5, ease: "power2.out" }, 0);
+    tl.to("#vignette", { autoAlpha: 1, duration: Math.max(0.1, hold - 0.5) }, 0.5);
+  }
+</script>
+"##;
+
 const STAT_TEMPLATE: &str = r##"
 <div id="center">
   <div id="row"><span id="number">0</span><span id="suffix">{{suffix}}</span></div>
@@ -362,7 +448,10 @@ fn run_npx(args: &[String], cwd: &Path) -> std::io::Result<std::process::Output>
 }
 
 fn cli_args(args: &[&str]) -> Vec<String> {
-    let mut all = vec!["--yes".to_string(), format!("hyperframes@{}", HYPERFRAMES_VERSION)];
+    let mut all = vec![
+        "--yes".to_string(),
+        format!("hyperframes@{}", HYPERFRAMES_VERSION),
+    ];
     all.extend(args.iter().map(|value| value.to_string()));
     all
 }
@@ -410,23 +499,35 @@ pub fn status() -> HyperframesStatus {
 }
 
 fn project_dir() -> Result<PathBuf, String> {
-    let dir = crate::media_engine::cache_subdir("hyperframes")?
-        .join(format!("render-{}", uuid()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create the render folder: {}", e))?;
+    let dir = crate::media_engine::cache_subdir("hyperframes")?.join(format!("render-{}", uuid()));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create the render folder: {}", e))?;
     Ok(dir)
 }
 
 /// Render a motion graphic and return the produced file.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     template_id: &str,
     variables: std::collections::HashMap<String, String>,
     duration: f64,
     width: u32,
     height: u32,
-    background: &str,
+    background: Option<&str>,
     quality: &str,
 ) -> Result<RenderedGraphic, String> {
-    let html = build_composition(template_id, &variables, duration, width, height, background)?;
+    let template = find_template(template_id)
+        .ok_or_else(|| format!("unknown motion graphic template '{}'", template_id))?;
+
+    // Overlays pick their own backdrop (black for grain, white for a vignette);
+    // motion graphics default to green so they stay keyable.
+    let background = background
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&template.default_background)
+        .to_string();
+
+    let html = build_composition(template_id, &variables, duration, width, height, &background)?;
     let project = project_dir()?;
 
     std::fs::write(project.join("index.html"), html)
@@ -483,6 +584,8 @@ pub fn render(
         width: width.clamp(16, 4096),
         height: height.clamp(16, 4096),
         duration: effective_duration,
+        background,
+        blend_mode: template.blend_mode,
     })
 }
 
@@ -519,7 +622,11 @@ mod tests {
                 "#00ff00",
             )
             .unwrap_or_else(|error| panic!("{} failed: {}", template.id, error));
-            assert!(html.contains("data-composition-id=\"clipper-"), "{}", template.id);
+            assert!(
+                html.contains("data-composition-id=\"clipper-"),
+                "{}",
+                template.id
+            );
             assert!(html.contains("window.__timelines["), "{}", template.id);
             assert!(!html.contains("{{"), "{} left a placeholder", template.id);
         }
@@ -543,7 +650,8 @@ mod tests {
         vars.insert("name".to_string(), "<script>alert(1)</script>".to_string());
         vars.insert("accent".to_string(), "javascript:evil".to_string());
 
-        let html = build_composition("lower-third", &vars, 4.0, 1920, 1080, "#00ff00").expect("html");
+        let html =
+            build_composition("lower-third", &vars, 4.0, 1920, 1080, "#00ff00").expect("html");
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         // Invalid colours fall back to the template default.
@@ -564,6 +672,47 @@ mod tests {
     }
 
     #[test]
+    fn overlay_templates_carry_their_own_backdrop_and_blend() {
+        let grain = find_template("grain-overlay").expect("grain");
+        assert_eq!(grain.category, "overlay");
+        assert_eq!(grain.default_background, "#000000");
+        assert_eq!(grain.blend_mode, "screen");
+
+        let vignette = find_template("vignette").expect("vignette");
+        assert_eq!(vignette.default_background, "#ffffff");
+        assert_eq!(vignette.blend_mode, "multiply");
+
+        // Motion graphics stay keyable.
+        let lower = find_template("lower-third").expect("lower");
+        assert_eq!(lower.category, "motion");
+        assert_eq!(lower.default_background, "#00ff00");
+        assert_eq!(lower.blend_mode, "normal");
+
+        // Overlays render without text placeholders.
+        let html = build_composition("grain-overlay", &HashMap::new(), 8.0, 1920, 1080, "#000000")
+            .expect("grain html");
+        assert!(html.contains("feTurbulence"));
+        assert!(html.contains("background: #000000"));
+    }
+
+    #[test]
+    fn gsap_is_inlined_and_the_cdn_is_not_used() {
+        let html = build_composition("title-card", &HashMap::new(), 4.0, 1920, 1080, "#00ff00")
+            .expect("composition");
+
+        assert!(
+            !html.contains("cdn.jsdelivr.net"),
+            "compositions must not depend on a CDN"
+        );
+        assert!(html.contains("gsap.timeline"), "the runtime should be inlined");
+        assert!(
+            html.len() > 60_000,
+            "expected the inlined library, got {} bytes",
+            html.len()
+        );
+    }
+
+    #[test]
     fn unknown_template_is_rejected() {
         let error = build_composition("nope", &HashMap::new(), 4.0, 1920, 1080, "#00ff00")
             .expect_err("should fail");
@@ -574,7 +723,8 @@ mod tests {
     fn numeric_variables_are_validated() {
         let mut vars = HashMap::new();
         vars.insert("value".to_string(), "abc".to_string());
-        let html = build_composition("stat-count-up", &vars, 3.0, 1920, 1080, "#00ff00").expect("html");
+        let html =
+            build_composition("stat-count-up", &vars, 3.0, 1920, 1080, "#00ff00").expect("html");
         assert!(html.contains("const target = 0;"));
     }
 
@@ -589,13 +739,17 @@ mod tests {
         vars.insert("name".to_string(), "Ada Lovelace".to_string());
         vars.insert("role".to_string(), "Analyst".to_string());
 
-        let graphic = render("lower-third", vars, 2.0, 1280, 720, "#00ff00", "draft")
+        let graphic = render("lower-third", vars, 2.0, 1280, 720, Some("#00ff00"), "draft")
             .expect("render should succeed");
 
         let path = Path::new(&graphic.path);
         assert!(path.exists(), "output should exist at {}", graphic.path);
         let size = std::fs::metadata(path).expect("metadata").len();
-        assert!(size > 5_000, "output should not be empty (was {} bytes)", size);
+        assert!(
+            size > 5_000,
+            "output should not be empty (was {} bytes)",
+            size
+        );
 
         // The CLI writes real video: probe the duration with ffprobe.
         let probe = Command::new("ffprobe")

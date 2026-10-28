@@ -449,9 +449,10 @@ struct RenderMotionGraphicRequest {
     width: u32,
     #[serde(default = "default_graphic_height")]
     height: u32,
-    /// Backdrop colour; green keeps the graphic keyable.
-    #[serde(default = "default_graphic_background")]
-    background: String,
+    /// Backdrop colour. Omitted means "let the template decide" (green for
+    /// motion graphics, black for grain, white for a vignette).
+    #[serde(default)]
+    background: Option<String>,
     #[serde(default = "default_graphic_quality")]
     quality: String,
 }
@@ -466,10 +467,6 @@ fn default_graphic_width() -> u32 {
 
 fn default_graphic_height() -> u32 {
     1080
-}
-
-fn default_graphic_background() -> String {
-    "#00ff00".to_string()
 }
 
 fn default_graphic_quality() -> String {
@@ -487,7 +484,7 @@ async fn render_motion_graphic(
             request.duration,
             request.width,
             request.height,
-            &request.background,
+            request.background.as_deref(),
             &request.quality,
         )
     })

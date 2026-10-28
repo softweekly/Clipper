@@ -105,6 +105,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] Tools `list_motion_graphics` (read-only catalog) and `render_motion_graphic` (render → import → place on the overlay track), so the Director can add animated titles
 - [x] Graphics render on green and import with the Chroma Key effect (or black + screen blend mode), keeping them editable in the timeline
 - [x] Titles panel section with render status; template variables are validated and HTML-escaped, durations clamped to 0.5–15 s
+- [x] **GSAP vendored** (`src-tauri/vendor/gsap.min.js`, inlined into every composition) — renders no longer depend on a CDN
+- [x] **Overlay templates**: *Film Grain* (black backdrop, screen blend) and *Vignette* (white backdrop, multiply blend); templates carry their own `category`, `defaultBackground` and `blendMode`, and the importer composites accordingly instead of always keying green
 - [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
 
 ### Audio & Folders
@@ -340,11 +342,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 211 tests passing |
+| `npm test` | ✅ 214 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 79 tests passing |
+| `cargo test --all-targets` | ✅ 81 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

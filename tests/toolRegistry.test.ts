@@ -5,7 +5,7 @@ import { buildSourceWindows, findTranscriptMatches } from "../src/lib/transcript
 import type { MediaAsset } from "../src/types/project";
 
 jest.mock("@tauri-apps/api/core", () => ({
-  invoke: jest.fn(async (command: string) => {
+  invoke: jest.fn(async (command: string, _args?: unknown) => {
     switch (command) {
       case "get_media_metadata":
         return { format: { duration: 12 }, streams: [{ width: 3840, height: 2160 }] };
@@ -41,6 +41,42 @@ jest.mock("@tauri-apps/api/core", () => ({
         return [
           { id: "a", name: "Star", path: "C:/stickers/star.png", kind: "builtin", shape: "star" },
         ];
+      case "list_motion_graphics":
+        return [
+          {
+            id: "lower-third",
+            label: "Lower Third",
+            description: "Name and role",
+            category: "motion",
+            defaultDuration: 4,
+            defaultBackground: "#00ff00",
+            blendMode: "normal",
+            variables: [{ name: "name", label: "Name", defaultValue: "Ada", kind: "text" }],
+          },
+          {
+            id: "grain-overlay",
+            label: "Film Grain",
+            description: "Grain",
+            category: "overlay",
+            defaultDuration: 8,
+            defaultBackground: "#000000",
+            blendMode: "screen",
+            variables: [],
+          },
+        ];
+      case "render_motion_graphic": {
+        const request = (_args as { request?: { templateId?: string } })?.request;
+        const overlay = request?.templateId === "grain-overlay";
+        return {
+          path: "C:/mock/hyperframes/graphic.mp4",
+          templateId: request?.templateId ?? "lower-third",
+          width: 1920,
+          height: 1080,
+          duration: overlay ? 8 : 4,
+          background: overlay ? "#000000" : "#00ff00",
+          blendMode: overlay ? "screen" : "normal",
+        };
+      }
       case "list_elevenlabs_voices":
         return [
           { voiceId: "v-kevin", name: "Kevin - Warm, Friendly", category: "premade" },
@@ -814,5 +850,50 @@ describe("transcript-driven editing", () => {
     const matches = result.matches as Record<string, unknown>[];
     expect(matches.length).toBeGreaterThan(0);
     expect(matches[0].score).toBeGreaterThan(0.75);
+  });
+});
+
+describe("motion graphics", () => {
+  beforeEach(() => {
+    seed();
+  });
+
+  it("lists the catalog", async () => {
+    const outcome = await executeTool("list_motion_graphics", {});
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.count).toBe(2);
+    const templates = result.templates as Record<string, unknown>[];
+    expect(templates.map((tpl) => tpl.id)).toEqual(["lower-third", "grain-overlay"]);
+  });
+
+  it("keys a green-backed title graphic", async () => {
+    const outcome = await executeTool("render_motion_graphic", {
+      template_id: "lower-third",
+      variables: { name: "Ada" },
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const clip = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v2")
+      ?.clips[0];
+    expect(clip?.effects.find((effect) => effect.id === "chroma-key")).toBeDefined();
+    expect((outcome.result as Record<string, unknown>).keyed).toBe(true);
+  });
+
+  it("composites an overlay with its blend mode instead of keying", async () => {
+    const outcome = await executeTool("render_motion_graphic", {
+      template_id: "grain-overlay",
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const clip = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v2")
+      ?.clips[0];
+    expect(clip?.effects.find((effect) => effect.id === "chroma-key")).toBeUndefined();
+    const blend = clip?.effects.find((effect) => effect.id === "blend-mode");
+    expect(blend?.params.value).toBe("screen");
+    expect((outcome.result as Record<string, unknown>).background).toBe("#000000");
   });
 });

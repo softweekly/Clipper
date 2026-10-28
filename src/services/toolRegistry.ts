@@ -551,16 +551,19 @@ const renderMotionGraphic: ToolHandler = async (args) => {
     duration: num(args, "duration"),
     width: num(args, "width"),
     height: num(args, "height"),
-    background,
+    background: background === "#00ff00" && args.background === undefined ? undefined : background,
     quality: (str(args, "quality") as "draft" | "high" | undefined) ?? "draft",
   });
 
   const asset = await importMediaPath(result.path);
   store().addAsset(asset);
 
-  // Green is composited on purpose so the graphic stays keyable; a black
-  // backdrop is a light-on-black design that blends better with screen mode.
-  const keyTheGreen = background.trim().toLowerCase() !== "#000000";
+  // The backend reports the backdrop it actually used: green means the graphic
+  // should be keyed out, anything else uses the template's blend mode
+  // (screen for grain, multiply for a vignette).
+  const renderedBackground = (result.background ?? "#00ff00").trim().toLowerCase();
+  const keyTheGreen = renderedBackground === "#00ff00" || renderedBackground === "#0f0";
+  const blendMode = result.blendMode ?? "normal";
   let clip: ToolArgumentValue = null;
 
   if (bool(args, "add_to_timeline") ?? true) {
@@ -574,7 +577,9 @@ const renderMotionGraphic: ToolHandler = async (args) => {
       layer: 1,
       effects: keyTheGreen
         ? [makeEffect("chroma-key", "color", { color: "#00ff00", similarity: 0.3, blend: 0.1 })]
-        : [makeEffect("blend-mode", "transform", { value: "screen" })],
+        : blendMode === "normal"
+          ? []
+          : [makeEffect("blend-mode", "transform", { value: blendMode })],
       opacity: 1,
       volume: 0,
       transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
@@ -592,6 +597,8 @@ const renderMotionGraphic: ToolHandler = async (args) => {
     height: result.height,
     duration: result.duration,
     keyed: keyTheGreen,
+    background: renderedBackground,
+    blend_mode: blendMode,
     clip,
   };
 };

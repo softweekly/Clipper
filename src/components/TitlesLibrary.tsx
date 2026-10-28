@@ -101,10 +101,10 @@ export const TitlesLibrary: React.FC = () => {
     const template = motionGraphics.find((entry) => entry.id === templateId);
     if (!template) return;
 
-    // Ask for the template's first text-ish variable so the click produces
-    // something meaningful; the rest keep their defaults.
-    const primary =
-      template.variables.find((variable) => variable.kind === "text") ?? template.variables[0];
+    // Ask for the template's primary *text* variable so the click produces
+    // something meaningful. Overlays (grain, vignette) have only numeric
+    // settings, so they render straight away with their defaults.
+    const primary = template.variables.find((variable) => variable.kind === "text");
     const variables: Record<string, string> = {};
     if (primary) {
       const value = window.prompt(`${template.label} — ${primary.label}`, primary.defaultValue);

@@ -27,6 +27,16 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
     case "list_motion_graphics":
       return Promise.resolve([
         {
+          id: "grain-overlay",
+          label: "Film Grain",
+          description: "Animated grain texture (screen blend).",
+          category: "overlay",
+          defaultDuration: 8,
+          defaultBackground: "#000000",
+          blendMode: "screen",
+          variables: [{ name: "opacity", label: "Opacity", defaultValue: "0.35", kind: "number" }],
+        },
+        {
           id: "lower-third",
           label: "Lower Third",
           description: "Name and role slide in on an accent bar.",
@@ -44,14 +54,20 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
           variables: [{ name: "title", label: "Title", defaultValue: "Episode 01", kind: "text" }],
         },
       ] as T);
-    case "render_motion_graphic":
+    case "render_motion_graphic": {
+      const templateId =
+        ((_args as { request?: { templateId?: string } })?.request?.templateId) ?? "lower-third";
+      const overlay = templateId === "grain-overlay" || templateId === "vignette";
       return Promise.resolve({
-        path: "C:/mock/hyperframes/graphic.mp4",
-        templateId: "lower-third",
+        path: `C:/mock/hyperframes/${templateId}.mp4`,
+        templateId,
         width: 1920,
         height: 1080,
-        duration: 4,
+        duration: overlay ? 8 : 4,
+        background: templateId === "vignette" ? "#ffffff" : overlay ? "#000000" : "#00ff00",
+        blendMode: templateId === "vignette" ? "multiply" : overlay ? "screen" : "normal",
       } as T);
+    }
     case "get_app_dirs":
       return Promise.resolve({
         mediaPool: "C:/Users/mock/Videos/Clipper/Media",
