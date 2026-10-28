@@ -306,6 +306,16 @@ covered in the browser suite.
 | Window title | Playwright E2E | The page title is exactly `Clipper` |
 | Reply shape robustness | `npx jest tests/aiDirector.test.ts` | Object replies parse; malformed payloads never yield a non-string `raw` |
 
+### 5i. Audio Mixing & Folders Tests
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Audio reaches the render | `cargo test --test export_golden export_mixes_audio` | A music bed makes the output audible (`volumedetect` above -40 dB) while the same export without it is silent, and the duration is unchanged |
+| Clip collection | `npx jest tests/renderSegments.test.ts` | Audio-track clips carry path/start/duration/offset, clip volume × track fader, and keyframes; sorted by start |
+| Mute / solo | `npx jest tests/renderSegments.test.ts` | Muted tracks and non-soloed tracks are excluded (video solo counts too) |
+| Non-audio assets | `npx jest tests/renderSegments.test.ts` | Stills, titles and missing paths are skipped |
+| Folder layout | `cargo test --lib app_dirs_tests` | Media/exports resolve under `Clipper`, and pool files classify as video/audio/image |
+
 ### 6. End-to-End (E2E) Engine Tests
 
 **Goal:** Validate the complete import-to-export pipeline using real FFmpeg invocations and synthetic test media.

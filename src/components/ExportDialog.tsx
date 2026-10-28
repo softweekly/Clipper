@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import type { RenderSegment } from "../services/api.ts";
+import { api, type AudioMixClip, type RenderSegment } from "../services/api.ts";
 import { useRenderQueueStore } from "../store/renderQueueStore.ts";
 import {
   useExportPresetsStore,
@@ -15,6 +15,8 @@ interface ExportDialogProps {
   isOpen: boolean;
   onClose: () => void;
   segments: RenderSegment[];
+  /** Audio-track clips mixed on top of the render. */
+  audioClips?: AudioMixClip[];
   captions: Array<{ startTime: number; endTime: number; text: string }>;
   resolution: { width: number; height: number; fps: number };
   defaultFilename?: string;
@@ -72,11 +74,33 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   isOpen,
   onClose,
   segments,
+  audioClips = [],
   captions,
   resolution,
   defaultFilename = "export.mp4",
 }) => {
   const [outputPath, setOutputPath] = useState<string>("");
+
+  // Default the destination to Clipper's exports folder.
+  useEffect(() => {
+    if (!isOpen || outputPath) return;
+    let cancelled = false;
+    void api
+      .getAppDirs()
+      .then((dirs) => {
+        if (cancelled || !dirs?.exports) return;
+        // Build the path before the state updater: throwing inside an updater
+        // would crash the dialog instead of being caught by the promise chain.
+        const target = `${dirs.exports}/${defaultFilename ?? "export.mp4"}`;
+        setOutputPath((current) => current || target);
+      })
+      .catch(() => {
+        // Backend unavailable: the user can still pick a path manually.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, outputPath, defaultFilename]);
   const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>("source");
   const [codec, setCodec] = useState<CodecKey>("auto");
   const [bitrate, setBitrate] = useState<BitrateKey>("auto");
@@ -141,6 +165,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       name: outputPath.split(/[\\/]/).pop() || outputPath,
       outputPath,
       segments,
+      audioClips,
       captions,
       resolution: effectiveResolution,
       codec: CODECS[codec].ffmpeg || undefined,

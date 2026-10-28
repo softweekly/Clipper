@@ -281,6 +281,28 @@ already in use is rejected with a message naming the action that owns it.
 - **Stickers** tab: pick a colour, then click any built-in shape to place it above the video at the playhead. **Import Sticker** copies your own PNG/WebP/GIF/JPG into the library; imported stickers can be removed with the trash button on hover.
 - **Templates** tab: choose an intro, lower third, outro, or social template. Clipper prompts for the text of each layer and creates editable text clips with entrance animations at the playhead.
 
+### Audio tracks and music
+
+MP3/WAV/M4A files import like any other media and live on **audio tracks** (A1):
+
+1. Import the file, then drag it onto the **A1** track (audio media is only
+   accepted by audio tracks, and video/images only by video tracks).
+2. Trim, split and move it like any clip; the **Effects** tab has volume,
+   fades and audio filters, and the **Audio Mixer** has per-track faders.
+3. Audio tracks are **mixed into the export**: music beds, voiceovers and any
+   external audio you bring in are summed with the video's own sound, honouring
+   clip volume, track fader, mute/solo and volume keyframes.
+
+### Folders (media pool and exports)
+
+Clipper keeps two folders, shown in **Settings → Folders**:
+
+- **Media pool** — `…/Videos/Clipper/Media`. Drop music, b-roll, logos or
+  anything else here and the AI Director can find it with `list_media_pool`
+  (and import it with `add_asset`).
+- **Exports** — `…/Videos/Clipper/Exports`. The export dialog defaults to this
+  folder, and the Director's `export_timeline` writes here when no path is given.
+
 ### Previewing and Exporting
 
 - Use the **center preview** to see your edits in real-time. Toggle between **Single** and **Dual** viewer modes with the button above the preview.

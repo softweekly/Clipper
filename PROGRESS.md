@@ -99,6 +99,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **3D LUT color grading export** via `lut3d`
 - [x] **Cancelable export** via shared atomic flag and `cancel_export` command
 
+### Audio & Folders
+
+- [x] **Audio-only tracks are mixed into the export** — MP3/WAV/M4A clips on audio tracks (music beds, voiceovers, external audio) are summed into the rendered file with clip volume, track fader, mute/solo and volume keyframes; previously they played in the mixer but were missing from the output
+- [x] Audio media only drops onto audio tracks (and video/images only onto video tracks), so the timeline can't end up with a music clip on V1
+- [x] **Media pool + exports folders** (`…/Videos/Clipper/Media` and `…/Videos/Clipper/Exports`) created on first use, shown in Settings, exposed to the Director through `get_app_dirs` and `list_media_pool`
+- [x] `export_timeline` defaults to the exports folder, named after the project
+
 ### Recording
 
 - [x] Screen recording via `ffmpeg -f gdigrab` (full desktop or a chosen region)
@@ -325,11 +332,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 206 tests passing |
+| `npm test` | ✅ 211 tests passing |
 | `npx playwright test --project=mock` | ✅ 57 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 67 tests passing |
+| `cargo test --all-targets` | ✅ 73 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

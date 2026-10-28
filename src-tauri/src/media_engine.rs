@@ -350,6 +350,7 @@ impl MediaEngine {
         resolution: (u32, u32),
         fps: u32,
         captions: &[CaptionSegment],
+        audio_clips: &[AudioMixClip],
         codec: Option<&str>,
         bitrate: Option<&str>,
         cancel: Option<Arc<AtomicBool>>,
@@ -482,11 +483,66 @@ impl MediaEngine {
         if has_captions {
             let srt = build_srt(captions);
             std::fs::write(&srt_path, srt).map_err(|e| format!("srt write: {}", e))?;
-            final_args.push("-vf".to_string());
-            final_args.push(format!(
-                "subtitles={}",
-                srt_path.to_str().ok_or("Invalid srt path")?
+        }
+        let subtitle_path = srt_path.to_str().ok_or("Invalid srt path")?.to_string();
+
+        // Audio-only tracks (music, voiceover) are mixed on top of the concatenated
+        // video. Each clip is delayed to its timeline position and summed without
+        // amix's automatic gain reduction.
+        let total_duration: f64 = segments.iter().map(|segment| segment.duration).sum();
+        if !audio_clips.is_empty() {
+            for clip in audio_clips {
+                final_args.extend([
+                    "-ss".to_string(),
+                    clip.offset.to_string(),
+                    "-t".to_string(),
+                    clip.duration.to_string(),
+                    "-i".to_string(),
+                    clip.path.clone(),
+                ]);
+            }
+
+            let mut graph: Vec<String> = Vec::new();
+            if has_captions {
+                graph.push(format!("[0:v]subtitles={}[vout]", subtitle_path));
+            }
+
+            let mut mix_labels: Vec<String> = vec!["[0:a]".to_string()];
+            for (index, clip) in audio_clips.iter().enumerate() {
+                let input = index + 1;
+                let mut chain = vec![Self::atempo_chain(clip.speed as f64)];
+                chain.push(Self::volume_filter(
+                    clip.volume,
+                    clip.volume_keyframes.as_deref(),
+                ));
+                let delay_ms = (clip.start.max(0.0) * 1000.0).round() as i64;
+                chain.push(format!("adelay={}:all=1", delay_ms));
+                graph.push(format!("[{}:a]{}[mix{}]", input, chain.join(","), index));
+                mix_labels.push(format!("[mix{}]", index));
+            }
+            graph.push(format!(
+                "{}amix=inputs={}:normalize=0:dropout_transition=0,apad[aout]",
+                mix_labels.join(""),
+                mix_labels.len()
             ));
+
+            final_args.extend([
+                "-filter_complex".to_string(),
+                graph.join(";"),
+                "-map".to_string(),
+                if has_captions {
+                    "[vout]".to_string()
+                } else {
+                    "0:v:0".to_string()
+                },
+                "-map".to_string(),
+                "[aout]".to_string(),
+                "-t".to_string(),
+                format!("{:.3}", total_duration),
+            ]);
+        } else if has_captions {
+            final_args.push("-vf".to_string());
+            final_args.push(format!("subtitles={}", subtitle_path));
         }
 
         final_args.extend([
@@ -1821,6 +1877,127 @@ pub struct SegmentInput {
     pub has_audio: bool,
 }
 
+/// The two folders the app exposes to the AI Director.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppDirs {
+    /// Drop-in media pool (music, b-roll, logos) the Director may read.
+    pub media_pool: String,
+    /// Default destination for exports.
+    pub exports: String,
+}
+
+/// A file found in the media pool.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolEntry {
+    pub name: String,
+    pub path: String,
+    pub bytes: u64,
+    /// `video`, `audio`, `image` — best-effort from the extension.
+    pub kind: String,
+}
+
+const POOL_EXTENSIONS: &[&str] = &[
+    "mp4", "mov", "mkv", "webm", "avi", "m4v", "mp3", "wav", "m4a", "aac", "flac", "ogg", "png",
+    "jpg", "jpeg", "webp", "gif", "bmp",
+];
+
+fn pool_kind(extension: &str) -> &'static str {
+    match extension {
+        "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" => "audio",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" => "image",
+        _ => "video",
+    }
+}
+
+/// Resolve the media-pool and exports folders under `base`.
+///
+/// Kept separate from the filesystem so the layout can be unit-tested.
+pub fn app_dirs_under(base: &Path) -> AppDirs {
+    let root = base.join("Clipper");
+    AppDirs {
+        media_pool: root.join("Media").to_string_lossy().to_string(),
+        exports: root.join("Exports").to_string_lossy().to_string(),
+    }
+}
+
+/// Create (if needed) and return the media-pool and exports folders.
+pub fn ensure_app_dirs() -> Result<AppDirs, String> {
+    let base = dirs::video_dir()
+        .or_else(dirs::document_dir)
+        .or_else(dirs::data_local_dir)
+        .ok_or("could not resolve a home folder for Clipper")?;
+    let dirs = app_dirs_under(&base);
+
+    for path in [&dirs.media_pool, &dirs.exports] {
+        std::fs::create_dir_all(path)
+            .map_err(|e| format!("could not create {}: {}", path, e))?;
+    }
+    Ok(dirs)
+}
+
+/// List the media pool, newest first.
+pub fn list_media_pool() -> Result<Vec<PoolEntry>, String> {
+    let dirs = ensure_app_dirs()?;
+    let dir = Path::new(&dirs.media_pool);
+
+    let mut entries: Vec<PoolEntry> = std::fs::read_dir(dir)
+        .map_err(|e| format!("could not read the media pool: {}", e))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| {
+            let path = entry.path();
+            let extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .map(|value| value.to_ascii_lowercase())?;
+            if !POOL_EXTENSIONS.contains(&extension.as_str()) {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            Some(PoolEntry {
+                name: entry.file_name().to_string_lossy().to_string(),
+                path: path.to_string_lossy().to_string(),
+                bytes: metadata.len(),
+                kind: pool_kind(&extension).to_string(),
+            })
+        })
+        .collect();
+
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(entries)
+}
+
+/// An audio-only clip (music bed, voiceover) that is mixed into the export.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioMixClip {
+    pub path: String,
+    /// Where the clip starts on the timeline, in seconds.
+    pub start: f64,
+    /// How long it plays on the timeline.
+    pub duration: f64,
+    /// In-point inside the source file.
+    #[serde(default)]
+    pub offset: f64,
+    #[serde(default = "default_clip_volume")]
+    pub volume: f32,
+    #[serde(default = "default_clip_speed")]
+    pub speed: f32,
+    /// Optional volume automation, in clip-relative seconds.
+    #[serde(default)]
+    pub volume_keyframes: Option<Vec<VolumeKeyframe>>,
+}
+
+fn default_clip_volume() -> f32 {
+    1.0
+}
+
+fn default_clip_speed() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CaptionSegment {
     pub start: f64,
@@ -2458,5 +2635,35 @@ mod capture_tests {
         let path = save_capture_bytes(&payload, "mp4").expect("saved");
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("mp4"));
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod app_dirs_tests {
+    use super::*;
+
+    #[test]
+    fn lays_out_media_and_exports_under_a_clipper_folder() {
+        let dirs = app_dirs_under(Path::new("C:/Users/me/Videos"));
+        let media = std::path::PathBuf::from(&dirs.media_pool);
+        let exports = std::path::PathBuf::from(&dirs.exports);
+
+        // Compare path components so the test works on either path separator.
+        assert_eq!(media.file_name().and_then(|name| name.to_str()), Some("Media"));
+        assert_eq!(exports.file_name().and_then(|name| name.to_str()), Some("Exports"));
+        assert_eq!(media.parent(), exports.parent());
+        assert_eq!(
+            media.parent().and_then(|parent| parent.file_name()),
+            Some(std::ffi::OsStr::new("Clipper"))
+        );
+    }
+
+    #[test]
+    fn classifies_pool_files() {
+        assert_eq!(pool_kind("mp3"), "audio");
+        assert_eq!(pool_kind("wav"), "audio");
+        assert_eq!(pool_kind("png"), "image");
+        assert_eq!(pool_kind("mp4"), "video");
+        assert_eq!(pool_kind("weird"), "video");
     }
 }

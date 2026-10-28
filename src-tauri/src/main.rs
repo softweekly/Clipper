@@ -14,7 +14,9 @@ use app::elevenlabs_client::{
 };
 use app::mcp_bridge::McpBridge;
 use app::mcp_commands;
-use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
+use app::media_engine::{
+    AppDirs, AudioMixClip, CaptionSegment, MediaEngine, PoolEntry, RenderSegment,
+};
 use app::media_engine::{RecordingDevices, RecordingRequest};
 use app::project_manager::ProjectManager;
 use app::segmentation_engine::{SegmentationEngine, SegmentationMethod, SegmentationModel};
@@ -34,6 +36,9 @@ struct ExportSettings {
     fps: u32,
     codec: Option<String>,
     bitrate: Option<String>,
+    /// Audio-only clips (music, voiceover) mixed into the export.
+    #[serde(default)]
+    audio_tracks: Vec<AudioMixClip>,
 }
 
 /// Managed state for the active AI provider. The frontend can update the
@@ -149,6 +154,7 @@ async fn export_timeline(
             (settings.width, settings.height),
             settings.fps,
             &captions,
+            &settings.audio_tracks,
             settings.codec.as_deref(),
             settings.bitrate.as_deref(),
             Some(cancel),
@@ -414,6 +420,18 @@ async fn transcribe_voice_note(
 ///
 /// The webview runs it through MediaPipe Tasks, so the bytes are handed over
 /// base64-encoded instead of as a path (the wasm loader fetches buffers).
+/// The media-pool and exports folders (created on first use).
+#[command]
+async fn get_app_dirs() -> Result<AppDirs, String> {
+    app::media_engine::ensure_app_dirs()
+}
+
+/// Files in the media pool the AI Director may use.
+#[command]
+async fn list_media_pool() -> Result<Vec<PoolEntry>, String> {
+    app::media_engine::list_media_pool()
+}
+
 #[command]
 async fn ensure_live_segmenter_model() -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -982,6 +1000,8 @@ fn main() {
             list_elevenlabs_voices,
             generate_voiceover,
             transcribe_voice_note,
+            get_app_dirs,
+            list_media_pool,
             ensure_live_segmenter_model,
             save_capture_blob,
             detect_scene_cuts,

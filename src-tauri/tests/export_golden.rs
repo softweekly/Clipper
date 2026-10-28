@@ -1,5 +1,6 @@
 use app::media_engine::{
-    CaptionSegment, Keyframe, MediaEngine, RenderLayer, RenderSegment, TransitionSegment,
+    AudioMixClip, CaptionSegment, Keyframe, MediaEngine, RenderLayer, RenderSegment,
+    TransitionSegment,
 };
 use std::path::Path;
 use std::process::Command;
@@ -70,6 +71,7 @@ fn export_two_clips_with_dissolve_transition() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -152,6 +154,7 @@ fn export_multi_track_layers() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -220,6 +223,7 @@ fn export_opacity_keyframes() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -326,6 +330,7 @@ fn export_animates_scale_keyframes() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -566,6 +571,7 @@ fn export_single_still_image_segment() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -647,6 +653,7 @@ fn export_video_with_transparent_png_sticker_overlay() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -713,6 +720,7 @@ fn export_still_image_with_transition_to_video() -> Result<(), BoxError> {
         (320, 240),
         30,
         &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
         Some("h264"),
         None,
         None,
@@ -722,6 +730,199 @@ fn export_still_image_with_transition_to_video() -> Result<(), BoxError> {
     assert!(
         std::fs::metadata(&output)?.len() > 1000,
         "output should be non-empty"
+    );
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok(())
+}
+
+/// Measure the loudest sample in a file (dBFS) using ffmpeg's volumedetect.
+fn max_volume_db(path: &Path) -> Result<f64, BoxError> {
+    let output = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-i",
+            path.to_str().ok_or("invalid path")?,
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stderr);
+    let line = text
+        .lines()
+        .find(|line| line.contains("max_volume:"))
+        .ok_or("volumedetect produced no max_volume")?;
+    let value = line
+        .split("max_volume:")
+        .nth(1)
+        .ok_or("missing value")?
+        .trim()
+        .trim_end_matches("dB")
+        .trim();
+    Ok(value.parse::<f64>()?)
+}
+
+fn create_tone(path: &Path, duration: f64) -> Result<(), BoxError> {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("sine=frequency=440:duration={}", duration),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            path.to_str().ok_or("invalid path")?,
+        ])
+        .status()?;
+    if !status.success() {
+        return Err("failed to create the tone".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn export_mixes_audio_track_clips_into_the_final_file() -> Result<(), BoxError> {
+    let temp_dir = std::env::temp_dir().join(format!("clipper-e2e-audiomix-{}", uuid()));
+    std::fs::create_dir_all(&temp_dir)?;
+
+    // A silent 2s video plus a loud music bed starting 0.25s in.
+    let video = temp_dir.join("video.mp4");
+    create_test_video(&video, 2.0, "blue")?;
+    let music = temp_dir.join("music.mp3");
+    create_tone(&music, 1.5)?;
+
+    let segment = RenderSegment {
+        duration: 2.0,
+        path: None,
+        offset: None,
+        filter: None,
+        layers: Some(vec![RenderLayer {
+            path: video.to_string_lossy().to_string(),
+            offset: 0.0,
+            duration: 2.0,
+            opacity: None,
+            opacity_keyframes: None,
+            volume: None,
+            volume_keyframes: None,
+            audio_filter: None,
+            speed: None,
+            transform: None,
+            transform_x_keyframes: None,
+            transform_y_keyframes: None,
+            transform_scale_x_keyframes: None,
+            transform_scale_y_keyframes: None,
+            transform_rotation_keyframes: None,
+            effect_keyframes: None,
+            blend_mode: None,
+            filter: None,
+            transition: None,
+        }]),
+        transition: None,
+    };
+
+    let audio_clip = AudioMixClip {
+        path: music.to_string_lossy().to_string(),
+        start: 0.25,
+        duration: 1.5,
+        offset: 0.0,
+        volume: 1.0,
+        speed: 1.0,
+        volume_keyframes: None,
+    };
+
+    let output = temp_dir.join("output.mp4");
+    MediaEngine::render_timeline(
+        &[segment],
+        &output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        &[audio_clip],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+
+    // The music must be audible in the result ...
+    let loudness = max_volume_db(&output)?;
+    assert!(
+        loudness > -40.0,
+        "expected an audible music bed, max_volume was {} dB",
+        loudness
+    );
+
+    // ... and the output must still be exactly as long as the video.
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            output.to_str().ok_or("invalid path")?,
+        ])
+        .output()?;
+    let duration: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse()?;
+    assert!(
+        (duration - 2.0).abs() < 0.35,
+        "audio mixing must not change the duration, got {}",
+        duration
+    );
+
+    // Sanity check: the same export without audio is silent.
+    let silent_output = temp_dir.join("silent.mp4");
+    MediaEngine::render_timeline(
+        &[RenderSegment {
+            duration: 2.0,
+            path: None,
+            offset: None,
+            filter: None,
+            layers: Some(vec![RenderLayer {
+                path: video.to_string_lossy().to_string(),
+                offset: 0.0,
+                duration: 2.0,
+                opacity: None,
+                opacity_keyframes: None,
+                volume: None,
+                volume_keyframes: None,
+                audio_filter: None,
+                speed: None,
+                transform: None,
+                transform_x_keyframes: None,
+                transform_y_keyframes: None,
+                transform_scale_x_keyframes: None,
+                transform_scale_y_keyframes: None,
+                transform_rotation_keyframes: None,
+                effect_keyframes: None,
+                blend_mode: None,
+                filter: None,
+                transition: None,
+            }]),
+            transition: None,
+        }],
+        &silent_output,
+        (320, 240),
+        30,
+        &[] as &[CaptionSegment],
+        &[] as &[AudioMixClip],
+        Some("h264"),
+        None,
+        None,
+        None,
+    )?;
+    let silent_loudness = max_volume_db(&silent_output)?;
+    assert!(
+        silent_loudness < -60.0,
+        "expected silence without audio clips, got {} dB",
+        silent_loudness
     );
 
     let _ = std::fs::remove_dir_all(&temp_dir);

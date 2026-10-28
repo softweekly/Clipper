@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type RenderSegment } from "../services/api.ts";
+import { api, type AudioMixClip, type RenderSegment } from "../services/api.ts";
 
 export type RenderJobStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
 
@@ -8,6 +8,7 @@ export interface RenderJob {
   name: string;
   outputPath: string;
   segments: RenderSegment[];
+  audioClips: AudioMixClip[];
   captions: Array<{ startTime: number; endTime: number; text: string }>;
   resolution: { width: number; height: number; fps: number };
   codec?: string;
@@ -102,6 +103,7 @@ export const useRenderQueueStore = create<RenderQueueState>((set, get) => ({
         codec: next.codec,
         bitrate: next.bitrate,
         captions: next.captions,
+        audioClips: next.audioClips,
       });
 
       const still = get().jobs.find((j) => j.id === next.id);

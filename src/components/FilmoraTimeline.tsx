@@ -240,6 +240,13 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       return;
     }
 
+    // Audio-only media belongs on audio tracks, everything else on video tracks.
+    const audioAsset = asset.type === "audio";
+    if (audioAsset !== (targetTrack.type === "audio")) {
+      clearDraggedAssetId();
+      return;
+    }
+
     const rect = trackAreaRef.current.getBoundingClientRect();
     const x = clientX - rect.left + trackAreaRef.current.scrollLeft;
     const rawStartTime = Math.max(0, x / PIXELS_PER_SECOND);

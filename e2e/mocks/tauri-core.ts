@@ -16,6 +16,19 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
       return Promise.resolve("bm90LWEtbW9kZWw=" as T);
     case "save_capture_blob":
       return Promise.resolve("C:/mock/recordings/live-capture.webm" as T);
+    case "get_app_dirs":
+      return Promise.resolve({
+        mediaPool: "C:/Users/mock/Videos/Clipper/Media",
+        exports: "C:/Users/mock/Videos/Clipper/Exports",
+      } as T);
+    case "list_media_pool":
+      return Promise.resolve([
+        { name: "bed.mp3", path: "C:/Users/mock/Videos/Clipper/Media/bed.mp3", bytes: 4200000, kind: "audio" },
+        { name: "broll-city.mp4", path: "C:/Users/mock/Videos/Clipper/Media/broll-city.mp4", bytes: 52428800, kind: "video" },
+      ] as T);
+    case "export_timeline":
+      (window as Window & { __lastExport?: unknown }).__lastExport = _args;
+      return Promise.resolve(undefined as T);
     case "list_recording_devices":
       return Promise.resolve({
         video: ["Integrated Camera", "OBS Virtual Camera"],

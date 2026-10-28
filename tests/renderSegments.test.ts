@@ -1,5 +1,6 @@
 import {
   adjustKeyframes,
+  buildAudioMixClips,
   buildRenderSegments,
   effectsToFfmpegFilter,
   getBlendMode,
@@ -304,5 +305,116 @@ describe("buildRenderSegments — still-image overlays", () => {
     expect(segments).toHaveLength(1);
     expect(segments[0].layers).toHaveLength(2);
     expect(segments[0].layers?.[1].path).toBe("C:/stickers/star.png");
+  });
+});
+
+describe("buildAudioMixClips", () => {
+  const audioAsset: MediaAsset = {
+    id: "music",
+    path: "C:/media/bed.mp3",
+    name: "bed.mp3",
+    duration: 60,
+    type: "audio",
+  };
+
+  function audioTrack(clips: Partial<Track["clips"][number]>[] = [], extra: Partial<Track> = {}): Track {
+    return {
+      ...videoTrack("a1", []),
+      type: "audio",
+      clips: clips.map((clip, index) => ({
+        id: `a1-clip-${index}`,
+        assetId: "music",
+        startTime: 0,
+        duration: 10,
+        offset: 0,
+        layer: 0,
+        effects: [],
+        opacity: 1,
+        volume: 1,
+        transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+        keyframes: {},
+        speed: 1,
+        ...clip,
+      })),
+      ...extra,
+    };
+  }
+
+  it("collects audio-track clips with their timing and volume", () => {
+    const clips = buildAudioMixClips(
+      [
+        audioTrack(
+          [{ startTime: 2, duration: 8, offset: 1.5, volume: 0.5, speed: 1.25 }],
+          { volume: 0.8 },
+        ),
+      ],
+      [audioAsset],
+    );
+
+    expect(clips).toHaveLength(1);
+    expect(clips[0]).toMatchObject({
+      path: "C:/media/bed.mp3",
+      start: 2,
+      duration: 8,
+      offset: 1.5,
+      speed: 1.25,
+    });
+    // Clip volume is scaled by the track fader.
+    expect(clips[0].volume).toBeCloseTo(0.4, 5);
+  });
+
+  it("ignores video tracks, stills, titles and muted tracks", () => {
+    const clips = buildAudioMixClips(
+      [
+        videoTrack("v1", [{ startTime: 0, duration: 5 }]),
+        audioTrack([{ startTime: 0, duration: 5 }], { muted: true }),
+      ],
+      [audioAsset],
+    );
+    expect(clips).toEqual([]);
+
+    const imageOnly = buildAudioMixClips(
+      [audioTrack([{ assetId: "image-1", startTime: 0, duration: 5 }])],
+      [{ id: "image-1", path: "C:/a.png", name: "a.png", duration: 5, type: "image" }],
+    );
+    expect(imageOnly).toEqual([]);
+  });
+
+  it("honours solo on any track", () => {
+    const soloed = audioTrack([{ startTime: 0, duration: 5 }], { id: "a1", solo: true });
+    const other = audioTrack([{ startTime: 0, duration: 5 }], { id: "a2" });
+    const clips = buildAudioMixClips([soloed, other], [audioAsset]);
+    expect(clips).toHaveLength(1);
+
+    // A soloed video track silences non-soloed audio tracks too.
+    const withVideoSolo = buildAudioMixClips(
+      [{ ...videoTrack("v1", [{ startTime: 0, duration: 5 }]), solo: true }, other],
+      [audioAsset],
+    );
+    expect(withVideoSolo).toEqual([]);
+  });
+
+  it("carries volume keyframes and sorts by start time", () => {
+    const keyframes = [
+      { time: 0, value: 0, interpolation: "linear" as const },
+      { time: 1, value: 1, interpolation: "linear" as const },
+    ];
+    const clips = buildAudioMixClips(
+      [
+        audioTrack([
+          { id: "late", startTime: 9, duration: 2, keyframes: { volume: keyframes } },
+          { id: "early", startTime: 0, duration: 2 },
+        ]),
+      ],
+      [audioAsset],
+    );
+
+    expect(clips.map((clip) => clip.start)).toEqual([0, 9]);
+    expect(clips[1].volumeKeyframes).toEqual(keyframes);
+  });
+
+  it("skips clips whose asset is missing or has no path", () => {
+    const clips = buildAudioMixClips([audioTrack([{ assetId: "ghost" }])], [audioAsset]);
+    expect(clips).toEqual([]);
   });
 });

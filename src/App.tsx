@@ -20,7 +20,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RenderSegment } from "./services/api";
 import { api } from "./services/api";
 import { ensureProxies, type PreviewQuality } from "./services/proxies";
-import { buildRenderSegments } from "./lib/renderSegments";
+import { buildAudioMixClips, buildRenderSegments } from "./lib/renderSegments";
 import { installMcpToolHandler } from "./services/mcpToolHandler";
 import { useGlobalHotkeys } from "./hooks/useGlobalHotkeys";
 import {
@@ -783,6 +783,7 @@ export const App: React.FC = () => {
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         segments={exportSegments}
+        audioClips={buildAudioMixClips(timeline.tracks, mediaBin)}
         captions={captions}
         resolution={resolution}
         defaultFilename={`${name.replace(/\s+/g, "_") || "export"}.mp4`}

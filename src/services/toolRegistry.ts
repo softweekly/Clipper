@@ -9,7 +9,7 @@ import { projectService } from "./projectService";
 import { insertImageOverlay, pickOverlayTrackId } from "../lib/timelinePlacement";
 import { applyTemplate } from "./libraryActions";
 import { TEMPLATE_CATALOG, findTemplate } from "../lib/templatesCatalog";
-import { buildRenderSegments } from "../lib/renderSegments";
+import { buildAudioMixClips, buildRenderSegments } from "../lib/renderSegments";
 import {
   buildSourceWindows,
   findTranscriptMatches,
@@ -468,6 +468,42 @@ function transcriptSearchOptions(args: ToolArguments) {
     limit: num(args, "limit") ?? 500,
   };
 }
+
+const getAppDirs: ToolHandler = async () => {
+  const dirs = await api.getAppDirs();
+  return {
+    media_pool: dirs.mediaPool,
+    exports: dirs.exports,
+    hint: "Put music, b-roll and logos in the media pool; exports default to the exports folder.",
+  };
+};
+
+const listMediaPool: ToolHandler = async (args) => {
+  const entries = await api.listMediaPool();
+  const kind = str(args, "kind");
+  const nameContains = str(args, "name_contains")?.toLowerCase();
+
+  const files = (Array.isArray(entries) ? entries : []).filter((entry) => {
+    if (kind && entry.kind !== kind) return false;
+    if (nameContains && !entry.name.toLowerCase().includes(nameContains)) return false;
+    return true;
+  });
+
+  return {
+    count: files.length,
+    files: files.map((entry) => ({
+      name: entry.name,
+      path: entry.path,
+      kind: entry.kind,
+      megabytes: Math.round((entry.bytes / (1024 * 1024)) * 10) / 10,
+    })),
+    ...(files.length === 0
+      ? {
+          hint: "The media pool is empty. Call get_app_dirs for the folder path and put files there.",
+        }
+      : {}),
+  };
+};
 
 const searchTranscripts: ToolHandler = (args) => {
   const query = str(args, "query");
@@ -1596,9 +1632,21 @@ const saveProject: ToolHandler = async (args) => {
 };
 
 const exportTimeline: ToolHandler = async (args) => {
-  const outputPath = str(args, "output_path");
-  if (!outputPath) fail("missing 'output_path'");
   const state = store();
+  let outputPath = str(args, "output_path");
+
+  if (!outputPath) {
+    // Default into Clipper's exports folder, named after the project.
+    const dirs = await api.getAppDirs();
+    const slug =
+      state.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "clipper-export";
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
+    outputPath = `${dirs.exports}/${slug}-${stamp}.mp4`;
+  }
+
   const segments = buildRenderSegments(state.timeline.tracks, state.mediaBin, state.transitions);
   if (segments.length === 0) fail("the timeline has no renderable clips");
 
@@ -1608,6 +1656,9 @@ const exportTimeline: ToolHandler = async (args) => {
     codec: str(args, "codec"),
     bitrate: str(args, "bitrate"),
     captions: state.captions,
+    // Music beds and voiceovers live on audio tracks, which are not part of the
+    // video segmentation, so they are handed to the renderer separately.
+    audioClips: buildAudioMixClips(state.timeline.tracks, state.mediaBin),
   });
 
   return {
@@ -1726,6 +1777,8 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_project_state: getProjectState,
   get_timeline_summary: getTimelineSummary,
   list_assets: listAssets,
+  get_app_dirs: getAppDirs,
+  list_media_pool: listMediaPool,
   get_media_metadata: getMediaMetadata,
   get_environment_status: getEnvironmentStatus,
   list_templates: listTemplates,

@@ -1,5 +1,5 @@
 import type { Clip, Effect, MediaAsset, Track, Transition } from "../types/project";
-import type { RenderLayer, RenderSegment } from "../services/api";
+import type { AudioMixClip, RenderLayer, RenderSegment } from "../services/api";
 
 /**
  * Effect shape used by the filter helpers. `type` is optional so both full
@@ -8,6 +8,48 @@ import type { RenderLayer, RenderSegment } from "../services/api";
 export type EffectLike = Pick<Effect, "id" | "params"> & {
   enabled?: boolean;
   type?: Effect["type"];
+};
+
+/**
+ * Collect the audio-only clips (music beds, voiceovers) that must be mixed on
+ * top of the rendered video.
+ *
+ * Audio tracks are not part of the video segmentation, so they travel to the
+ * renderer separately. Muted tracks are dropped, and if anything is soloed only
+ * soloed tracks survive — matching what the mixer plays.
+ */
+export const buildAudioMixClips = (
+  tracks: Track[],
+  assets: MediaAsset[],
+): AudioMixClip[] => {
+  const anySolo = tracks.some(
+    (track) => (track.type === "video" || track.type === "audio") && track.solo === true,
+  );
+
+  const clips: AudioMixClip[] = [];
+  for (const track of tracks) {
+    if (track.type !== "audio") continue;
+    if (track.muted === true) continue;
+    if (anySolo && track.solo !== true) continue;
+
+    for (const clip of track.clips) {
+      const asset = assets.find((candidate) => candidate.id === clip.assetId);
+      // Stills and titles have no audio of their own.
+      if (!asset?.path || asset.type === "image" || asset.type === "text") continue;
+
+      clips.push({
+        path: asset.path,
+        start: clip.startTime,
+        duration: clip.duration,
+        offset: clip.offset,
+        volume: Math.max(0, Math.min(1, clip.volume * (track.volume ?? 1))),
+        speed: clip.speed ?? 1,
+        volumeKeyframes: clip.keyframes?.volume,
+      });
+    }
+  }
+
+  return clips.sort((left, right) => left.start - right.start);
 };
 
 export const buildRenderSegments = (

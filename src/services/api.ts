@@ -40,6 +40,18 @@ export interface RenderLayer {
   };
 }
 
+/** An audio-only clip (music, voiceover) mixed into the export. */
+export interface AudioMixClip {
+  path: string;
+  /** Timeline position, in seconds. */
+  start: number;
+  duration: number;
+  offset: number;
+  volume: number;
+  speed: number;
+  volumeKeyframes?: Keyframe[];
+}
+
 export interface RenderSegment {
   path?: string;
   offset?: number;
@@ -89,6 +101,20 @@ export interface VoiceNoteTranscript {
   text: string;
   /** Which engine produced the transcript. */
   source: "whisper" | "elevenlabs";
+}
+
+export interface AppDirs {
+  /** Folder the AI Director may read media from. */
+  mediaPool: string;
+  /** Default destination for exports. */
+  exports: string;
+}
+
+export interface PoolEntry {
+  name: string;
+  path: string;
+  bytes: number;
+  kind: "video" | "audio" | "image";
 }
 
 export interface RecordingDeviceList {
@@ -207,6 +233,8 @@ export const api = {
       codec?: string;
       bitrate?: string;
       captions?: Array<{ startTime: number; endTime: number; text: string }>;
+      /** Audio-track clips (music, voiceover) mixed into the render. */
+      audioClips?: AudioMixClip[];
       onProgress?: (progress: { current: number; total: number }) => void;
     },
   ): Promise<void> {
@@ -224,6 +252,7 @@ export const api = {
         fps: options.resolution.fps,
         codec: options.codec ?? null,
         bitrate: options.bitrate ?? null,
+        audioTracks: options.audioClips ?? [],
       },
       captions: mappedCaptions,
     });
@@ -294,6 +323,16 @@ export const api = {
 
   async checkWhisperStatus(): Promise<boolean> {
     return invoke("check_whisper_status");
+  },
+
+  /** Media-pool and exports folders (created on first use). */
+  async getAppDirs(): Promise<AppDirs> {
+    return invoke("get_app_dirs");
+  },
+
+  /** Files available in the media pool. */
+  async listMediaPool(): Promise<PoolEntry[]> {
+    return invoke("list_media_pool");
   },
 
   // Live background removal ------------------------------------------------

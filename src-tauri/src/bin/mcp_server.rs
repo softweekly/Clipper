@@ -16,7 +16,7 @@
 use app::ai_engine::AiEngine;
 use app::analysis_engine;
 use app::mcp_tools;
-use app::media_engine::{CaptionSegment, MediaEngine, RenderSegment};
+use app::media_engine::{AudioMixClip, CaptionSegment, MediaEngine, RenderSegment};
 use app::project_manager::{Asset, Clip, ProjectState};
 use app::sticker_engine;
 use rand::RngCore;
@@ -311,6 +311,7 @@ impl LocalServer {
                     (1920, 1080),
                     30,
                     &[] as &[CaptionSegment],
+                    &[] as &[AudioMixClip],
                     args.get("codec").and_then(|value| value.as_str()),
                     args.get("bitrate").and_then(|value| value.as_str()),
                     None,

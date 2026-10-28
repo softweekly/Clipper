@@ -798,6 +798,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   const [elVoices, setElVoices] = useState<ElevenLabsVoice[]>([]);
   const [elVoicesLoading, setElVoicesLoading] = useState(false);
   const [elError, setElError] = useState<string | null>(null);
+  const [folders, setFolders] = useState<{ mediaPool: string; exports: string } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -830,6 +831,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       .then((key) => setElKeyStored(!!key))
       .catch(() => setElKeyStored(false));
     void api.getAiProviderApiKey().then((key) => setApiKeyStored(!!key)).catch(() => setApiKeyStored(false));
+    void api
+      .getAppDirs()
+      .then((dirs) => setFolders({ mediaPool: dirs.mediaPool, exports: dirs.exports }))
+      .catch(() => setFolders(null));
   }, [isOpen, settings]);
 
   if (!isOpen) return null;
@@ -987,6 +992,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             onLoadVoices={handleLoadVoices}
             error={elError}
           />
+
+          <div className="border-t border-gray-800 pt-4 space-y-2">
+            <div>
+              <span className="text-sm font-semibold text-white">Folders</span>
+              <p className="text-[10px] text-gray-500">
+                The AI Director reads the media pool and exports into the exports folder.
+              </p>
+            </div>
+            {folders ? (
+              <div className="space-y-1 text-[10px] font-mono text-gray-400">
+                <div className="flex gap-2">
+                  <span className="text-gray-500 w-16 flex-shrink-0">Media</span>
+                  <span className="break-all">{folders.mediaPool}</span>
+                </div>
+                <div className="flex gap-2">
+                  <span className="text-gray-500 w-16 flex-shrink-0">Exports</span>
+                  <span className="break-all">{folders.exports}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[10px] text-gray-600">
+                Folders are created when the backend is available.
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="mt-6 flex justify-end gap-3">

@@ -81,6 +81,36 @@
       }
     },
     {
+      "name": "get_app_dirs",
+      "description": "Return the two folders Clipper manages: the media pool (drop music, b-roll and logos there for the Director to use) and the exports folder used when an export path is omitted.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "list_media_pool",
+      "description": "List the media available in Clipper's media pool (name, absolute path, kind, size). Use it to find music beds, b-roll or logos, then pass the path to add_asset.",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "video",
+              "audio",
+              "image"
+            ]
+          },
+          "name_contains": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "list_templates",
       "description": "List the built-in title/lower-third/outro/social templates with id, category, duration, and layers.",
       "readOnly": true,
@@ -1012,14 +1042,13 @@
     },
     {
       "name": "export_timeline",
-      "description": "Render the timeline to a video file using the current resolution/fps. This can take a while; the call returns when rendering finishes.",
+      "description": "Render the timeline to a video file. Omit output_path to write into Clipper's exports folder. Audio on audio tracks (music, voiceover) is mixed into the render.",
       "readOnly": false,
       "inputSchema": {
         "type": "object",
         "properties": {
           "output_path": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "codec": {
             "type": "string",
@@ -1033,9 +1062,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "output_path"
-        ]
+        "required": []
       }
     },
     {
