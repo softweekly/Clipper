@@ -74,6 +74,26 @@ impl SegmentationEngine {
     /// Segment the human subject from the input video and write an output with an alpha matte.
     /// Attempts to run a real ONNX MediaPipe segmentation model, and falls back to green-screen
     /// chroma key if the model is unavailable or inference fails.
+    /// MediaPipe selfie segmenter in TFLite form.
+    ///
+    /// This is the model the live (in-app) matte runs through MediaPipe Tasks in
+    /// the webview — the same family of models the OBS background-removal plugin
+    /// uses, which is why it can run at camera frame rates.
+    pub fn live_segmenter_model() -> SegmentationModel {
+        SegmentationModel {
+            name: "selfie_segmenter.tflite".to_string(),
+            url: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite".to_string(),
+            input_size: (256, 256),
+        }
+    }
+
+    /// Download (once) and return the TFLite model used for live background removal.
+    pub async fn ensure_live_segmenter() -> Result<PathBuf, String> {
+        Self::ensure_model(&Self::live_segmenter_model())
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     pub async fn segment_human(
         input: &Path,
         output: &Path,

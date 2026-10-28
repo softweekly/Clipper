@@ -138,16 +138,29 @@ after plugging something in.
 Choose **Background** in webcam mode:
 
 - **Keep background** — no processing.
-- **Green screen** — record in front of a green screen. The clip is imported with
-  the **Chroma Key** effect already enabled, so the preview and the export both
-  remove the green. This is the fast, real-time option.
-- **AI segmentation** — record normally; when you stop, Clipper runs the
-  segmentation model over the take and imports the version with the background
-  removed. The model is downloaded on first use, and a long take can take a
-  while to process; the status line tells you which method was used.
+- **Live AI (virtual green screen)** — segmentation runs on the camera feed in
+  real time (MediaPipe selfie segmenter, GPU when available). The preview *is*
+  the recording: the person is composited over green and the clip is imported
+  with the **Chroma Key** effect enabled, so it keys out in the preview and the
+  export. The status line shows the measured frame rate. The model is a one-time
+  ~250 KB download, and this mode needs a GPU or a modern CPU to keep up at
+  camera frame rates.
+- **Green screen (physical)** — record in front of a real green screen; the same
+  Chroma Key effect is added to the clip. Cheapest option, zero segmentation.
+- **AI segmentation (after recording)** — record normally; when you stop, Clipper
+  runs the segmentation model over the take frame by frame and imports the
+  version with the background removed. Highest quality on difficult edges, but a
+  long take can take a while.
 
-> The camera preview is released as soon as recording starts (Windows only lets
-> one application hold a camera), and comes back when you stop.
+> Like OBS's background-removal plugin, the live mode produces a *virtual green
+> screen* rather than a transparent file. That keeps the recording in a
+> predictable WebM format and lets you refine the key with the Chroma Key
+> controls (colour, similarity, blend) after the fact.
+
+**Note:** the camera preview is released as soon as a *physical* screen or webcam
+record starts (Windows only lets one application hold a camera), and comes back
+when you stop. The live mode keeps the camera open because it records from the
+composited canvas.
 
 ## 🗂️ Menus
 

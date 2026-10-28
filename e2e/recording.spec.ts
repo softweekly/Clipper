@@ -58,7 +58,8 @@ test.describe("Recorder", () => {
     await expect(panel.locator('[data-testid="webcam-preview"]')).toBeAttached();
 
     const background = panel.locator('[data-testid="record-background"]');
-    await expect(background.locator("option")).toHaveCount(3);
+    await expect(background.locator("option")).toHaveCount(4);
+    await expect(background).toContainText("Live AI");
     await expect(background).toContainText("Green screen");
     await expect(background).toContainText("AI segmentation");
     await expect(panel.locator('[data-testid="record-resolution"]')).toBeVisible();
@@ -96,5 +97,38 @@ test.describe("Recorder", () => {
     await expect(panel.locator('[data-testid="record-audio-device"]')).toBeVisible();
     await expect(panel.locator('[data-testid="record-video-device"]')).toHaveCount(0);
     await expect(panel.locator('[data-testid="record-output-path"]')).toHaveValue(/\.m4a$/);
+  });
+
+  test("live AI background removal reports status and falls back safely", async ({ page }) => {
+    // Give the page a camera so the preview/matte pipeline can start.
+    await page.addInitScript(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 240;
+      const stream = canvas.captureStream(30);
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: async () => stream,
+          enumerateDevices: async () => [],
+        },
+      });
+    });
+    await page.reload();
+    await page.waitForSelector('[data-testid="app-container"]');
+
+    const panel = await openRecorder(page);
+    await panel.locator('[data-testid="record-mode-webcam"]').click();
+    await panel.locator('[data-testid="record-background"]').selectOption("live");
+
+    // The matte canvas is the preview/recording surface for this mode.
+    await expect(panel.locator('[data-testid="webcam-matte-canvas"]')).toBeAttached();
+
+    // The mocked model is invalid, so the app must say so and fall back rather
+    // than leaving the user with a broken recorder.
+    await expect(panel.locator('[data-testid="record-error"]')).toContainText(
+      "Live background removal is unavailable",
+    );
+    await expect(panel.locator('[data-testid="record-background"]')).toHaveValue("ai");
   });
 });

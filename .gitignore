@@ -55,3 +55,6 @@ Filmora-15-Trimming.jpg
 src-tauri/clipper-thumbs-*/
 src-tauri/clipper-film-*/
 src-tauri/nul
+
+# Vendored MediaPipe runtime (copied from node_modules by scripts/vendor-mediapipe.mjs)
+public/mediapipe/

@@ -107,9 +107,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **System audio** capture through a loopback / “Stereo Mix” device, selectable per take
 - [x] **Device enumeration** for cameras and microphones with a refresh button
 - [x] **Live webcam preview** (released while recording so FFmpeg owns the camera)
-- [x] **Webcam background removal**, two ways:
-  - green screen — the imported clip gets the **Chroma Key** effect automatically, so preview and export both key it out;
-  - AI — the segmentation engine runs on the finished take and the keyed version is imported, reporting whether neural segmentation or the fallback ran
+- [x] **Webcam background removal**, three ways:
+  - **live AI (virtual green screen)** — MediaPipe's selfie segmenter runs on camera frames in the webview (GPU delegate with CPU fallback), composited over green on a canvas that is both the preview and the MediaRecorder source, then keyed out by the Chroma Key effect;
+  - physical green screen — the imported clip gets the **Chroma Key** effect automatically;
+  - after recording — the segmentation engine runs on the finished take and the keyed version is imported, reporting whether neural segmentation or the fallback ran
+- [x] Live matte reports measured frame rate, and falls back to post-record segmentation (with an explanation) when the runtime or model cannot start
 - [x] Recordings are imported into the media bin and placed on the timeline automatically
 - [x] Graceful stop via FFmpeg's `q` command, returning the finished file path
 
@@ -317,8 +319,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 170 tests passing |
-| `npx playwright test --project=mock` | ✅ 55 tests passing |
+| `npm test` | ✅ 182 tests passing |
+| `npx playwright test --project=mock` | ✅ 56 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test --all-targets` | ✅ 67 tests passing |
@@ -364,6 +366,9 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | Menu bar | `src/components/MenuBar.tsx` |
 | Voiceover studio | `src/components/VoiceoverPanel.tsx` |
 | Recorder panel | `src/components/RecordingPanel.tsx` |
+| Live matte pipeline | `src/services/liveSegmentation.ts` |
+| Matte maths | `src/lib/liveMatte.ts` |
+| MediaPipe runtime vendoring | `scripts/vendor-mediapipe.mjs` |
 | Recording commands | `src-tauri/src/media_engine.rs` (`RecordingRequest`, `build_recording_args`, `list_devices`) |
 | Background removal | `src-tauri/src/segmentation_engine.rs` |
 | Edit by text panel | `src/components/TranscriptPanel.tsx` |

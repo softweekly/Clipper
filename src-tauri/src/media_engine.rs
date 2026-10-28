@@ -67,6 +67,37 @@ pub fn input_has_audio(path: &Path) -> bool {
     has_audio
 }
 
+/// Save an in-memory capture (for example a MediaRecorder blob from the live
+/// webcam pipeline) into the cache and return its path.
+pub fn save_capture_bytes(base64_data: &str, extension: &str) -> Result<PathBuf, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let raw = STANDARD
+        .decode(base64_data)
+        .map_err(|e| format!("the capture could not be decoded: {}", e))?;
+    if raw.is_empty() {
+        return Err("the capture was empty".to_string());
+    }
+
+    let sanitized: String = extension
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(5)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let allowed = ["webm", "mp4", "mkv", "mov", "m4a"];
+    let extension = if allowed.contains(&sanitized.as_str()) {
+        sanitized
+    } else {
+        "webm".to_string()
+    };
+
+    let dir = cache_subdir("captures")?;
+    let path = dir.join(format!("capture-{}.{}", uuid(), extension));
+    std::fs::write(&path, raw).map_err(|e| format!("could not save the capture: {}", e))?;
+    Ok(path)
+}
+
 /// Root directory for throwaway render/thumbnail artifacts.
 ///
 /// Keeping these under the OS cache directory (instead of the process working
@@ -625,7 +656,15 @@ impl MediaEngine {
         }
 
         let Ok(output) = Command::new("ffmpeg")
-            .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+            .args([
+                "-hide_banner",
+                "-list_devices",
+                "true",
+                "-f",
+                "dshow",
+                "-i",
+                "dummy",
+            ])
             .output()
         else {
             return devices;
@@ -655,7 +694,9 @@ impl MediaEngine {
             let Some(is_video) = kind else { continue };
 
             // The name is the first quoted string on the line.
-            let Some(start) = trimmed.find('"') else { continue };
+            let Some(start) = trimmed.find('"') else {
+                continue;
+            };
             let Some(end) = trimmed[start + 1..].find('"') else {
                 continue;
             };
@@ -693,7 +734,8 @@ impl MediaEngine {
             RecordingMode::Screen => {
                 if !cfg!(target_os = "windows") {
                     return Err(
-                        "screen recording is currently implemented for Windows (gdigrab)".to_string(),
+                        "screen recording is currently implemented for Windows (gdigrab)"
+                            .to_string(),
                     );
                 }
                 args.extend([
@@ -715,10 +757,15 @@ impl MediaEngine {
                 args.extend(["-i".into(), "desktop".into()]);
 
                 if (request.system_audio || request.record_mic)
-                    && request.audio_device.as_deref().unwrap_or("").trim().is_empty()
+                    && request
+                        .audio_device
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .is_empty()
                 {
                     return Err(
-                        "choose an audio device to capture sound with the screen".to_string(),
+                        "choose an audio device to capture sound with the screen".to_string()
                     );
                 }
                 if request.system_audio || request.record_mic {
@@ -743,7 +790,12 @@ impl MediaEngine {
                     .filter(|value| !value.trim().is_empty())
                     .ok_or("choose a webcam device")?;
 
-                args.extend(["-f".into(), "dshow".into(), "-framerate".into(), fps.to_string()]);
+                args.extend([
+                    "-f".into(),
+                    "dshow".into(),
+                    "-framerate".into(),
+                    fps.to_string(),
+                ]);
                 if let (Some(width), Some(height)) = (request.width, request.height) {
                     args.extend(["-video_size".into(), format!("{}x{}", width, height)]);
                 }
@@ -755,7 +807,12 @@ impl MediaEngine {
                         .as_deref()
                         .filter(|value| !value.trim().is_empty())
                         .ok_or("choose a microphone to record audio with the webcam")?;
-                    args.extend(["-f".into(), "dshow".into(), "-i".into(), format!("audio={}", audio)]);
+                    args.extend([
+                        "-f".into(),
+                        "dshow".into(),
+                        "-i".into(),
+                        format!("audio={}", audio),
+                    ]);
                     has_audio = true;
                 }
             }
@@ -771,7 +828,12 @@ impl MediaEngine {
                     .as_deref()
                     .filter(|value| !value.trim().is_empty())
                     .ok_or("choose a microphone device")?;
-                args.extend(["-f".into(), "dshow".into(), "-i".into(), format!("audio={}", audio)]);
+                args.extend([
+                    "-f".into(),
+                    "dshow".into(),
+                    "-i".into(),
+                    format!("audio={}", audio),
+                ]);
                 has_audio = true;
             }
         }
@@ -797,12 +859,7 @@ impl MediaEngine {
                 "yuv420p".into(),
             ]);
             if has_audio {
-                args.extend([
-                    "-c:a".into(),
-                    "aac".into(),
-                    "-b:a".into(),
-                    "160k".into(),
-                ]);
+                args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "160k".into()]);
             } else {
                 args.push("-an".into());
             }
@@ -2221,7 +2278,10 @@ mod recording_tests {
         let mut devices = RecordingDevices::default();
         MediaEngine::parse_dshow_devices(output, &mut devices);
 
-        assert_eq!(devices.video, vec!["Integrated Camera", "OBS Virtual Camera"]);
+        assert_eq!(
+            devices.video,
+            vec!["Integrated Camera", "OBS Virtual Camera"]
+        );
         assert_eq!(
             devices.audio,
             vec![
@@ -2359,5 +2419,41 @@ mod recording_tests {
         assert_eq!(RecordingMode::parse("nonsense"), RecordingMode::Screen);
         assert_eq!(RecordingMode::parse("webcam"), RecordingMode::Webcam);
         assert_eq!(RecordingMode::parse("audio"), RecordingMode::Audio);
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    #[test]
+    fn rejects_empty_and_invalid_payloads() {
+        assert!(save_capture_bytes("", "webm").is_err());
+
+        let invalid = save_capture_bytes("definitely not base64!!", "webm");
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn writes_the_capture_with_a_sanitised_extension() {
+        let payload = STANDARD.encode(b"pretend webm bytes");
+        // An unsupported extension falls back to webm.
+        let path = save_capture_bytes(&payload, "../../evil").expect("saved");
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("webm"));
+        assert_eq!(std::fs::read(&path).expect("readable"), b"pretend webm bytes");
+        assert_eq!(
+            std::fs::metadata(&path).expect("exists").len(),
+            b"pretend webm bytes".len() as u64
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn keeps_supported_extensions() {
+        let payload = STANDARD.encode(b"mp4 bytes");
+        let path = save_capture_bytes(&payload, "mp4").expect("saved");
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("mp4"));
+        let _ = std::fs::remove_file(&path);
     }
 }

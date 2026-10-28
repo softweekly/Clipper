@@ -410,6 +410,27 @@ async fn transcribe_voice_note(
     )
 }
 
+/// Download (once) and return the TFLite model used for live background removal.
+///
+/// The webview runs it through MediaPipe Tasks, so the bytes are handed over
+/// base64-encoded instead of as a path (the wasm loader fetches buffers).
+#[command]
+async fn ensure_live_segmenter_model() -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let path = SegmentationEngine::ensure_live_segmenter().await?;
+    let bytes =
+        std::fs::read(&path).map_err(|e| format!("could not read the segmentation model: {}", e))?;
+    Ok(STANDARD.encode(bytes))
+}
+
+/// Persist a recorded blob (from MediaRecorder) and return its path.
+#[command]
+async fn save_capture_blob(data_base64: String, extension: Option<String>) -> Result<String, String> {
+    app::media_engine::save_capture_bytes(&data_base64, extension.as_deref().unwrap_or("webm"))
+        .map(|path| path.to_string_lossy().to_string())
+}
+
 #[command]
 async fn detect_scene_cuts(
     path: String,
@@ -961,6 +982,8 @@ fn main() {
             list_elevenlabs_voices,
             generate_voiceover,
             transcribe_voice_note,
+            ensure_live_segmenter_model,
+            save_capture_blob,
             detect_scene_cuts,
             analyze_media_color,
             get_environment_status,

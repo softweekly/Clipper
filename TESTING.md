@@ -209,6 +209,23 @@ cd src-tauri && cargo build --bin mcp_server
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeline_summary","arguments":{}}}' | cargo run --bin mcp_server
 ```
 
+### 5h. Live Matte Tests
+
+| Test | Command | Expected |
+| :--- | :--- | :--- |
+| Person mask selection | `npx jest tests/liveMatte.test.ts` | One mask is used as-is, two uses the person channel, multiclass inverts background |
+| Alpha ramp | `npx jest tests/liveMatte.test.ts` | Smooth threshold: transparent below the band, opaque above, half-transparent at the midpoint |
+| Hard threshold | `npx jest tests/liveMatte.test.ts` | Zero softness flips at the threshold |
+| Clamping | `npx jest tests/liveMatte.test.ts` | Out-of-range confidence clamps to 0/255 |
+| Mask pixels | `npx jest tests/liveMatte.test.ts` | RGBA buffer has alpha populated and black colour |
+| Virtual green | `npx jest tests/liveMatte.test.ts` | Backdrop matches the chroma-key default (`#00ff00`) |
+| Live mode offered | Playwright E2E | Webcam mode lists “Live AI (virtual green screen)” and the matte canvas exists |
+| Graceful fallback | Playwright E2E | With an unusable model the recorder explains the failure and switches to post-record segmentation |
+
+> Real inference needs a camera and GPU, so it is verified manually: record a
+> short webcam take in “Live AI” mode and confirm the preview and the imported
+> clip both have the background removed.
+
 ### 5g. Recording Tests
 
 Command shape is unit-tested (no camera or desktop required); the UI flow is

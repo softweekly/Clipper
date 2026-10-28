@@ -2,6 +2,12 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RecordingDeviceList, type RecordingMode } from "../services/api";
 import { importMediaPath } from "../services/mediaImport";
+import {
+  decodeModel,
+  startLiveMatte,
+  type LiveMatteSession,
+} from "../services/liveSegmentation";
+import { VIRTUAL_GREEN } from "../lib/liveMatte";
 import { useProjectStore } from "../store/projectStore";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
@@ -15,7 +21,7 @@ import {
 } from "lucide-react";
 
 type AudioSource = "none" | "mic" | "system";
-type BackgroundMode = "none" | "green_screen" | "ai";
+type BackgroundMode = "none" | "green_screen" | "live" | "ai";
 
 const GREEN_SCREEN_EFFECT = {
   id: "chroma-key",
@@ -63,6 +69,18 @@ export const RecordingPanel: React.FC = () => {
   const [previewActive, setPreviewActive] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
+  // Live background removal (MediaPipe in the webview).
+  const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const matteRef = useRef<LiveMatteSession | null>(null);
+  const [matteState, setMatteState] = useState<"off" | "starting" | "running" | "failed">("off");
+  const [matteFps, setMatteFps] = useState(0);
+
+  // MediaRecorder pipeline (used by the live matte; screen/webcam otherwise use FFmpeg).
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderChunksRef = useRef<Blob[]>([]);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const pipelineRef = useRef<"ffmpeg" | "media" | null>(null);
+
   // ---------------------------------------------------------------- devices
   const loadDevices = useCallback(async () => {
     setLoadingDevices(true);
@@ -108,7 +126,9 @@ export const RecordingPanel: React.FC = () => {
   }, []);
 
   const startPreview = useCallback(async () => {
-    if (mode !== "webcam" || isRecording) return;
+    // The live matte records from the canvas, so the camera must stay open while
+    // recording; the FFmpeg path needs it released.
+    if (mode !== "webcam" || (isRecording && background !== "live")) return;
     stopPreview();
     if (!navigator.mediaDevices?.getUserMedia) {
       setPreviewError("Preview is not available in this environment.");
@@ -147,17 +167,72 @@ export const RecordingPanel: React.FC = () => {
         `Camera preview unavailable (${cause instanceof Error ? cause.message : String(cause)}). Recording still works.`,
       );
     }
-  }, [mode, isRecording, stopPreview, videoDevice]);
+  }, [mode, isRecording, background, stopPreview, videoDevice]);
 
   useEffect(() => {
-    if (mode === "webcam" && !isRecording) {
+    const wantsCamera = mode === "webcam" && (background === "live" || !isRecording);
+    if (wantsCamera) {
       void startPreview();
     } else {
       stopPreview();
       setPreviewError(null);
     }
     return () => stopPreview();
-  }, [mode, isRecording, videoDevice, startPreview, stopPreview]);
+  }, [mode, isRecording, background, videoDevice, startPreview, stopPreview]);
+
+  // Start/stop the MediaPipe matte whenever the camera is live and "live" is selected.
+  useEffect(() => {
+    if (mode !== "webcam" || background !== "live" || !previewActive) {
+      matteRef.current?.stop();
+      matteRef.current = null;
+      setMatteState("off");
+      setMatteFps(0);
+      return;
+    }
+
+    let cancelled = false;
+    setMatteState("starting");
+
+    void (async () => {
+      try {
+        const modelBase64 = await api.ensureLiveSegmenterModel();
+        const model = decodeModel(modelBase64);
+        const canvas = liveCanvasRef.current;
+        const video = previewRef.current;
+        if (!canvas || !video) throw new Error("the preview surface is not ready");
+
+        const session = await startLiveMatte({
+          video,
+          canvas,
+          model,
+          backdrop: VIRTUAL_GREEN,
+          onStats: (stats) => setMatteFps(Math.round(stats.fps)),
+        });
+
+        if (cancelled) {
+          session.stop();
+          return;
+        }
+        matteRef.current = session;
+        setMatteState("running");
+      } catch (cause) {
+        if (cancelled) return;
+        matteRef.current = null;
+        setMatteState("failed");
+        setBackground("ai");
+        setError(
+          `Live background removal is unavailable (${cause instanceof Error ? cause.message : String(cause)}). ` +
+            "Switched to removing the background after recording.",
+        );
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      matteRef.current?.stop();
+      matteRef.current = null;
+    };
+  }, [mode, background, previewActive]);
 
   // ---------------------------------------------------------------- recording
   const pickOutput = async () => {
@@ -178,9 +253,106 @@ export const RecordingPanel: React.FC = () => {
     return { width: null, height: null };
   };
 
+  const fileToBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result ?? "");
+        resolve(result.includes(",") ? result.slice(result.indexOf(",") + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error ?? new Error("could not read the recording"));
+      reader.readAsDataURL(blob);
+    });
+
+  const pickRecordingMime = (): string => {
+    const candidates = [
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+      "video/webm",
+    ];
+    return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+  };
+
+  /**
+   * Record the composited canvas (person over green) instead of the raw camera.
+   * The green is keyed out by the Chroma Key effect on the imported clip.
+   */
+  const startLiveCapture = async () => {
+    const session = matteRef.current;
+    if (!session) throw new Error("Live background removal is still starting — try again in a moment.");
+
+    const tracks: MediaStreamTrack[] = [...session.stream.getVideoTracks()];
+    if (recordMic) {
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = mic;
+      tracks.push(...mic.getAudioTracks());
+    }
+
+    const mimeType = pickRecordingMime();
+    const recorder = new MediaRecorder(
+      new MediaStream(tracks),
+      mimeType ? { mimeType } : undefined,
+    );
+    recorderChunksRef.current = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) recorderChunksRef.current.push(event.data);
+    };
+    recorder.onstop = () => {
+      void finishLiveCapture();
+    };
+    recorder.start(1000);
+    recorderRef.current = recorder;
+    pipelineRef.current = "media";
+  };
+
+  const finishLiveCapture = async () => {
+    setBusy("stopping");
+    try {
+      const chunks = recorderChunksRef.current;
+      recorderChunksRef.current = [];
+      micStreamRef.current?.getTracks().forEach((track) => track.stop());
+      micStreamRef.current = null;
+      recorderRef.current = null;
+      pipelineRef.current = null;
+
+      const blob = new Blob(chunks, { type: "video/webm" });
+      if (blob.size === 0) throw new Error("the recording was empty");
+
+      const base64 = await fileToBase64(blob);
+      const path = await api.saveCaptureBlob(base64, "webm");
+      // The canvas is composited over green, so the clip is imported keyed.
+      const asset = await importRecording(path, true);
+      setStatus(
+        `Added “${asset.name}” to the video track (live background removal, green keyed out).`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setIsRecording(false);
+      setBusy(null);
+    }
+  };
+
   const handleStart = async () => {
     setBusy("starting");
     setError(null);
+
+    // Live background removal records the composited canvas, not the camera.
+    if (mode === "webcam" && background === "live") {
+      try {
+        setStatus("Starting live background removal…");
+        await startLiveCapture();
+        setIsRecording(true);
+        setStatus("Webcam recording with live background removal…");
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        setStatus("Ready");
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
+
     setStatus("Starting…");
 
     // The capture device cannot be shared with the browser preview.
@@ -245,6 +417,14 @@ export const RecordingPanel: React.FC = () => {
   };
 
   const handleStop = async () => {
+    // The live pipeline finishes asynchronously in the recorder's onstop.
+    if (pipelineRef.current === "media") {
+      setBusy("stopping");
+      setStatus("Finishing the recording…");
+      recorderRef.current?.stop();
+      return;
+    }
+
     setBusy("stopping");
     setError(null);
     try {
@@ -344,9 +524,14 @@ export const RecordingPanel: React.FC = () => {
               data-testid="webcam-preview"
               muted
               playsInline
-              className="w-full h-full object-cover"
+              className={`w-full h-full object-cover ${background === "live" ? "hidden" : ""}`}
             />
-            {!previewActive && (
+            <canvas
+              ref={liveCanvasRef}
+              data-testid="webcam-matte-canvas"
+              className={`w-full h-full object-cover ${background === "live" ? "" : "hidden"}`}
+            />
+            {!previewActive && background !== "live" && (
               <div className="absolute inset-0 flex items-center justify-center text-[10px] text-[#666] p-3 text-center">
                 {previewError ?? "Starting camera preview…"}
               </div>
@@ -503,15 +688,22 @@ export const RecordingPanel: React.FC = () => {
               className="w-full bg-black border border-[#2a2a2a] rounded px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#3a7a9a]"
             >
               <option value="none">Keep background</option>
-              <option value="green_screen">Green screen (key it out)</option>
+              <option value="live">Live AI (virtual green screen)</option>
+              <option value="green_screen">Green screen (physical, key it out)</option>
               <option value="ai">AI segmentation (after recording)</option>
             </select>
             <p className="text-[9px] text-[#666]">
-              {background === "green_screen"
-                ? "Record in front of a green screen; the Chroma Key effect is added to the clip."
-                : background === "ai"
-                  ? "Runs the segmentation model after you stop; can take a while for long takes."
-                  : "No background processing."}
+              {background === "live"
+                ? matteState === "running"
+                  ? `Segmentation running at ${matteFps} fps — the preview is what gets recorded.`
+                  : matteState === "starting"
+                    ? "Loading the segmentation model…"
+                    : "Live segmentation is not running."
+                : background === "green_screen"
+                  ? "Record in front of a green screen; the Chroma Key effect is added to the clip."
+                  : background === "ai"
+                    ? "Runs the segmentation model after you stop; can take a while for long takes."
+                    : "No background processing."}
             </p>
           </div>
         )}

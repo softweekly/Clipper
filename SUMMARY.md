@@ -68,7 +68,8 @@
 - [x] Undo/redo with **gesture-granular history** — a whole drag or slider sweep is one undo step; no-op edits are not recorded.
 - [x] Project save/load, recent projects, and autosave.
 - [x] **Recorder** with three modes: screen (full desktop or region, optional microphone or system-audio loopback), webcam (camera + resolution + optional mic, with a live preview), and microphone-only.
-- [x] **Webcam background removal** — green-screen keying applied to the imported clip, or neural segmentation run on the finished take (the UI reports which method ran).
+- [x] **Live webcam background removal** — MediaPipe segmentation runs on the camera feed in real time (GPU delegate, CPU fallback) and composites the person over green; the canvas is both the preview and the recording source, and the clip is imported with the Chroma Key effect applied (the OBS “virtual green screen” approach).
+- [x] **Alternative background paths** — physical green-screen keying, or neural segmentation run on the finished take for the best edges.
 - [x] Device discovery for cameras and microphones, automatic import of every take into the media bin and timeline.
 - [x] Real Whisper captions with model download and SRT burn-in.
 - [x] Segmentation / background removal infrastructure with chroma-key fallback.

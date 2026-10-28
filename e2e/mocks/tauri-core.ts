@@ -10,6 +10,12 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         fps: 30,
       } as T);
     case "extract_thumbnails":
+    case "ensure_live_segmenter_model":
+      // Not a real TFLite file: MediaPipe rejects it, which exercises the
+      // recorder's fallback to post-record background removal.
+      return Promise.resolve("bm90LWEtbW9kZWw=" as T);
+    case "save_capture_blob":
+      return Promise.resolve("C:/mock/recordings/live-capture.webm" as T);
     case "list_recording_devices":
       return Promise.resolve({
         video: ["Integrated Camera", "OBS Virtual Camera"],

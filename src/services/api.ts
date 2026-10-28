@@ -296,6 +296,17 @@ export const api = {
     return invoke("check_whisper_status");
   },
 
+  // Live background removal ------------------------------------------------
+  /** TFLite selfie-segmenter bytes (base64), downloaded once by the backend. */
+  async ensureLiveSegmenterModel(): Promise<string> {
+    return invoke("ensure_live_segmenter_model");
+  },
+
+  /** Persist a MediaRecorder blob and return the saved file path. */
+  async saveCaptureBlob(dataBase64: string, extension = "webm"): Promise<string> {
+    return invoke("save_capture_blob", { dataBase64, extension });
+  },
+
   // ElevenLabs voiceovers ---------------------------------------------------
   async storeElevenLabsApiKey(key: string): Promise<void> {
     return invoke("store_elevenlabs_api_key", { key });
