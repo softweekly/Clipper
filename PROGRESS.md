@@ -112,6 +112,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
   - physical green screen — the imported clip gets the **Chroma Key** effect automatically;
   - after recording — the segmentation engine runs on the finished take and the keyed version is imported, reporting whether neural segmentation or the fallback ran
 - [x] Live matte reports measured frame rate, and falls back to post-record segmentation (with an explanation) when the runtime or model cannot start
+- [x] **Temporal smoothing** (exponential moving average over the mask) and a spatial box blur, both tunable live with an "Edge smoothing" slider — removes the flicker and speckle the segmenter produces
+- [x] **Low-light boost** applied before segmentation, tunable with a slider
+- [x] A warning appears when the live matte drops below 8 fps
+- [x] **Background style choice** for live mode: chroma green (keyed on import, tunable afterwards) or a **baked blurred background** (no keying needed, adjustable blur radius)
+- [x] Live matte settings (smoothing, low-light, style, blur) persist in localStorage and apply to a running matte without restarting the model
 - [x] Recordings are imported into the media bin and placed on the timeline automatically
 - [x] Graceful stop via FFmpeg's `q` command, returning the finished file path
 
@@ -319,7 +324,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 182 tests passing |
+| `npm test` | ✅ 206 tests passing |
 | `npx playwright test --project=mock` | ✅ 56 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |

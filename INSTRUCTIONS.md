@@ -144,7 +144,16 @@ Choose **Background** in webcam mode:
   with the **Chroma Key** effect enabled, so it keys out in the preview and the
   export. The status line shows the measured frame rate. The model is a one-time
   ~250 KB download, and this mode needs a GPU or a modern CPU to keep up at
-  camera frame rates.
+  camera frame rates. While it runs you can adjust, and the choices are
+  remembered next time:
+  - **Background style** — *Chroma green (keyable)* composites over green and
+    keys it out on import, so you can still tune the Chroma Key effect later;
+    *Blurred background (baked)* blurs the camera behind you and bakes it into the
+    clip, so no keying is needed at all;
+  - **Edge smoothing** — blends each frame's matte with the previous one, which
+    stops the cut-out flickering on hair and shoulders;
+  - **Low-light boost** — brightens dim footage before it is segmented;
+  - **Blur strength** — how strong the blurred background is (blurred style only).
 - **Green screen (physical)** — record in front of a real green screen; the same
   Chroma Key effect is added to the clip. Cheapest option, zero segmentation.
 - **AI segmentation (after recording)** — record normally; when you stop, Clipper
@@ -156,6 +165,9 @@ Choose **Background** in webcam mode:
 > screen* rather than a transparent file. That keeps the recording in a
 > predictable WebM format and lets you refine the key with the Chroma Key
 > controls (colour, similarity, blend) after the fact.
+
+**Note:** if the status line reports fewer than 8 fps, drop the camera
+resolution (720p) or lower the low-light boost — both cost GPU time per frame.
 
 **Note:** the camera preview is released as soon as a *physical* screen or webcam
 record starts (Windows only lets one application hold a camera), and comes back

@@ -219,6 +219,14 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeli
 | Clamping | `npx jest tests/liveMatte.test.ts` | Out-of-range confidence clamps to 0/255 |
 | Mask pixels | `npx jest tests/liveMatte.test.ts` | RGBA buffer has alpha populated and black colour |
 | Virtual green | `npx jest tests/liveMatte.test.ts` | Backdrop matches the chroma-key default (`#00ff00`) |
+| Spatial blur | `npx jest tests/liveMatte.test.ts` | Radius 0 is a no-op, a lone spike spreads to neighbours, opaque stays opaque |
+| Temporal smoothing | `npx jest tests/liveMatte.test.ts` | Blends toward the new frame, honours keep 0, clamps, restarts on size change |
+| Low-light filter | `npx jest tests/liveMatte.test.ts` | `none` at 0, brighter with strength, monotonic, clamped |
+| Live controls | Playwright E2E | Edge-smoothing and low-light sliders exist in live mode and accept input |
+| Backdrop choice | Playwright E2E | Blur strength appears only for the blurred style |
+| Preference normalisation | `npx jest tests/liveSettings.test.ts` | Missing/invalid values fall back to defaults, numbers clamp, unknown backdrops are rejected |
+| Preference persistence | `npx jest tests/liveSettings.test.ts` | Round-trips through localStorage, normalises on write, survives corrupt JSON |
+| Chroma-key decision | `npx jest tests/liveSettings.test.ts` | Green needs keying; blurred does not |
 | Live mode offered | Playwright E2E | Webcam mode lists “Live AI (virtual green screen)” and the matte canvas exists |
 | Graceful fallback | Playwright E2E | With an unusable model the recorder explains the failure and switches to post-record segmentation |
 

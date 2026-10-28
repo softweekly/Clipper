@@ -2441,7 +2441,10 @@ mod capture_tests {
         // An unsupported extension falls back to webm.
         let path = save_capture_bytes(&payload, "../../evil").expect("saved");
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("webm"));
-        assert_eq!(std::fs::read(&path).expect("readable"), b"pretend webm bytes");
+        assert_eq!(
+            std::fs::read(&path).expect("readable"),
+            b"pretend webm bytes"
+        );
         assert_eq!(
             std::fs::metadata(&path).expect("exists").len(),
             b"pretend webm bytes".len() as u64

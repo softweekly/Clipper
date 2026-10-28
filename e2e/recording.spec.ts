@@ -124,6 +124,24 @@ test.describe("Recorder", () => {
     // The matte canvas is the preview/recording surface for this mode.
     await expect(panel.locator('[data-testid="webcam-matte-canvas"]')).toBeAttached();
 
+    // Live-only tuning controls.
+    await expect(panel.locator('[data-testid="record-smoothing"]')).toBeVisible();
+    await expect(panel.locator('[data-testid="record-lowlight"]')).toBeVisible();
+    await panel.locator('[data-testid="record-smoothing"]').evaluate((input: HTMLInputElement) => {
+      input.value = "60";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect(panel.locator('[data-testid="record-smoothing"]')).toHaveValue("60");
+
+    // Switching to the baked blurred background reveals its strength control.
+    const backdrop = panel.locator('[data-testid="record-live-backdrop"]');
+    await expect(backdrop).toHaveValue("green");
+    await expect(panel.locator('[data-testid="record-blur-strength"]')).toHaveCount(0);
+    await backdrop.selectOption("blur");
+    await expect(panel.locator('[data-testid="record-blur-strength"]')).toBeVisible();
+    await backdrop.selectOption("green");
+
     // The mocked model is invalid, so the app must say so and fall back rather
     // than leaving the user with a broken recorder.
     await expect(panel.locator('[data-testid="record-error"]')).toContainText(

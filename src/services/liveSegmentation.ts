@@ -1,6 +1,16 @@
 import { FilesetResolver, ImageSegmenter } from "@mediapipe/tasks-vision";
 import type { ImageSegmenterResult } from "@mediapipe/tasks-vision";
-import { maskImageData, pickPersonConfidence, VIRTUAL_GREEN } from "../lib/liveMatte";
+import {
+  DEFAULT_EDGE_BLUR,
+  DEFAULT_SMOOTHING,
+  alphaFromConfidence,
+  alphaToImageData,
+  blendAlpha,
+  blurAlpha,
+  lowLightFilter,
+  pickPersonConfidence,
+  VIRTUAL_GREEN,
+} from "../lib/liveMatte";
 
 /**
  * Live background removal.
@@ -25,11 +35,35 @@ export interface LiveMatteOptions {
   model: Uint8Array;
   /** Backdrop colour behind the person; `null` keeps transparency. */
   backdrop?: string | null;
+  /**
+   * When greater than zero, a blurred copy of the camera feed is used behind
+   * the person instead of `backdrop` (a "studio look" that needs no keying).
+   */
+  blurBackdrop?: number;
   fps?: number;
   /** Called about once a second with the measured frame rate. */
   onStats?: (stats: { fps: number; width: number; height: number }) => void;
-  /** Edge softening applied to the mask, in pixels. */
+  /** Segmentation threshold (0..1). */
+  threshold?: number;
+  /** Width of the soft edge around the threshold. */
+  softness?: number;
+  /** Spatial mask blur radius, in mask pixels. */
   edgeBlur?: number;
+  /** How much of the previous matte to keep, 0..1 (temporal smoothing). */
+  smoothing?: number;
+  /** Low-light boost, 0..1, applied before segmentation. */
+  lowLight?: number;
+}
+
+/** Settings that can be changed while the matte is running. */
+export interface LiveMatteSettings {
+  threshold: number;
+  softness: number;
+  edgeBlur: number;
+  smoothing: number;
+  lowLight: number;
+  /** 0 disables the blurred backdrop. */
+  blurBackdrop: number;
 }
 
 export interface LiveMatteSession {
@@ -38,6 +72,10 @@ export interface LiveMatteSession {
   stop: () => void;
   /** Measured frame rate of the last second. */
   fps: () => number;
+  /** Adjust smoothing / low-light while running, without restarting. */
+  update: (patch: Partial<LiveMatteSettings>) => void;
+  /** Current settings. */
+  settings: () => LiveMatteSettings;
 }
 
 let wasmFilesetPromise: Promise<Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>> | null =
@@ -69,7 +107,7 @@ async function createSegmenter(model: Uint8Array): Promise<ImageSegmenter> {
       baseOptions: { modelAssetBuffer: model, delegate: "GPU" },
     });
   } catch (gpuError) {
-    console.warn("GPU segmentation delegate unavailable, falling back to CPU", gpuError);
+    console.error("GPU segmentation delegate unavailable, falling back to CPU", gpuError);
     return await ImageSegmenter.createFromOptions(vision, {
       ...options,
       baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
@@ -87,7 +125,17 @@ export async function startLiveMatte(options: LiveMatteOptions): Promise<LiveMat
   const { video, canvas } = options;
   const backdrop = options.backdrop === undefined ? VIRTUAL_GREEN : options.backdrop;
   const targetFps = options.fps ?? 30;
-  const edgeBlur = options.edgeBlur ?? 2;
+
+  // Mutable so the UI can tune smoothing/low-light without a restart.
+  const settings: LiveMatteSettings = {
+    threshold: options.threshold ?? 0.5,
+    softness: options.softness ?? 0.18,
+    edgeBlur: options.edgeBlur ?? DEFAULT_EDGE_BLUR,
+    smoothing: options.smoothing ?? DEFAULT_SMOOTHING,
+    lowLight: options.lowLight ?? 0,
+    blurBackdrop: options.blurBackdrop ?? 0,
+  };
+  let previousAlpha: Uint8ClampedArray | null = null;
 
   const segmenter = await createSegmenter(options.model);
 
@@ -102,6 +150,15 @@ export async function startLiveMatte(options: LiveMatteOptions): Promise<LiveMat
   if (!maskCtx) {
     segmenter.close();
     throw new Error("the mask canvas 2D context is unavailable");
+  }
+
+  // The cut-out person is built here so it can be layered over either a flat
+  // colour or a blurred copy of the same frame.
+  const personCanvas = document.createElement("canvas");
+  const personCtx = personCanvas.getContext("2d");
+  if (!personCtx) {
+    segmenter.close();
+    throw new Error("the person canvas 2D context is unavailable");
   }
 
   let running = true;
@@ -122,31 +179,67 @@ export async function startLiveMatte(options: LiveMatteOptions): Promise<LiveMat
     maskCanvas.width = maskWidth;
     maskCanvas.height = maskHeight;
 
-    const pixels = maskImageData({ confidence, width: maskWidth, height: maskHeight });
+    // Confidence -> alpha, then spatial blur (speckle) and temporal blending
+    // (flicker). Both run on the small model mask, so they are cheap.
+    let alpha = alphaFromConfidence(confidence, settings.threshold, settings.softness);
+    if (settings.edgeBlur > 0) {
+      alpha = blurAlpha(alpha, maskWidth, maskHeight, settings.edgeBlur);
+    }
+    alpha = blendAlpha(previousAlpha, alpha, settings.smoothing);
+    previousAlpha = alpha;
+
     // `createImageData` avoids the typed-array generic mismatch of `new ImageData`.
     const imageData = maskCtx.createImageData(maskWidth, maskHeight);
-    imageData.data.set(pixels);
+    imageData.data.set(alphaToImageData(alpha, maskWidth, maskHeight));
     maskCtx.putImageData(imageData, 0, 0);
 
     const width = canvas.width;
     const height = canvas.height;
+    const lowLight = lowLightFilter(settings.lowLight);
 
+    // 1. Build the cut-out person on its own layer.
+    if (personCanvas.width !== width || personCanvas.height !== height) {
+      personCanvas.width = width;
+      personCanvas.height = height;
+    }
+    personCtx.save();
+    personCtx.clearRect(0, 0, width, height);
+    personCtx.globalCompositeOperation = "source-over";
+    personCtx.filter = lowLight;
+    personCtx.drawImage(video, 0, 0, width, height);
+    personCtx.filter = "none";
+    personCtx.globalCompositeOperation = "destination-in";
+    personCtx.imageSmoothingEnabled = true;
+    personCtx.drawImage(maskCanvas, 0, 0, width, height);
+    personCtx.restore();
+
+    // 2. Compose: blurred camera or flat colour first, person on top.
     ctx.save();
     ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(video, 0, 0, width, height);
 
-    // Cut everything that is not the person out of the frame.
-    ctx.globalCompositeOperation = "destination-in";
-    ctx.imageSmoothingEnabled = true;
-    if (edgeBlur > 0) ctx.filter = `blur(${edgeBlur}px)`;
-    ctx.drawImage(maskCanvas, 0, 0, width, height);
-    ctx.filter = "none";
-
-    if (backdrop) {
-      ctx.globalCompositeOperation = "destination-over";
-      ctx.fillStyle = backdrop;
-      ctx.fillRect(0, 0, width, height);
+    if (settings.blurBackdrop > 0) {
+      // Overscan so the blur does not sample transparent pixels at the edges.
+      const overscan = Math.max(16, settings.blurBackdrop * 2);
+      ctx.filter = `${lowLight === "none" ? "" : `${lowLight} `}blur(${settings.blurBackdrop}px)`;
+      ctx.drawImage(
+        video,
+        -overscan / 2,
+        -overscan / 2,
+        width + overscan,
+        height + overscan,
+      );
+      ctx.filter = "none";
+      ctx.globalCompositeOperation = "source-over";
+      ctx.drawImage(personCanvas, 0, 0, width, height);
+    } else {
+      if (backdrop) {
+        ctx.fillStyle = backdrop;
+        ctx.fillRect(0, 0, width, height);
+      }
+      ctx.globalCompositeOperation = "source-over";
+      ctx.drawImage(personCanvas, 0, 0, width, height);
     }
+
     ctx.restore();
   };
 
@@ -196,6 +289,17 @@ export async function startLiveMatte(options: LiveMatteOptions): Promise<LiveMat
   return {
     stream,
     fps: () => measuredFps,
+    settings: () => ({ ...settings }),
+    update: (patch) => {
+      if (patch.threshold !== undefined) settings.threshold = Math.min(1, Math.max(0, patch.threshold));
+      if (patch.softness !== undefined) settings.softness = Math.min(1, Math.max(0, patch.softness));
+      if (patch.edgeBlur !== undefined) settings.edgeBlur = Math.max(0, Math.round(patch.edgeBlur));
+      if (patch.smoothing !== undefined) settings.smoothing = Math.min(0.95, Math.max(0, patch.smoothing));
+      if (patch.lowLight !== undefined) settings.lowLight = Math.min(1, Math.max(0, patch.lowLight));
+      if (patch.blurBackdrop !== undefined) {
+        settings.blurBackdrop = Math.min(40, Math.max(0, Math.round(patch.blurBackdrop)));
+      }
+    },
     stop: () => {
       running = false;
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -203,7 +307,7 @@ export async function startLiveMatte(options: LiveMatteOptions): Promise<LiveMat
       try {
         segmenter.close();
       } catch (error) {
-        console.warn("Failed to close the segmenter", error);
+        console.error("Failed to close the segmenter", error);
       }
     },
   };

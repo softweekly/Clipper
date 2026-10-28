@@ -8,6 +8,12 @@ import {
   type LiveMatteSession,
 } from "../services/liveSegmentation";
 import { VIRTUAL_GREEN } from "../lib/liveMatte";
+import {
+  loadLivePreferences,
+  needsChromaKey,
+  saveLivePreferences,
+  type LiveMattePreferences,
+} from "../lib/liveSettings";
 import { useProjectStore } from "../store/projectStore";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
@@ -74,6 +80,15 @@ export const RecordingPanel: React.FC = () => {
   const matteRef = useRef<LiveMatteSession | null>(null);
   const [matteState, setMatteState] = useState<"off" | "starting" | "running" | "failed">("off");
   const [matteFps, setMatteFps] = useState(0);
+  // Live matte settings persist between sessions.
+  const [livePrefs, setLivePrefs] = useState<LiveMattePreferences>(() => loadLivePreferences());
+  const updatePrefs = (patch: Partial<LiveMattePreferences>) => {
+    setLivePrefs((current) => {
+      const next = { ...current, ...patch };
+      saveLivePreferences(next);
+      return next;
+    });
+  };
 
   // MediaRecorder pipeline (used by the live matte; screen/webcam otherwise use FFmpeg).
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -180,6 +195,15 @@ export const RecordingPanel: React.FC = () => {
     return () => stopPreview();
   }, [mode, isRecording, background, videoDevice, startPreview, stopPreview]);
 
+  // Push slider changes into the running matte without restarting the model.
+  useEffect(() => {
+    matteRef.current?.update({
+      smoothing: livePrefs.smoothing / 100,
+      lowLight: livePrefs.lowLight / 100,
+      blurBackdrop: livePrefs.backdrop === "blur" ? livePrefs.blurStrength : 0,
+    });
+  }, [livePrefs.smoothing, livePrefs.lowLight, livePrefs.backdrop, livePrefs.blurStrength]);
+
   // Start/stop the MediaPipe matte whenever the camera is live and "live" is selected.
   useEffect(() => {
     if (mode !== "webcam" || background !== "live" || !previewActive) {
@@ -206,6 +230,9 @@ export const RecordingPanel: React.FC = () => {
           canvas,
           model,
           backdrop: VIRTUAL_GREEN,
+          smoothing: livePrefs.smoothing / 100,
+          lowLight: livePrefs.lowLight / 100,
+          blurBackdrop: livePrefs.backdrop === "blur" ? livePrefs.blurStrength : 0,
           onStats: (stats) => setMatteFps(Math.round(stats.fps)),
         });
 
@@ -320,10 +347,13 @@ export const RecordingPanel: React.FC = () => {
 
       const base64 = await fileToBase64(blob);
       const path = await api.saveCaptureBlob(base64, "webm");
-      // The canvas is composited over green, so the clip is imported keyed.
-      const asset = await importRecording(path, true);
+      // A green backdrop is keyed on import; a blurred backdrop is already baked.
+      const keyTheGreen = needsChromaKey(livePrefs.backdrop);
+      const asset = await importRecording(path, keyTheGreen);
       setStatus(
-        `Added “${asset.name}” to the video track (live background removal, green keyed out).`,
+        `Added “${asset.name}” to the video track (live background removal, ${
+          keyTheGreen ? "green keyed out" : "blurred background baked in"
+        }).`,
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -705,6 +735,104 @@ export const RecordingPanel: React.FC = () => {
                     ? "Runs the segmentation model after you stop; can take a while for long takes."
                     : "No background processing."}
             </p>
+            {background === "live" && matteState === "running" && matteFps > 0 && matteFps < 8 && (
+              <p data-testid="record-fps-warning" className="text-[9px] text-amber-400">
+                Only {matteFps} fps — lower the camera resolution or disable low-light boost for
+                smoother motion.
+              </p>
+            )}
+            {background === "live" && (
+              <div className="space-y-2 pt-1">
+                <div>
+                  <label
+                    htmlFor="live-backdrop"
+                    className="block text-[9px] uppercase tracking-wide text-[#777] mb-0.5"
+                  >
+                    Background style
+                  </label>
+                  <select
+                    id="live-backdrop"
+                    data-testid="record-live-backdrop"
+                    value={livePrefs.backdrop}
+                    onChange={(event) =>
+                      updatePrefs({
+                        backdrop: event.target.value as LiveMattePreferences["backdrop"],
+                      })
+                    }
+                    className="w-full bg-black border border-[#2a2a2a] rounded px-2 py-1 text-[10px] text-white focus:outline-none focus:border-[#3a7a9a]"
+                  >
+                    <option value="green">Chroma green (keyable)</option>
+                    <option value="blur">Blurred background (baked)</option>
+                  </select>
+                  <p className="text-[8px] text-[#555]">
+                    {livePrefs.backdrop === "green"
+                      ? "Composited over green, then keyed out on import — you can tune the key later."
+                      : "The background is blurred and baked into the clip; no keying needed."}
+                  </p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-0.5">
+                    <label htmlFor="live-smoothing" className="text-[9px] uppercase tracking-wide text-[#777]">
+                      Edge smoothing
+                    </label>
+                    <span className="text-[9px] font-mono text-[#666]">{livePrefs.smoothing}%</span>
+                  </div>
+                  <input
+                    id="live-smoothing"
+                    data-testid="record-smoothing"
+                    type="range"
+                    min={0}
+                    max={95}
+                    step={5}
+                    value={livePrefs.smoothing}
+                    onChange={(event) => updatePrefs({ smoothing: Number(event.target.value) })}
+                    className="w-full h-1 bg-[#2a2a2a] rounded appearance-none cursor-pointer accent-[#1a7a4a]"
+                  />
+                  <p className="text-[8px] text-[#555]">Higher keeps the previous frame longer (less flicker).</p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-0.5">
+                    <label htmlFor="live-lowlight" className="text-[9px] uppercase tracking-wide text-[#777]">
+                      Low-light boost
+                    </label>
+                    <span className="text-[9px] font-mono text-[#666]">{livePrefs.lowLight}%</span>
+                  </div>
+                  <input
+                    id="live-lowlight"
+                    data-testid="record-lowlight"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={livePrefs.lowLight}
+                    onChange={(event) => updatePrefs({ lowLight: Number(event.target.value) })}
+                    className="w-full h-1 bg-[#2a2a2a] rounded appearance-none cursor-pointer accent-[#1a7a4a]"
+                  />
+                  <p className="text-[8px] text-[#555]">Brightens dim footage before it is cut out.</p>
+                </div>
+                {livePrefs.backdrop === "blur" && (
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <label htmlFor="live-blur" className="text-[9px] uppercase tracking-wide text-[#777]">
+                        Blur strength
+                      </label>
+                      <span className="text-[9px] font-mono text-[#666]">{livePrefs.blurStrength}px</span>
+                    </div>
+                    <input
+                      id="live-blur"
+                      data-testid="record-blur-strength"
+                      type="range"
+                      min={0}
+                      max={40}
+                      step={2}
+                      value={livePrefs.blurStrength}
+                      onChange={(event) => updatePrefs({ blurStrength: Number(event.target.value) })}
+                      className="w-full h-1 bg-[#2a2a2a] rounded appearance-none cursor-pointer accent-[#1a7a4a]"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

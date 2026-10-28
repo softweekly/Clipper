@@ -69,6 +69,7 @@
 - [x] Project save/load, recent projects, and autosave.
 - [x] **Recorder** with three modes: screen (full desktop or region, optional microphone or system-audio loopback), webcam (camera + resolution + optional mic, with a live preview), and microphone-only.
 - [x] **Live webcam background removal** — MediaPipe segmentation runs on the camera feed in real time (GPU delegate, CPU fallback) and composites the person over green; the canvas is both the preview and the recording source, and the clip is imported with the Chroma Key effect applied (the OBS “virtual green screen” approach).
+- [x] **Live matte tuning** — temporal smoothing (EMA) + spatial blur to stop flicker, a low-light boost applied before segmentation, a baked **blurred-background** style as an alternative to chroma green, persisted settings, and an fps warning when the model cannot keep up.
 - [x] **Alternative background paths** — physical green-screen keying, or neural segmentation run on the finished take for the best edges.
 - [x] Device discovery for cameras and microphones, automatic import of every take into the media bin and timeline.
 - [x] Real Whisper captions with model download and SRT burn-in.
