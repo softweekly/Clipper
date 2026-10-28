@@ -224,6 +224,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_timeli
 | Low-light filter | `npx jest tests/liveMatte.test.ts` | `none` at 0, brighter with strength, monotonic, clamped |
 | Live controls | Playwright E2E | Edge-smoothing and low-light sliders exist in live mode and accept input |
 | Backdrop choice | Playwright E2E | Blur strength appears only for the blurred style |
+| Background off | Playwright E2E | Default is "none", the button reads START WEBCAM RECORDING, the take imports with no key applied |
 | Preference normalisation | `npx jest tests/liveSettings.test.ts` | Missing/invalid values fall back to defaults, numbers clamp, unknown backdrops are rejected |
 | Preference persistence | `npx jest tests/liveSettings.test.ts` | Round-trips through localStorage, normalises on write, survives corrupt JSON |
 | Chroma-key decision | `npx jest tests/liveSettings.test.ts` | Green needs keying; blurred does not |

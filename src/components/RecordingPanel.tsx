@@ -717,7 +717,7 @@ export const RecordingPanel: React.FC = () => {
               disabled={isRecording}
               className="w-full bg-black border border-[#2a2a2a] rounded px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#3a7a9a]"
             >
-              <option value="none">Keep background</option>
+              <option value="none">Off — record the camera as-is</option>
               <option value="live">Live AI (virtual green screen)</option>
               <option value="green_screen">Green screen (physical, key it out)</option>
               <option value="ai">AI segmentation (after recording)</option>
@@ -848,18 +848,24 @@ export const RecordingPanel: React.FC = () => {
                 setOutputPath(event.target.value);
                 setPathIsCustom(true);
               }}
-              disabled={isRecording}
+              disabled={isRecording || (mode === "webcam" && background === "live")}
               className="flex-1 min-w-0 bg-black border border-[#2a2a2a] rounded px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#3a7a9a]"
             />
             <button
               type="button"
               onClick={() => void pickOutput()}
-              disabled={isRecording}
+              disabled={isRecording || (mode === "webcam" && background === "live")}
               className="px-2.5 py-1.5 bg-[#1f1f1f] hover:bg-[#2a2a2a] rounded text-[10px] text-[#aaa] disabled:opacity-40 transition"
             >
               Browse
             </button>
           </div>
+          {mode === "webcam" && background === "live" && (
+            <p className="text-[9px] text-[#666]">
+              Live takes are saved automatically and imported into Project Media — no file name
+              needed.
+            </p>
+          )}
         </div>
 
         <button
@@ -886,7 +892,11 @@ export const RecordingPanel: React.FC = () => {
           ) : (
             <>
               <Circle size={14} className="fill-white" />
-              START RECORDING
+              {mode === "webcam" && background === "none"
+                ? "START WEBCAM RECORDING"
+                : mode === "webcam" && background === "live"
+                  ? "START WITH BACKGROUND REMOVAL"
+                  : "START RECORDING"}
             </>
           )}
         </button>

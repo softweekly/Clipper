@@ -135,9 +135,19 @@ after plugging something in.
 
 ### Removing the webcam background
 
+Background removal is **optional** — it is a plain dropdown, and `Off` records the
+camera exactly as it comes out of the device (normal webcam take):
+
+1. Pick **Webcam** as the mode.
+2. Leave **Background** on *Off — record the camera as-is* for a normal take, or
+   pick one of the removal styles below.
+3. The start button tells you which you are about to do: *START WEBCAM
+   RECORDING* versus *START WITH BACKGROUND REMOVAL*.
+
 Choose **Background** in webcam mode:
 
-- **Keep background** — no processing.
+- **Off — record the camera as-is** — no processing, the quickest path (FFmpeg
+  records the camera directly).
 - **Live AI (virtual green screen)** — segmentation runs on the camera feed in
   real time (MediaPipe selfie segmenter, GPU when available). The preview *is*
   the recording: the person is composited over green and the clip is imported
@@ -154,6 +164,10 @@ Choose **Background** in webcam mode:
     stops the cut-out flickering on hair and shoulders;
   - **Low-light boost** — brightens dim footage before it is segmented;
   - **Blur strength** — how strong the blurred background is (blurred style only).
+
+Live takes are saved automatically into the capture cache and imported into
+Project Media, so the *Output file* field is disabled in that mode.
+
 - **Green screen (physical)** — record in front of a real green screen; the same
   Chroma Key effect is added to the clip. Cheapest option, zero segmentation.
 - **AI segmentation (after recording)** — record normally; when you stop, Clipper

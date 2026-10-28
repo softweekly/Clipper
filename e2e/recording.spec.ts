@@ -149,4 +149,34 @@ test.describe("Recorder", () => {
     );
     await expect(panel.locator('[data-testid="record-background"]')).toHaveValue("ai");
   });
+
+  test("records a plain webcam take when background removal is off", async ({ page }) => {
+    const panel = await openRecorder(page);
+    await panel.locator('[data-testid="record-mode-webcam"]').click();
+
+    // Off is the default: the button says so and the background select is "none".
+    await expect(panel.locator('[data-testid="record-background"]')).toHaveValue("none");
+    const startStop = panel.locator('[data-testid="record-start-stop"]');
+    await expect(startStop).toContainText("START WEBCAM RECORDING");
+
+    // The live mode advertises itself differently, proving they are separate paths.
+    await panel.locator('[data-testid="record-background"]').selectOption("live");
+    await expect(startStop).toContainText("START WITH BACKGROUND REMOVAL");
+    await panel.locator('[data-testid="record-background"]').selectOption("none");
+
+    // Record: the normal webcam path (FFmpeg), with no keying applied on import.
+    await startStop.click();
+    await expect(panel.locator('[data-testid="record-status"]')).toContainText("Webcam recording");
+    await startStop.click();
+
+    const status = panel.locator('[data-testid="record-status"]');
+    await expect(status).toContainText("Added");
+    await expect(status).not.toContainText("green-screen key");
+    await expect(status).not.toContainText("background removed");
+    await expect(status).not.toContainText("live background removal");
+
+    // The take still lands in the project.
+    await page.locator("header").getByRole("button", { name: "Media", exact: true }).click();
+    await expect(page.locator('[data-testid="media-bin"]')).toContainText("clipper-recording.mp4");
+  });
 });

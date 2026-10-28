@@ -115,6 +115,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Temporal smoothing** (exponential moving average over the mask) and a spatial box blur, both tunable live with an "Edge smoothing" slider — removes the flicker and speckle the segmenter produces
 - [x] **Low-light boost** applied before segmentation, tunable with a slider
 - [x] A warning appears when the live matte drops below 8 fps
+- [x] **Background removal is a per-take choice** — `Off` records a normal webcam take through FFmpeg; any other option uses the segmentation path. The UI states which one the start button will do, and live takes save automatically (the output field is disabled in that mode)
 - [x] **Background style choice** for live mode: chroma green (keyed on import, tunable afterwards) or a **baked blurred background** (no keying needed, adjustable blur radius)
 - [x] Live matte settings (smoothing, low-light, style, blur) persist in localStorage and apply to a running matte without restarting the model
 - [x] Recordings are imported into the media bin and placed on the timeline automatically
@@ -325,7 +326,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
 | `npm test` | ✅ 206 tests passing |
-| `npx playwright test --project=mock` | ✅ 56 tests passing |
+| `npx playwright test --project=mock` | ✅ 57 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test --all-targets` | ✅ 67 tests passing |
