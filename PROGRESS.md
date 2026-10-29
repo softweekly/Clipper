@@ -109,6 +109,12 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Overlay templates**: *Film Grain* (black backdrop, screen blend) and *Vignette* (white backdrop, multiply blend); templates carry their own `category`, `defaultBackground` and `blendMode`, and the importer composites accordingly instead of always keying green
 - [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
 
+### fal.ai Model Picking
+
+- [x] **Model ids are free text**: the three fal fields are text inputs with suggestions, not fixed dropdowns — any endpoint from fal.ai/models can be typed or pasted
+- [x] Pasted model page URLs are reduced to the bare id (`https://fal.ai/models/fal-ai/flux/dev/api` → `fal-ai/flux/dev`), and a value that cannot be a fal id (`flux`, `fal-ai/`) is flagged before a request 404s
+- [x] `src/lib/falModels.ts` owns the id helpers and the example list; the settings copy now says the list is a shortcut, not the catalogue (fal retires endpoints, so a hardcoded "catalogue" is always stale)
+
 ### Custom Compositions
 
 - [x] **`render_composition`**: the Director can author a whole sequence (intro, outro, promo) as one self-contained HTML composition and render it
@@ -359,7 +365,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 220 tests passing |
+| `npm test` | ✅ 228 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |

@@ -465,10 +465,18 @@ To generate video clips or images directly inside the AI Director:
 
 1. Create a fal.ai account at [fal.ai](https://fal.ai) and generate an API key.
 2. Open **Settings**.
-3. Enable **fal.ai Generation**, paste your API key, and pick preferred default models for each service:
-   - **Default Video Model** — used for text-to-video.
-   - **Default Image Model** — used for text-to-image.
+3. Enable **fal.ai Generation**, paste your API key, and set a default model for each service:
+   - **Text-to-Video Model** — used for text-to-video.
+   - **Text-to-Photo Model** — used for text-to-image.
    - **Image-to-Video Model** — used when animating an existing image.
+
+   **Model ids are free text.** fal retires and renames endpoints constantly, so
+   the built-in list is only a set of shortcuts. Open the model you want on
+   [fal.ai/models](https://fal.ai/models), copy its endpoint id (for example
+   `fal-ai/flux/dev`, or something like `fal-ai/kling-video/v2/master/text-to-video`),
+   and paste it in — the full URL works too, it gets reduced to the id on blur.
+   The field warns when a value does not look like an endpoint id, because a wrong
+   id returns a 404 from fal at generation time.
 4. Set the default duration and choose whether prompts should be AI-rewritten.
 5. In the chat, ask the Director to generate a clip or image, or animate a selected image asset.
 

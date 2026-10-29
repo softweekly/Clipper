@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { api, type ElevenLabsVoice } from "../services/api";
 import { Search, Check, ChevronDown } from "lucide-react";
+import {
+  FAL_IMAGE_TO_VIDEO_EXAMPLES,
+  FAL_TEXT_TO_IMAGE_EXAMPLES,
+  FAL_TEXT_TO_VIDEO_EXAMPLES,
+  isLikelyFalModelId,
+  normalizeFalModelId,
+  type FalModelOption,
+} from "../lib/falModels";
 
 export interface AiProviderConfig {
   provider: string;
@@ -137,27 +145,6 @@ const AI_PROVIDERS: AiProviderOption[] = [
   },
 ];
 
-const FAL_TEXT_TO_VIDEO_MODELS = [
-  { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
-  { id: "fal-ai/kling-video/v1/standard", name: "Kling Standard" },
-  { id: "fal-ai/minimax/video-01", name: "MiniMax Video-01" },
-  { id: "fal-ai/mochi-1", name: "Mochi 1" },
-];
-
-const FAL_TEXT_TO_IMAGE_MODELS = [
-  { id: "fal-ai/flux/dev", name: "FLUX.1 [dev]" },
-  { id: "fal-ai/flux-pro/v1.1", name: "FLUX Pro" },
-  { id: "fal-ai/flux-realism", name: "FLUX Realism" },
-  { id: "fal-ai/recraft-v3", name: "Recraft v3" },
-];
-
-const FAL_IMAGE_TO_VIDEO_MODELS = [
-  { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
-  { id: "fal-ai/kling-video/v1/standard", name: "Kling Standard" },
-  { id: "fal-ai/minimax/video-01", name: "MiniMax Video-01" },
-  { id: "fal-ai/mochi-1", name: "Mochi 1" },
-];
-
 const ELEVENLABS_MODELS = [
   { id: "eleven_multilingual_v2", name: "Multilingual v2 (best quality)" },
   { id: "eleven_turbo_v2_5", name: "Turbo v2.5 (fast, low latency)" },
@@ -208,6 +195,54 @@ const ModelSelect: React.FC<{
     </select>
   </div>
 );
+
+/**
+ * A free-text endpoint id with the curated shortcuts as suggestions.
+ *
+ * fal renames and retires endpoints constantly, so a fixed <select> is guaranteed
+ * to go stale — the field has to accept whatever id the user copied.
+ */
+const FalModelField: React.FC<{
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  examples: FalModelOption[];
+  testId: string;
+}> = ({ label, value, onChange, examples, testId }) => {
+  const listId = `${testId}-options`;
+  const looksValid = isLikelyFalModelId(value);
+
+  return (
+    <div>
+      <label className="block text-xs text-gray-400 mb-1 uppercase font-semibold">{label}</label>
+      <input
+        type="text"
+        data-testid={testId}
+        list={listId}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={() => onChange(normalizeFalModelId(value))}
+        placeholder="fal-ai/flux/dev"
+        spellCheck={false}
+        className={`w-full bg-black border rounded px-3 py-2 text-sm font-mono focus:outline-none transition ${
+          looksValid ? "border-gray-700 focus:border-blue-500" : "border-yellow-700/70 focus:border-yellow-500"
+        }`}
+      />
+      <datalist id={listId}>
+        {examples.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.name}
+          </option>
+        ))}
+      </datalist>
+      <p className={`mt-1 text-[10px] leading-snug ${looksValid ? "text-gray-500" : "text-yellow-500/90"}`}>
+        {looksValid
+          ? "Type any endpoint id, or paste the model page URL — it is reduced to the id."
+          : "That does not look like an endpoint id. They look like fal-ai/flux/dev — copy one from fal.ai/models."}
+      </p>
+    </div>
+  );
+};
 
 const SearchableSelect: React.FC<{
   label: string;
@@ -520,7 +555,7 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
     <div className="border-t border-gray-800 pt-4">
       <div className="flex items-center justify-between mb-3">
         <span className="text-sm font-semibold text-white">fal.ai Generation</span>
-        <Toggle checked={enabled} onChange={() => setEnabled(!enabled)} />
+        <Toggle checked={enabled} onChange={() => setEnabled(!enabled)} testId="fal-enabled" />
       </div>
 
       {enabled && (
@@ -548,23 +583,34 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
             )}
           </div>
 
-          <ModelSelect
+          <div>
+            <span className="text-xs text-gray-400 uppercase font-semibold">Models</span>
+            <p className="text-[10px] text-gray-500 leading-snug">
+              fal retires and renames endpoints often, so these are free text. The
+              suggestions are shortcuts, not the catalogue — copy the id you want
+              from fal.ai/models.
+            </p>
+          </div>
+          <FalModelField
             label="Text-to-Video Model"
             value={model}
-            options={FAL_TEXT_TO_VIDEO_MODELS}
             onChange={setModel}
+            examples={FAL_TEXT_TO_VIDEO_EXAMPLES}
+            testId="fal-t2v-model"
           />
-          <ModelSelect
+          <FalModelField
             label="Text-to-Photo Model"
             value={imageModel}
-            options={FAL_TEXT_TO_IMAGE_MODELS}
             onChange={setImageModel}
+            examples={FAL_TEXT_TO_IMAGE_EXAMPLES}
+            testId="fal-t2i-model"
           />
-          <ModelSelect
+          <FalModelField
             label="Image-to-Video Model"
             value={imageToVideoModel}
-            options={FAL_IMAGE_TO_VIDEO_MODELS}
             onChange={setImageToVideoModel}
+            examples={FAL_IMAGE_TO_VIDEO_EXAMPLES}
+            testId="fal-i2v-model"
           />
 
           <div className="flex items-center justify-between">

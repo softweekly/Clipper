@@ -257,6 +257,31 @@ test.describe("Clipper E2E UI", () => {
     await expect(page.getByRole("heading", { name: "Settings" })).not.toBeVisible();
   });
 
+  test("fal model ids are free text, accept a pasted URL, and survive a save", async ({ page }) => {
+    const modal = page.locator('[data-testid="settings-modal"]');
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+
+    // The fal section starts collapsed, so switch it on first.
+    await modal.locator('[data-testid="fal-enabled"]').click();
+
+    const field = modal.locator('[data-testid="fal-t2v-model"]');
+    await expect(field).toBeVisible();
+    // It is a text field, not a fixed list: any endpoint id is allowed.
+    await expect(field).toHaveAttribute("list", "fal-t2v-model-options");
+
+    // Paste a model page URL — the field keeps the id and drops the rest.
+    await field.fill("https://fal.ai/models/fal-ai/veo3/fast/api");
+    await field.blur();
+    await expect(field).toHaveValue("fal-ai/veo3/fast");
+
+    await modal.getByRole("button", { name: "Save Settings" }).click();
+    await expect(page.getByRole("heading", { name: "Settings" })).not.toBeVisible();
+
+    // Reopening shows the custom id rather than resetting to the default.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(modal.locator('[data-testid="fal-t2v-model"]')).toHaveValue("fal-ai/veo3/fast");
+  });
+
   test("stickers library lists built-in shapes and places one on the overlay track", async ({ page }) => {
     await page.getByRole("button", { name: "Stickers", exact: true }).click();
     const library = page.locator('[data-testid="stickers-library"]');
