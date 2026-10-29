@@ -762,8 +762,11 @@ fn inline_gsap(html: &str) -> String {
         return html.to_string();
     }
 
-    let tag = format!("<script {}>{}</script>
-", GSAP_MARKER, GSAP_SOURCE);
+    let tag = format!(
+        "<script {}>{}</script>
+",
+        GSAP_MARKER, GSAP_SOURCE
+    );
     if let Some(index) = lower.find("</head>") {
         return format!("{}{}{}", &html[..index], tag, &html[index..]);
     }
@@ -1179,7 +1182,6 @@ mod tests {
         assert!(oversized.contains("too large"), "{}", oversized);
     }
 
-
     #[test]
     fn compositions_get_the_vendored_gsap_inlined_once() {
         // A stable fingerprint of the vendored file, not a full comparison.
@@ -1196,7 +1198,8 @@ mod tests {
         assert!(runtime_at < injected.find("window.__timelines").expect("author script"));
 
         // No <head>: inject before the first script instead.
-        let headless = "<div data-composition-id=\"x\"></div><script>window.__timelines={}</script>";
+        let headless =
+            "<div data-composition-id=\"x\"></div><script>window.__timelines={}</script>";
         let injected = inline_gsap(headless);
         assert!(injected.contains(runtime));
         assert!(injected.find(runtime).unwrap() < injected.find("window.__timelines").unwrap());
