@@ -272,7 +272,7 @@
     },
     {
       "name": "render_composition",
-      "description": "Render a whole HyperFrames composition that you author yourself — intros, outros, a promo hero segment — instead of a single template. The HTML must be self-contained (inline <script>, a paused timeline in window.__timelines, root data-composition-id) and must reference media as assets/<file name>, with those files listed in 'assets'. The HTML runs in a local browser, so only pass markup you wrote. Takes roughly 30-90s for 10s of video.",
+      "description": "Render a whole HyperFrames composition that you author yourself — intros, outros, a promo hero segment — instead of a single template. Requirements: one root element with data-composition-id (plus data-width/data-height/data-duration), clips as children carrying data-start/data-duration/data-track-index, and an inline <script> that builds a PAUSED gsap timeline and registers it in window.__timelines[id]. GSAP 3.15 is inlined for you (never load it from a CDN; no network access, no external fonts). Media must be listed in 'assets' and referenced as assets/<file name>. The HTML runs in a local browser, so only pass markup you wrote. Takes roughly 30-90s for 10s of video.",
       "readOnly": false,
       "inputSchema": {
         "type": "object",

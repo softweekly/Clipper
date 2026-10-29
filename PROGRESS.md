@@ -114,7 +114,9 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **`render_composition`**: the Director can author a whole sequence (intro, outro, promo) as one self-contained HTML composition and render it
 - [x] Validation before the CLI runs: `data-composition-id`, an inline `<script>`, a paused `window.__timelines`, and a size cap, with actionable errors
 - [x] Referenced media is copied into `<project>/assets/` (name-sanitised, collision-suffixed, capped) so compositions can use real footage instead of only text
+- [x] The vendored GSAP runtime is inlined into authored compositions (marker-tracked, so it is never injected twice) — no CDN, works offline
 - [x] Results are imported into the media bin and left off the timeline unless `add_to_timeline` is set
+- [x] `docs/promo-brief.md`: a tested-shape prompt for the 45s hero promo, plus variants and an iteration loop
 - [x] `RenderedGraphic` reports the copied assets so callers know the exact `assets/<name>` paths
 
 ### Styled Captions
@@ -361,7 +363,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 86 tests passing |
+| `cargo test --all-targets` | ✅ 87 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

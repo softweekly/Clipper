@@ -65,12 +65,15 @@ The HTML you get back is one self-contained file:
 
 - a root element with `data-composition-id` plus `data-start`/`data-duration`,
 - an inline `<script>` that builds a **paused** timeline in
-  `window.__timelines["<id>"]` (GSAP is inlined automatically — no CDN),
+  `window.__timelines["<id>"]` (GSAP 3.15 is inlined for you — never load it from
+  a CDN, and nothing may touch the network),
 - media referenced as `assets/<file name>`, with those absolute paths listed in
   `assets` (the CLI serves the project over http, so `file://` is blocked).
 
 Results land in the media bin, not on the timeline, unless you pass
 `add_to_timeline`. Compositions are painted as-is: no green backdrop, no blend.
+
+A ready-made brief for the 45s hero promo lives in `docs/promo-brief.md`.
 
 > **Security note:** this runs HTML you (or the model) wrote inside a local
 > Chromium instance. Only render markup you are willing to execute — don't paste

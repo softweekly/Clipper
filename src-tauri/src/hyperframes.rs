@@ -18,6 +18,8 @@ pub const HYPERFRAMES_VERSION: &str = "0.8.214";
 /// GSAP is vendored (`src-tauri/vendor/gsap.min.js`) and inlined into every
 /// composition, so rendering does not depend on a CDN.
 const GSAP_SOURCE: &str = include_str!("../vendor/gsap.min.js");
+/// Marks a runtime this crate inlined, so it is never injected twice.
+const GSAP_MARKER: &str = "data-clipper-gsap";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -745,6 +747,32 @@ fn copy_assets(project: &Path, assets: &[String]) -> Result<Vec<String>, String>
     Ok(copied)
 }
 
+/// Inline the vendored GSAP runtime so authored compositions need no network.
+///
+/// Skipped when the markup already brings a runtime (vendored file name or a CDN
+/// URL), so a composition never loads GSAP twice.
+fn inline_gsap(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    // Already carries a runtime: ours (marker), the vendored file, or a CDN copy.
+    if lower.contains(GSAP_MARKER)
+        || lower.contains("gsap.min.js")
+        || lower.contains("cdn.jsdelivr.net")
+        || lower.contains("unpkg.com")
+    {
+        return html.to_string();
+    }
+
+    let tag = format!("<script {}>{}</script>
+", GSAP_MARKER, GSAP_SOURCE);
+    if let Some(index) = lower.find("</head>") {
+        return format!("{}{}{}", &html[..index], tag, &html[index..]);
+    }
+    if let Some(index) = lower.find("<script") {
+        return format!("{}{}{}", &html[..index], tag, &html[index..]);
+    }
+    format!("{}{}", tag, html)
+}
+
 /// Render a whole composition authored outside the template catalog.
 ///
 /// The HTML is self-contained (text, SVG, canvas, CSS animation); media it needs
@@ -767,8 +795,10 @@ pub fn render_composition(
         10.0
     };
 
+    let html = inline_gsap(html);
+
     render_html(
-        html.to_string(),
+        html,
         "composition",
         "composition.mp4",
         duration,
@@ -1105,7 +1135,6 @@ mod tests {
         assert!(html.contains("background: #000000"));
     }
 
-
     const VALID_COMPOSITION: &str = r#"<!doctype html>
 <html>
   <body>
@@ -1125,16 +1154,18 @@ mod tests {
         let empty = validate_composition("   ").expect_err("empty");
         assert!(empty.contains("empty"), "{}", empty);
 
-        let no_root = validate_composition(
-            "<div><script>window.__timelines = {};</script></div>",
-        )
-        .expect_err("no root");
+        let no_root = validate_composition("<div><script>window.__timelines = {};</script></div>")
+            .expect_err("no root");
         assert!(no_root.contains("data-composition-id"), "{}", no_root);
 
         let no_timeline =
             validate_composition("<div data-composition-id=\"x\"></div><script></script>")
                 .expect_err("no timeline");
-        assert!(no_timeline.contains("window.__timelines"), "{}", no_timeline);
+        assert!(
+            no_timeline.contains("window.__timelines"),
+            "{}",
+            no_timeline
+        );
 
         // Contains the other two markers, so the script check is the one that fires.
         let no_script = validate_composition(
@@ -1146,6 +1177,36 @@ mod tests {
         let huge = "a".repeat(MAX_COMPOSITION_BYTES + 1);
         let oversized = validate_composition(&huge).expect_err("too large");
         assert!(oversized.contains("too large"), "{}", oversized);
+    }
+
+
+    #[test]
+    fn compositions_get_the_vendored_gsap_inlined_once() {
+        // A stable fingerprint of the vendored file, not a full comparison.
+        let runtime = GSAP_SOURCE.get(..40).expect("runtime prefix");
+
+        // With a <head>, the runtime goes in just before it closes.
+        let with_head = "<!doctype html><html><head><title>Promo</title></head>                         <body><div data-composition-id=\"p\"></div>                         <script>window.__timelines={}</script></body></html>";
+        let injected = inline_gsap(with_head);
+        assert!(injected.contains(runtime), "runtime injected");
+        let runtime_at = injected.find(runtime).expect("runtime");
+        let head_end = injected.find("</head>").expect("head");
+        assert!(runtime_at < head_end, "runtime lands inside <head>");
+        // And before the author's script, so `gsap` exists when it runs.
+        assert!(runtime_at < injected.find("window.__timelines").expect("author script"));
+
+        // No <head>: inject before the first script instead.
+        let headless = "<div data-composition-id=\"x\"></div><script>window.__timelines={}</script>";
+        let injected = inline_gsap(headless);
+        assert!(injected.contains(runtime));
+        assert!(injected.find(runtime).unwrap() < injected.find("window.__timelines").unwrap());
+
+        // A composition that already ships a runtime is left untouched.
+        let with_cdn = "<html><head><script src=\"https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js\"></script></head><body></body></html>";
+        assert_eq!(inline_gsap(with_cdn), with_cdn);
+
+        // Idempotent: running it twice does not stack runtimes.
+        assert_eq!(inline_gsap(&injected), injected);
     }
 
     #[test]
@@ -1179,8 +1240,11 @@ mod tests {
         }
 
         // Missing sources are reported, not silently skipped.
-        let missing = copy_assets(&project, &[root.join("nope.mp4").to_string_lossy().to_string()])
-            .expect_err("missing asset");
+        let missing = copy_assets(
+            &project,
+            &[root.join("nope.mp4").to_string_lossy().to_string()],
+        )
+        .expect_err("missing asset");
         assert!(missing.contains("does not exist"), "{}", missing);
 
         std::fs::remove_dir_all(&root).ok();
