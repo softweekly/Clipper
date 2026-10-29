@@ -28,6 +28,40 @@ test.describe("Recorder", () => {
     await expect(panel.locator('[data-testid="record-audio-device"]')).toBeVisible();
   });
 
+  test("lets you pick which monitor to record", async ({ page }) => {
+    const panel = await openRecorder(page);
+
+    const displays = panel.locator('[data-testid="record-display"]');
+    await expect(displays).toBeVisible();
+    // Both monitors are offered, plus the whole desktop.
+    await expect(displays.locator("option")).toHaveCount(3);
+    await expect(displays).toContainText("All screens");
+    await expect(displays).toContainText("Screen 1 — 1920×1080 (primary)");
+    await expect(displays).toContainText("Screen 2 — 1440×900");
+
+    await displays.selectOption("DISPLAY2");
+    await expect(displays).toHaveValue("DISPLAY2");
+  });
+
+  test("system audio lists loopback devices, not just microphones", async ({ page }) => {
+    const panel = await openRecorder(page);
+
+    await panel.locator('[data-testid="record-audio-source"]').selectOption("system");
+
+    // Only devices that carry the system output are offered...
+    const device = panel.locator('[data-testid="record-audio-device"]');
+    await expect(device.locator("option")).toHaveCount(2);
+    await expect(device).toContainText("Stereo Mix (Realtek(R) Audio)");
+    await expect(device).toContainText("CABLE Output (VB-Audio Virtual Cable)");
+    // ...and one is selected automatically, so recording cannot fail on it.
+    await expect(device).not.toHaveValue("");
+    await expect(panel).toContainText("everything you hear is recorded");
+
+    // Switching back to the microphone restores the full device list.
+    await panel.locator('[data-testid="record-audio-source"]').selectOption("mic");
+    await expect(device.locator("option")).toHaveCount(3);
+  });
+
   test("records the screen and imports the capture onto the timeline", async ({ page }) => {
     const panel = await openRecorder(page);
 

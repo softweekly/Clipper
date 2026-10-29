@@ -1,6 +1,18 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type RecordingDeviceList, type RecordingMode } from "../services/api";
+import {
+  api,
+  type DisplayInfo,
+  type RecordingDeviceList,
+  type RecordingMode,
+} from "../services/api";
+import {
+  cropForDisplay,
+  displayLabel,
+  loopbackDevices,
+  preferredAudioDevice,
+  systemAudioProblem,
+} from "../lib/recordingSources";
 import { importMediaPath } from "../services/mediaImport";
 import {
   decodeModel,
@@ -61,7 +73,9 @@ export const RecordingPanel: React.FC = () => {
   const [recordMic, setRecordMic] = useState(true);
   const [background, setBackground] = useState<BackgroundMode>("none");
   const [resolution, setResolution] = useState<"720p" | "1080p" | "native">("720p");
-  const [fullScreen, setFullScreen] = useState(true);
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  // "" means the whole desktop; otherwise a monitor name from `displays`.
+  const [displayName, setDisplayName] = useState("");
   const [outputPath, setOutputPath] = useState("clipper-recording.mp4");
   const [pathIsCustom, setPathIsCustom] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -97,6 +111,20 @@ export const RecordingPanel: React.FC = () => {
   const pipelineRef = useRef<"ffmpeg" | "media" | null>(null);
 
   // ---------------------------------------------------------------- devices
+  const selectedDisplayIndex = displays.findIndex((entry) => entry.name === displayName);
+  const selectedDisplayLabel =
+    selectedDisplayIndex >= 0
+      ? displayLabel(displays[selectedDisplayIndex], selectedDisplayIndex)
+      : "All screens";
+
+  // System audio only makes sense with a loopback capture device.
+  const systemAudioWarning = systemAudioProblem(devices, audioSource);
+  const loopbacks = loopbackDevices(devices);
+  const audioChoices =
+    mode === "screen" && audioSource === "system" && loopbacks.length > 0
+      ? loopbacks
+      : (devices?.audio ?? []);
+
   const loadDevices = useCallback(async () => {
     setLoadingDevices(true);
     try {
@@ -104,6 +132,12 @@ export const RecordingPanel: React.FC = () => {
       setDevices(list);
       setVideoDevice((current) => current || list.video[0] || "");
       setAudioDevice((current) => current || list.audio[0] || "");
+      try {
+        setDisplays(await api.listDisplays());
+      } catch {
+        // Monitor enumeration can be unavailable; "All screens" still works.
+        setDisplays([]);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -114,6 +148,12 @@ export const RecordingPanel: React.FC = () => {
   useEffect(() => {
     void loadDevices();
   }, [loadDevices]);
+
+  // Choosing system audio implies a loopback capture device; pick the first one
+  // instead of silently leaving a microphone selected.
+  useEffect(() => {
+    setAudioDevice((current) => preferredAudioDevice(devices, audioSource, current));
+  }, [audioSource, devices]);
 
   // Output extension follows the mode.
   useEffect(() => {
@@ -393,13 +433,14 @@ export const RecordingPanel: React.FC = () => {
       const needsAudio =
         mode === "audio" || (mode === "screen" ? audioSource !== "none" : recordMic);
       if (needsAudio && !audioDevice) {
-        throw new Error("Choose an audio device first.");
+        const problem = systemAudioProblem(devices, audioSource);
+        throw new Error(problem ?? "Choose an audio device first.");
       }
 
       await api.startRecording({
         outputPath,
         mode,
-        crop: mode === "screen" && !fullScreen ? { x: 100, y: 100, width: 1280, height: 720 } : null,
+        crop: mode === "screen" ? cropForDisplay(displays, displayName) : null,
         videoDevice: mode === "webcam" ? videoDevice : null,
         audioDevice: needsAudio ? audioDevice : null,
         systemAudio: mode === "screen" && audioSource === "system",
@@ -592,7 +633,7 @@ export const RecordingPanel: React.FC = () => {
               </select>
             ) : (
               <div className="text-[10px] text-[#888] px-1">
-                {fullScreen ? "Full desktop" : "Region 1280×720 at 100,100"}
+                {selectedDisplayLabel}
               </div>
             )}
           </div>
@@ -605,25 +646,30 @@ export const RecordingPanel: React.FC = () => {
         )}
 
         {mode === "screen" && (
-          <div className="space-y-2">
-            <div
-              className={`flex items-center justify-between p-2 rounded border cursor-pointer transition ${
-                fullScreen ? "bg-[#1a3a5a]/30 border-[#3a7a9a]" : "bg-[#1a1a1a] border-[#2a2a2a]"
-              }`}
-              onClick={() => !isRecording && setFullScreen(true)}
+          <div className="space-y-1">
+            <label className="text-[10px] uppercase tracking-wide text-[#777]">
+              Screen to record
+            </label>
+            <select
+              data-testid="record-display"
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+              disabled={isRecording}
+              className="w-full bg-black border border-[#2a2a2a] rounded px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#3a7a9a]"
             >
-              <span className="text-[11px]">Full screen</span>
-              <input type="radio" checked={fullScreen} readOnly className="accent-blue-500" />
-            </div>
-            <div
-              className={`flex items-center justify-between p-2 rounded border cursor-pointer transition ${
-                !fullScreen ? "bg-[#1a3a5a]/30 border-[#3a7a9a]" : "bg-[#1a1a1a] border-[#2a2a2a]"
-              }`}
-              onClick={() => !isRecording && setFullScreen(false)}
-            >
-              <span className="text-[11px]">Region (1280×720)</span>
-              <input type="radio" checked={!fullScreen} readOnly className="accent-blue-500" />
-            </div>
+              <option value="">All screens (whole desktop)</option>
+              {displays.map((display, index) => (
+                <option key={display.name} value={display.name}>
+                  {displayLabel(display, index)}
+                </option>
+              ))}
+            </select>
+            {displays.length === 0 && (
+              <p className="text-[9px] text-[#666]">
+                The monitor list is unavailable on this system — “All screens” captures
+                everything.
+              </p>
+            )}
           </div>
         )}
 
@@ -674,16 +720,19 @@ export const RecordingPanel: React.FC = () => {
               disabled={isRecording}
               className="w-full bg-black border border-[#2a2a2a] rounded px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-[#3a7a9a]"
             >
-              {(devices?.audio.length ?? 0) === 0 && <option value="">No audio device detected</option>}
-              {devices?.audio.map((device) => (
+              {(audioChoices.length === 0) && (
+                <option value="">{audioSource === "system" ? "No loopback device found" : "No audio device detected"}</option>
+              )}
+              {audioChoices.map((device) => (
                 <option key={device} value={device}>
                   {device}
                 </option>
               ))}
             </select>
             {mode === "screen" && audioSource === "system" && (
-              <p className="text-[9px] text-[#666]">
-                Pick “Stereo Mix” or a virtual loopback device to capture what the system plays.
+              <p className={`text-[9px] ${systemAudioWarning ? "text-amber-400" : "text-[#666]"}`}>
+                {systemAudioWarning ??
+                  "Capturing the system output through a loopback device — everything you hear is recorded."}
               </p>
             )}
           </div>

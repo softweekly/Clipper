@@ -271,13 +271,32 @@ fn default_fps() -> u32 {
 pub struct RecordingDevices {
     pub video: Vec<String>,
     pub audio: Vec<String>,
+    /// Audio devices that carry what the system plays (Stereo Mix, VB-Cable,
+    /// virtual-audio-capturer). DirectShow cannot list speakers, so system audio
+    /// is only possible through one of these; the UI needs to say so.
+    #[serde(default)]
+    pub loopback_audio: Vec<String>,
     pub platform: String,
+}
+
+/// A monitor, in virtual-desktop pixels, for `gdigrab -offset_x/-video_size`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayInfo {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub primary: bool,
 }
 
 pub struct MediaEngine {
     recording: Mutex<Option<Child>>,
-    /// Where the in-flight recording is being written.
+    /// Where the finished recording should end up.
     recording_output: Mutex<Option<PathBuf>>,
+    /// The Matroska file FFmpeg actually writes while capturing.
+    recording_temp: Mutex<Option<PathBuf>>,
 }
 
 impl Default for MediaEngine {
@@ -291,6 +310,7 @@ impl MediaEngine {
         Self {
             recording: Mutex::new(None),
             recording_output: Mutex::new(None),
+            recording_temp: Mutex::new(None),
         }
     }
     pub fn get_metadata(path: &Path) -> Result<Value, String> {
@@ -761,15 +781,99 @@ impl MediaEngine {
                 continue;
             }
 
-            let bucket = if is_video {
-                &mut devices.video
+            if is_video {
+                if !devices.video.contains(&name) {
+                    devices.video.push(name);
+                }
             } else {
-                &mut devices.audio
-            };
-            if !bucket.contains(&name) {
-                bucket.push(name);
+                if !devices.audio.contains(&name) {
+                    devices.audio.push(name.clone());
+                }
+                if MediaEngine::is_loopback_device(&name) && !devices.loopback_audio.contains(&name) {
+                    devices.loopback_audio.push(name);
+                }
             }
         }
+    }
+
+    /// Does this capture device carry the system's own output?
+    ///
+    /// Windows exposes "what you hear" capture through Stereo Mix (Realtek), a
+    /// virtual cable, or screen-capture-recorder's virtual-audio-capturer. Plain
+    /// speakers/headphones never appear here — they are render devices, and
+    /// DirectShow only lists capture devices.
+    pub fn is_loopback_device(name: &str) -> bool {
+        let lower = name.to_lowercase();
+        [
+            "stereo mix",
+            "what u hear",
+            "wave out mix",
+            "virtual-audio-capturer",
+            "cable output",
+            "voice meter output",
+            "voicemeeter out",
+            "monitor of",
+            "loopback",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    }
+
+    /// Enumerate monitors so the user can pick which screen to record.
+    pub fn list_displays() -> Vec<DisplayInfo> {
+        if !cfg!(target_os = "windows") {
+            return Vec::new();
+        }
+
+        // PowerShell is already present on Windows; this avoids a Win32 dependency.
+        let script = concat!(
+            "Add-Type -AssemblyName System.Windows.Forms; ",
+            "[System.Windows.Forms.Screen]::AllScreens | ForEach-Object { ",
+            "\"$($_.DeviceName)|$($_.Bounds.X)|$($_.Bounds.Y)|$($_.Bounds.Width)|$($_.Bounds.Height)|$($_.Primary)\" }"
+        );
+
+        let Ok(output) = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output()
+        else {
+            return Vec::new();
+        };
+
+        MediaEngine::parse_displays(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    /// Parse the `Screen|X|Y|W|H|Primary` lines produced by [`list_displays`].
+    pub fn parse_displays(text: &str) -> Vec<DisplayInfo> {
+        let mut displays = Vec::new();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.trim().split('|').map(str::trim).collect();
+            if fields.len() != 6 {
+                continue;
+            }
+            let (Ok(x), Ok(y), Ok(width), Ok(height)) = (
+                fields[1].parse::<i32>(),
+                fields[2].parse::<i32>(),
+                fields[3].parse::<u32>(),
+                fields[4].parse::<u32>(),
+            ) else {
+                continue;
+            };
+            if width == 0 || height == 0 {
+                continue;
+            }
+            // PowerShell reports "\.\DISPLAY1"; keep the readable tail.
+            // PowerShell reports "\\\\.\\DISPLAY1"; keep the readable tail.
+            let name = fields[0].rsplit('\\').next().unwrap_or(fields[0]).to_string();
+            displays.push(DisplayInfo {
+                name,
+                x,
+                y,
+                width,
+                height,
+                primary: fields[5].eq_ignore_ascii_case("true") || fields[5] == "1",
+            });
+        }
+        displays
     }
 
     /// Build the FFmpeg argument list for a recording job.
@@ -931,7 +1035,16 @@ impl MediaEngine {
             return Err("a recording is already in progress".to_string());
         }
 
-        let args = Self::build_recording_args(request)?;
+        // Capture into Matroska: it stays playable if FFmpeg is ever interrupted,
+        // where a half-written MP4 loses its index and ffprobe rejects it.
+        let output_path = PathBuf::from(&request.output_path);
+        let temp_path = Self::recording_temp_path(&output_path);
+
+        let mut args = Self::build_recording_args(request)?;
+        if let Some(target) = args.last_mut() {
+            *target = temp_path.to_string_lossy().to_string();
+        }
+
         let child = Command::new("ffmpeg")
             .args(&args)
             .stdin(Stdio::piped())
@@ -942,12 +1055,63 @@ impl MediaEngine {
 
         *guard = Some(child);
         if let Ok(mut path) = self.recording_output.lock() {
-            *path = Some(PathBuf::from(&request.output_path));
+            *path = Some(output_path);
+        }
+        if let Ok(mut path) = self.recording_temp.lock() {
+            *path = Some(temp_path);
         }
         Ok(())
     }
 
-    /// Stop the active recording and return the file that was written.
+    /// Where the in-flight capture is written: `<name>-capture.mkv` next to the target.
+    fn recording_temp_path(output: &Path) -> PathBuf {
+        let stem = output
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("recording");
+        let parent = output.parent().unwrap_or_else(|| Path::new("."));
+        parent.join(format!("{}-capture.mkv", stem))
+    }
+
+    /// Can FFmpeg read this file back? False for a truncated container.
+    fn probe_ok(path: &Path) -> bool {
+        Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+            ])
+            .arg(path)
+            .output()
+            .map(|result| {
+                result.status.success()
+                    && !String::from_utf8_lossy(&result.stdout).trim().is_empty()
+            })
+            .unwrap_or(false)
+    }
+
+    /// Convert the finished capture into the requested container, without re-encoding.
+    fn remux_recording(source: &Path, target: &Path) -> bool {
+        let Ok(result) = Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-i"])
+            .arg(source)
+            .args(["-c", "copy", "-movflags", "+faststart"])
+            .arg(target)
+            .output()
+        else {
+            return false;
+        };
+        result.status.success() && target.exists() && Self::probe_ok(target)
+    }
+
+    /// Stop the active recording and return a playable file.
+    ///
+    /// Sending `q` is not enough on its own: a long capture can take seconds to
+    /// close, and killing it mid-close leaves an MP4 without its index — which is
+    /// exactly why saving used to fail with an ffprobe error.
     pub fn stop_recording(&self) -> Result<PathBuf, String> {
         let mut guard = self.recording.lock().map_err(|e| e.to_string())?;
         let mut child = guard.take().ok_or("no recording is in progress")?;
@@ -957,6 +1121,12 @@ impl MediaEngine {
             .ok()
             .and_then(|mut path| path.take())
             .ok_or("the recording output path was lost")?;
+        let temp = self
+            .recording_temp
+            .lock()
+            .ok()
+            .and_then(|mut path| path.take())
+            .unwrap_or_else(|| Self::recording_temp_path(&output));
 
         if let Some(stdin) = child.stdin.as_mut() {
             // `q` makes FFmpeg finish the file cleanly.
@@ -964,17 +1134,53 @@ impl MediaEngine {
             let _ = stdin.flush();
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        let _ = child.kill();
-        let _ = child.wait();
-
-        if !output.exists() {
-            return Err(format!(
-                "the recording was not written to {}",
-                output.display()
-            ));
+        // Give it time to close. Killing after a fixed 800 ms truncated the tail
+        // of anything longer than a few seconds.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+            }
         }
-        Ok(output)
+
+        // Matroska finished: convert it to the requested file.
+        if temp.exists() {
+            if Self::remux_recording(&temp, &output) {
+                let _ = std::fs::remove_file(&temp);
+                return Ok(output);
+            }
+            // The remux failed but the capture itself may still be playable.
+            if Self::probe_ok(&temp) {
+                return Ok(temp);
+            }
+        }
+
+        if output.exists() && Self::probe_ok(&output) {
+            return Ok(output);
+        }
+
+        let written = [&temp, &output]
+            .iter()
+            .filter(|path| path.exists())
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .max()
+            .unwrap_or(0);
+        if written == 0 {
+            return Err("the recorder produced an empty file".to_string());
+        }
+        Err(format!(
+            "the recording could not be finalized ({} bytes written). FFmpeg may have been stopped before it closed the file.",
+            written
+        ))
     }
 
     /// One FFmpeg input (video source or looped still image) plus whether it
@@ -2474,6 +2680,93 @@ mod recording_tests {
         MediaEngine::parse_dshow_devices(output, &mut devices);
         assert_eq!(devices.audio, vec!["Mic"]);
         assert!(devices.video.is_empty());
+    }
+
+    #[test]
+    fn loopback_devices_are_flagged_so_system_audio_can_be_offered() {
+        let output = concat!(
+            "[dshow @ 0] \"Microphone (Realtek(R) Audio)\" (audio)
+",
+            "[dshow @ 0] \"Stereo Mix (Realtek(R) Audio)\" (audio)
+",
+            "[dshow @ 0] \"CABLE Output (VB-Audio Virtual Cable)\" (audio)
+",
+            "[dshow @ 0] \"virtual-audio-capturer\" (audio)
+",
+            "[dshow @ 0] \"Integrated Camera\" (video)
+"
+        );
+
+        let mut devices = RecordingDevices::default();
+        MediaEngine::parse_dshow_devices(output, &mut devices);
+
+        // Every capture device is still offered for microphone use...
+        assert_eq!(devices.audio.len(), 4);
+        // ...but only these four kinds carry the system's own output.
+        assert_eq!(
+            devices.loopback_audio,
+            vec![
+                "Stereo Mix (Realtek(R) Audio)",
+                "CABLE Output (VB-Audio Virtual Cable)",
+                "virtual-audio-capturer"
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_audio_devices_are_not_mistaken_for_loopbacks() {
+        let output = concat!(
+            "[dshow @ 0] \"Headset Microphone (USB Audio)\" (audio)
+",
+            "[dshow @ 0] \"Line In (Realtek(R) Audio)\" (audio)
+"
+        );
+        let mut devices = RecordingDevices::default();
+        MediaEngine::parse_dshow_devices(output, &mut devices);
+        assert!(devices.loopback_audio.is_empty(), "{:?}", devices.loopback_audio);
+        assert_eq!(devices.audio.len(), 2);
+    }
+
+    #[test]
+    fn parses_monitor_rectangles_for_per_screen_capture() {
+        // PowerShell emits "\.\DISPLAY1|<x>|<y>|<w>|<h>|<primary>", one per screen.
+        // A raw string keeps the separators literal and lets lines() split it.
+        let output = r"\.\DISPLAY1|0|0|1920|1080|True
+\.\DISPLAY2|-1440|0|1440|900|False
+garbage line";
+
+        let displays = MediaEngine::parse_displays(output);
+        assert_eq!(displays.len(), 2);
+        assert_eq!(
+            displays[0],
+            DisplayInfo {
+                name: "DISPLAY1".to_string(),
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                primary: true,
+            }
+        );
+        // A second screen to the left of the primary has a negative origin.
+        assert_eq!(displays[1].x, -1440);
+        assert_eq!(displays[1].width, 1440);
+        assert!(!displays[1].primary);
+        // Nothing usable reported (e.g. PowerShell missing) means no picker entries.
+        assert!(MediaEngine::parse_displays("").is_empty());
+        assert!(MediaEngine::parse_displays("display|0|0|0|0|True").is_empty());
+    }
+
+    #[test]
+    fn captures_to_a_temp_matroska_next_to_the_target() {
+        assert_eq!(
+            MediaEngine::recording_temp_path(Path::new("C:/videos/take 1.mp4")),
+            PathBuf::from("C:/videos/take 1-capture.mkv")
+        );
+        assert_eq!(
+            MediaEngine::recording_temp_path(Path::new("recording.mp4")),
+            PathBuf::from("recording-capture.mkv")
+        );
     }
 
     #[cfg(target_os = "windows")]

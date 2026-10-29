@@ -742,6 +742,12 @@ async fn list_recording_devices() -> Result<RecordingDevices, String> {
     Ok(MediaEngine::list_devices())
 }
 
+/// Enumerate monitors so the user can choose which screen to capture.
+#[command]
+async fn list_displays() -> Result<Vec<app::media_engine::DisplayInfo>, String> {
+    Ok(MediaEngine::list_displays())
+}
+
 #[command]
 async fn chat_with_ai(
     state: State<'_, AiProviderState>,
@@ -1176,6 +1182,7 @@ fn main() {
             import_sticker_file,
             delete_sticker_file,
             list_recording_devices,
+            list_displays,
             start_recording,
             stop_recording,
             chat_with_ai,

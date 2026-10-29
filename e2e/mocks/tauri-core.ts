@@ -105,9 +105,22 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
     case "list_recording_devices":
       return Promise.resolve({
         video: ["Integrated Camera", "OBS Virtual Camera"],
-        audio: ["Microphone (Realtek(R) Audio)", "Stereo Mix (Realtek(R) Audio)"],
+        audio: [
+          "Microphone (Realtek(R) Audio)",
+          "Stereo Mix (Realtek(R) Audio)",
+          "CABLE Output (VB-Audio Virtual Cable)",
+        ],
+        loopbackAudio: [
+          "Stereo Mix (Realtek(R) Audio)",
+          "CABLE Output (VB-Audio Virtual Cable)",
+        ],
         platform: "windows",
       } as T);
+    case "list_displays":
+      return Promise.resolve([
+        { name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true },
+        { name: "DISPLAY2", x: -1440, y: 0, width: 1440, height: 900, primary: false },
+      ] as T);
     case "start_recording":
       return Promise.resolve(undefined as T);
     case "stop_recording":

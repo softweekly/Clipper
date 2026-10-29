@@ -168,7 +168,19 @@ export interface PoolEntry {
 export interface RecordingDeviceList {
   video: string[];
   audio: string[];
+  /** Devices that carry the system's own output (Stereo Mix, VB-Cable, …). */
+  loopbackAudio: string[];
   platform: string;
+}
+
+/** A monitor, in virtual-desktop pixels. */
+export interface DisplayInfo {
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  primary: boolean;
 }
 
 export type RecordingMode = "screen" | "webcam" | "audio";
@@ -630,6 +642,11 @@ export const api = {
   /** Cameras and microphones available for recording. */
   async listRecordingDevices(): Promise<RecordingDeviceList> {
     return invoke("list_recording_devices");
+  },
+
+  /** Monitors available for screen capture (empty when the platform cannot report them). */
+  async listDisplays(): Promise<DisplayInfo[]> {
+    return invoke("list_displays");
   },
 
   /** Start capturing the screen, a webcam, or the microphone. */

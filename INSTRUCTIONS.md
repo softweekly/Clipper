@@ -159,16 +159,27 @@ take is imported into **Project Media** and dropped on the timeline for you.
 
 ### Modes
 
-- **Screen** — full desktop, or a 1280×720 region. Sound is optional:
+- **Screen** — pick the **screen to record**: *All screens* or one specific
+  monitor (each is listed with its resolution, and the primary is marked), so a
+  two-monitor setup captures only the screen you choose. Sound is optional:
   **No audio**, **Microphone**, or **System audio**.
-  System audio needs a loopback device enabled in Windows (usually
-  **Stereo Mix**); pick it in the audio-device list.
+
+  **System audio** records what your speakers or headphones play. Windows does not
+  offer speakers as a capture device, so this needs a *loopback* device — and the
+  picker lists only those. If none appear, enable **Stereo Mix** (Sound settings →
+  Recording tab → right-click → *Show Disabled Devices*) or install a virtual cable
+  such as VB-Cable, then press Refresh. When a loopback device exists it is selected
+  automatically.
 - **Webcam** — pick a camera, a resolution (720p / 1080p / device default), and
   optionally a microphone. A live preview helps you frame the shot.
 - **Mic** — microphone only, saved as `.m4a`.
 
 Press the refresh button next to **Record** to re-scan cameras and microphones
 after plugging something in.
+
+Takes are captured into a Matroska working file and converted to MP4 when you
+stop, so a long recording is never lost to a half-written container. Stopping
+waits for the encoder to close the file properly before importing it.
 
 ### Removing the webcam background
 

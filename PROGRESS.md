@@ -109,6 +109,14 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Overlay templates**: *Film Grain* (black backdrop, screen blend) and *Vignette* (white backdrop, multiply blend); templates carry their own `category`, `defaultBackground` and `blendMode`, and the importer composites accordingly instead of always keying green
 - [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
 
+### Screen Recording
+
+- [x] **Saving no longer fails**: stopping used to sleep 800 ms and then kill FFmpeg, which left an MP4 without its index — the ffprobe error on save. It now waits for the encoder to close (up to 30 s) and only kills as a last resort
+- [x] **Crash-safe capture**: FFmpeg records to `<name>-capture.mkv` and the take is remuxed (`-c copy`) into the requested MP4 on stop, so an interrupted capture is still playable
+- [x] **Verified before import**: the result is probed; if the remux fails the Matroska capture is returned instead, and only a genuinely unusable file raises an error (with the bytes written)
+- [x] **Pick which screen**: `list_displays` enumerates monitors via PowerShell, and `gdigrab` captures the chosen monitor's rectangle — no more fixed 1280×720 region
+- [x] **System audio actually works**: DirectShow cannot list speakers, so `loopbackAudio` (Stereo Mix, VB-Cable, virtual-audio-capturer…) is detected separately, offered first for *System audio*, selected automatically, and, when absent, the panel explains how to enable one instead of silently recording a microphone
+
 ### Voice List Loading
 
 - [x] **Tolerant `/voices` parsing**: one malformed entry used to fail the whole list ("missing field `voice_id` at line 1 column 4520"), so the picker could not load at all — entries without a usable id are now skipped, a nameless voice falls back to its id, and unknown fields are ignored
@@ -372,11 +380,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 231 tests passing |
+| `npm test` | ✅ 238 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 91 tests passing |
+| `cargo test --all-targets` | ✅ 95 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---
