@@ -181,6 +181,12 @@ Takes are captured into a Matroska working file and converted to MP4 when you
 stop, so a long recording is never lost to a half-written container. Stopping
 waits for the encoder to close the file properly before importing it.
 
+**Give the capture a moment before stopping.** Sound starts instantly, the first
+picture takes a fraction of a second — a take stopped too early can contain audio
+and no video, and Clipper now says so instead of importing a blank clip. Every
+take also keeps FFmpeg's own log next to it (`<name>-ffmpeg.log`), and a failed
+save quotes the end of that log so the reason is visible.
+
 ### Removing the webcam background
 
 Background removal is **optional** — it is a plain dropdown, and `Off` records the

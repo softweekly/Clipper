@@ -297,6 +297,8 @@ pub struct MediaEngine {
     recording_output: Mutex<Option<PathBuf>>,
     /// The Matroska file FFmpeg actually writes while capturing.
     recording_temp: Mutex<Option<PathBuf>>,
+    /// Whether the running take is expected to contain video.
+    recording_expect_video: Mutex<bool>,
 }
 
 impl Default for MediaEngine {
@@ -311,6 +313,7 @@ impl MediaEngine {
             recording: Mutex::new(None),
             recording_output: Mutex::new(None),
             recording_temp: Mutex::new(None),
+            recording_expect_video: Mutex::new(true),
         }
     }
     pub fn get_metadata(path: &Path) -> Result<Value, String> {
@@ -789,7 +792,8 @@ impl MediaEngine {
                 if !devices.audio.contains(&name) {
                     devices.audio.push(name.clone());
                 }
-                if MediaEngine::is_loopback_device(&name) && !devices.loopback_audio.contains(&name) {
+                if MediaEngine::is_loopback_device(&name) && !devices.loopback_audio.contains(&name)
+                {
                     devices.loopback_audio.push(name);
                 }
             }
@@ -863,7 +867,11 @@ impl MediaEngine {
             }
             // PowerShell reports "\.\DISPLAY1"; keep the readable tail.
             // PowerShell reports "\\\\.\\DISPLAY1"; keep the readable tail.
-            let name = fields[0].rsplit('\\').next().unwrap_or(fields[0]).to_string();
+            let name = fields[0]
+                .rsplit('\\')
+                .next()
+                .unwrap_or(fields[0])
+                .to_string();
             displays.push(DisplayInfo {
                 name,
                 x,
@@ -1037,19 +1045,32 @@ impl MediaEngine {
 
         // Capture into Matroska: it stays playable if FFmpeg is ever interrupted,
         // where a half-written MP4 loses its index and ffprobe rejects it.
-        let output_path = PathBuf::from(&request.output_path);
+        let output_path = Self::resolve_output_path(&request.output_path)?;
         let temp_path = Self::recording_temp_path(&output_path);
+        let log_path = Self::recording_log_path(&output_path);
 
-        let mut args = Self::build_recording_args(request)?;
+        // FFmpeg needs the absolute target: the frontend asks for a bare file name,
+        // which would otherwise land in the process working directory and import as
+        // a path nothing can read.
+        let mut resolved = request.clone();
+        resolved.output_path = output_path.to_string_lossy().to_string();
+        let mut args = Self::build_recording_args(&resolved)?;
         if let Some(target) = args.last_mut() {
             *target = temp_path.to_string_lossy().to_string();
         }
 
-        let child = Command::new("ffmpeg")
+        let mut command = Command::new("ffmpeg");
+        command
             .args(&args)
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::null());
+        // Keep FFmpeg's diagnostics: a silent capture failure is undebuggable.
+        match std::fs::File::create(&log_path) {
+            Ok(file) => command.stderr(Stdio::from(file)),
+            Err(_) => command.stderr(Stdio::null()),
+        };
+
+        let child = command
             .spawn()
             .map_err(|e| format!("failed to start ffmpeg: {}", e))?;
 
@@ -1060,7 +1081,132 @@ impl MediaEngine {
         if let Ok(mut path) = self.recording_temp.lock() {
             *path = Some(temp_path);
         }
+        if let Ok(mut expect) = self.recording_expect_video.lock() {
+            *expect = RecordingMode::parse(&request.mode) != RecordingMode::Audio;
+        }
         Ok(())
+    }
+
+    /// Recordings live in the cache so a relative name still becomes a real file.
+    fn recordings_dir() -> Result<PathBuf, String> {
+        cache_subdir("recordings")
+    }
+
+    /// Turn the requested name into an absolute path the importer can read.
+    fn resolve_output_path(requested: &str) -> Result<PathBuf, String> {
+        let path = PathBuf::from(requested.trim());
+        if path.as_os_str().is_empty() {
+            return Err("an output path is required".to_string());
+        }
+        if path.is_absolute() {
+            return Ok(path);
+        }
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("recording.mp4");
+        Ok(Self::recordings_dir()?.join(name))
+    }
+
+    /// Next to the recording: what FFmpeg complained about.
+    fn recording_log_path(output: &Path) -> PathBuf {
+        let stem = output
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("recording");
+        let parent = output.parent().unwrap_or_else(|| Path::new("."));
+        parent.join(format!("{}-ffmpeg.log", stem))
+    }
+
+    /// Last few lines of FFmpeg's log, for an error the user can act on.
+    fn log_tail(path: &Path) -> String {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return String::new();
+        };
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        if lines.is_empty() {
+            return String::new();
+        }
+        let tail = lines[lines.len().saturating_sub(6)..].join("\n");
+        format!("\nFFmpeg said:\n{}", tail)
+    }
+
+    /// Duration in seconds, or 0.0 when it cannot be read.
+    fn probe_duration(path: &Path) -> f64 {
+        Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+            ])
+            .arg(path)
+            .output()
+            .ok()
+            .and_then(|result| {
+                String::from_utf8_lossy(&result.stdout)
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Why a finished take cannot be used, or `None` when it is fine.
+    ///
+    /// Kept pure so the wording and the decision are testable without capturing
+    /// the screen. Stops that land before the first frame are the common case:
+    /// DirectShow audio opens instantly, gdigrab needs a moment, so a one-second
+    /// take easily ends up with sound and no picture.
+    fn capture_failure(streams: &[String], duration: f64, expects_video: bool) -> Option<String> {
+        if streams.is_empty() {
+            return Some(
+                "the recorder wrote no streams at all. It was stopped before capturing anything — \
+                 start it again and give it a moment."
+                    .to_string(),
+            );
+        }
+        if expects_video && !streams.iter().any(|kind| kind == "video") {
+            return Some(if duration < 2.0 {
+                "the capture has no video: it stopped before the first frame was written. \
+                 Record for at least a second before pressing stop."
+                    .to_string()
+            } else {
+                "the capture has audio but no video track. If you picked one monitor, try \
+                 “All screens”."
+                    .to_string()
+            });
+        }
+        None
+    }
+
+    /// Stream kinds FFmpeg reports for a file (`video`, `audio`).
+    fn probe_streams(path: &Path) -> Vec<String> {
+        Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path)
+            .output()
+            .map(|result| {
+                String::from_utf8_lossy(&result.stdout)
+                    .lines()
+                    .map(|line| line.trim().to_string())
+                    .filter(|line| !line.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Where the in-flight capture is written: `<name>-capture.mkv` next to the target.
@@ -1152,35 +1298,54 @@ impl MediaEngine {
         }
 
         // Matroska finished: convert it to the requested file.
+        let mut finished: Option<PathBuf> = None;
         if temp.exists() {
             if Self::remux_recording(&temp, &output) {
                 let _ = std::fs::remove_file(&temp);
-                return Ok(output);
+                finished = Some(output.clone());
+            } else if !Self::probe_streams(&temp).is_empty() {
+                // The remux failed but the capture itself is readable.
+                finished = Some(temp.clone());
             }
-            // The remux failed but the capture itself may still be playable.
-            if Self::probe_ok(&temp) {
-                return Ok(temp);
-            }
+        }
+        if finished.is_none() && !Self::probe_streams(&output).is_empty() {
+            finished = Some(output.clone());
         }
 
-        if output.exists() && Self::probe_ok(&output) {
-            return Ok(output);
+        let log = Self::log_tail(&Self::recording_log_path(&output));
+
+        let Some(path) = finished else {
+            let written = [&temp, &output]
+                .iter()
+                .filter(|path| path.exists())
+                .filter_map(|path| std::fs::metadata(path).ok())
+                .map(|meta| meta.len())
+                .max()
+                .unwrap_or(0);
+            if written == 0 {
+                return Err(format!("the recorder produced an empty file.{}", log));
+            }
+            return Err(format!(
+                "the recording could not be finalized ({} bytes written).{}",
+                written, log
+            ));
+        };
+
+        // A take with no picture is not usable, and importing it silently puts a
+        // blank clip on the timeline — so fail with an explanation instead.
+        let expects_video = self
+            .recording_expect_video
+            .lock()
+            .map(|flag| *flag)
+            .unwrap_or(true);
+        let streams = Self::probe_streams(&path);
+        let duration = Self::probe_duration(&path);
+        if let Some(problem) = Self::capture_failure(&streams, duration, expects_video) {
+            // Keep the capture: it is often salvageable by hand.
+            return Err(format!("{} ({}).{}", problem, path.display(), log));
         }
 
-        let written = [&temp, &output]
-            .iter()
-            .filter(|path| path.exists())
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .map(|meta| meta.len())
-            .max()
-            .unwrap_or(0);
-        if written == 0 {
-            return Err("the recorder produced an empty file".to_string());
-        }
-        Err(format!(
-            "the recording could not be finalized ({} bytes written). FFmpeg may have been stopped before it closed the file.",
-            written
-        ))
+        Ok(path)
     }
 
     /// One FFmpeg input (video source or looped still image) plus whether it
@@ -2723,7 +2888,11 @@ mod recording_tests {
         );
         let mut devices = RecordingDevices::default();
         MediaEngine::parse_dshow_devices(output, &mut devices);
-        assert!(devices.loopback_audio.is_empty(), "{:?}", devices.loopback_audio);
+        assert!(
+            devices.loopback_audio.is_empty(),
+            "{:?}",
+            devices.loopback_audio
+        );
         assert_eq!(devices.audio.len(), 2);
     }
 
@@ -2766,6 +2935,56 @@ garbage line";
         assert_eq!(
             MediaEngine::recording_temp_path(Path::new("recording.mp4")),
             PathBuf::from("recording-capture.mkv")
+        );
+    }
+
+    #[test]
+    fn short_takes_without_a_first_frame_are_reported_clearly() {
+        let audio_only = vec!["audio".to_string()];
+        let both = vec!["video".to_string(), "audio".to_string()];
+
+        // Stopped before gdigrab wrote anything: say so, and say what to do.
+        let early = MediaEngine::capture_failure(&audio_only, 0.7, true).expect("problem");
+        assert!(early.contains("before the first frame"), "{}", early);
+        assert!(early.contains("at least a second"), "{}", early);
+
+        // Longer, still no picture: a different cause, a different hint.
+        let no_video = MediaEngine::capture_failure(&audio_only, 12.0, true).expect("problem");
+        assert!(no_video.contains("audio but no video"), "{}", no_video);
+        assert!(no_video.contains("All screens"), "{}", no_video);
+
+        // Nothing at all was written.
+        let empty = MediaEngine::capture_failure(&[], 0.0, true).expect("problem");
+        assert!(empty.contains("no streams at all"), "{}", empty);
+
+        // A good take, and an audio-only mode, are both fine.
+        assert!(MediaEngine::capture_failure(&both, 3.0, true).is_none());
+        assert!(MediaEngine::capture_failure(&audio_only, 3.0, false).is_none());
+    }
+
+    #[test]
+    fn relative_recording_names_land_in_the_recordings_folder() {
+        let resolved = MediaEngine::resolve_output_path("clipper-recording.mp4").expect("resolved");
+        assert!(resolved.is_absolute(), "{}", resolved.display());
+        assert!(resolved.parent().expect("parent").is_dir());
+        assert_eq!(
+            resolved.file_name().and_then(|name| name.to_str()),
+            Some("clipper-recording.mp4")
+        );
+
+        // An explicit absolute path is left exactly as the user chose it.
+        let chosen = std::env::temp_dir().join("mine.mp4");
+        assert_eq!(
+            MediaEngine::resolve_output_path(&chosen.to_string_lossy()).expect("kept"),
+            chosen
+        );
+
+        // FFmpeg's log sits next to the take so a failure can be explained.
+        let log = MediaEngine::recording_log_path(&chosen);
+        assert!(
+            log.to_string_lossy().ends_with("mine-ffmpeg.log"),
+            "{}",
+            log.display()
         );
     }
 

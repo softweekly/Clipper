@@ -111,6 +111,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Screen Recording
 
+- [x] **Silent failures made visible**: FFmpeg's stderr used to go to `Stdio::null()`, so nothing could be diagnosed. It is now written next to the take (`<name>-ffmpeg.log`) and the tail is quoted in any failure
+- [x] **Takes are validated, not imported blind**: a capture with no video track (stopped before the first frame) or with no streams at all now errors with an explanation, instead of putting a blank clip on the timeline
+- [x] **Absolute output paths**: the frontend asks for a bare file name, which used to land in the process working directory and import as a path nothing could read; relative names now resolve into the cache `recordings/` folder
+- [x] Verified on the real machine: a 3 s screen take with Stereo Mix produced `["video","audio"]`, 2.1 MB, remuxed cleanly — the pipeline itself is sound, so the reported failures were edge cases of very short takes
+
 - [x] **Saving no longer fails**: stopping used to sleep 800 ms and then kill FFmpeg, which left an MP4 without its index — the ffprobe error on save. It now waits for the encoder to close (up to 30 s) and only kills as a last resort
 - [x] **Crash-safe capture**: FFmpeg records to `<name>-capture.mkv` and the take is remuxed (`-c copy`) into the requested MP4 on stop, so an interrupted capture is still playable
 - [x] **Verified before import**: the result is probed; if the remux fails the Matroska capture is returned instead, and only a genuinely unusable file raises an error (with the bytes written)
@@ -384,7 +389,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 95 tests passing |
+| `cargo test --all-targets` | ✅ 97 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

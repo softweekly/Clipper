@@ -320,6 +320,7 @@ covered in the browser suite.
 | Real render (opt-in) | `cargo test --lib hyperframes -- --ignored` | Renders through the actual CLI and produces a ~duration MP4 (needs Node + network) |
 | Panel flow | Playwright E2E | Clicking a motion graphic renders it and places a clip on the overlay track |
 | Panel coexistence | Playwright E2E | Static title cards and motion graphics are both listed |
+| Recording validation | `cargo test --lib media_engine` | Audio-only takes are reported as "stopped before the first frame" (short) or "no video track" (long), empty takes as "no streams", valid takes and audio-only modes pass, relative names resolve into an absolute recordings folder |
 | Recording finalize | `cargo test --lib media_engine` | Temp Matroska path derivation; loopback devices flagged and plain microphones not; monitor rectangles parsed (including negative origins and malformed lines) |
 | Loopback + monitors | `npx jest tests/recordingSources.test.ts` | A monitor maps to its capture rect, a missing monitor falls back to the desktop, system audio picks a loopback (never a mic) and explains what to enable |
 | Recorder UI | Playwright E2E | The screen picker offers both monitors plus "All screens"; system audio lists only loopback devices, auto-selects one and restores the full list for microphone mode |
