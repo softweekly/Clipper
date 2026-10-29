@@ -483,6 +483,43 @@ async fn render_captions(
     .map_err(|e| format!("caption render task failed: {}", e))?
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderCompositionRequest {
+    /// Self-contained HTML composition (data-composition-id + paused timeline).
+    html: String,
+    /// Absolute media paths copied to `<project>/assets` for the composition.
+    #[serde(default)]
+    assets: Vec<String>,
+    #[serde(default)]
+    duration: Option<f64>,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default = "default_graphic_quality")]
+    quality: String,
+}
+
+/// Render a whole authored composition (intro, outro, promo) rather than one template.
+#[command]
+async fn render_composition(
+    request: RenderCompositionRequest,
+) -> Result<app::hyperframes::RenderedGraphic, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app::hyperframes::render_composition(
+            &request.html,
+            &request.assets,
+            request.duration.unwrap_or(10.0),
+            request.width.unwrap_or(1920),
+            request.height.unwrap_or(1080),
+            &request.quality,
+        )
+    })
+    .await
+    .map_err(|e| format!("composition render task failed: {}", e))?
+}
+
 #[command]
 async fn list_motion_graphics() -> Result<Vec<app::hyperframes::MotionGraphicTemplate>, String> {
     Ok(app::hyperframes::templates())
@@ -1125,6 +1162,7 @@ fn main() {
             hyperframes_status,
             list_motion_graphics,
             render_captions,
+            render_composition,
             render_motion_graphic,
             get_app_dirs,
             list_media_pool,

@@ -139,6 +139,8 @@ export interface RenderedGraphic {
   /** Backdrop it was rendered on (green means "key it out"). */
   background: string;
   blendMode: string;
+  /** Media copied next to the composition (`assets/<name>`). */
+  assets: string[];
 }
 
 export interface HyperframesStatus {
@@ -423,6 +425,27 @@ export const api = {
         background: options.background ?? null,
         position: options.position ?? "bottom",
         fontSize: options.fontSize ?? 54,
+        quality: options.quality ?? "draft",
+      },
+    });
+  },
+
+  /** Render a whole authored HyperFrames composition (intro/outro/promo). */
+  async renderComposition(options: {
+    html: string;
+    assets?: string[];
+    duration?: number;
+    width?: number;
+    height?: number;
+    quality?: "draft" | "high";
+  }): Promise<RenderedGraphic> {
+    return invoke("render_composition", {
+      request: {
+        html: options.html,
+        assets: options.assets ?? [],
+        duration: options.duration ?? null,
+        width: options.width ?? null,
+        height: options.height ?? null,
         quality: options.quality ?? "draft",
       },
     });

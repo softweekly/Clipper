@@ -150,8 +150,15 @@ describe("validateToolArguments", () => {
           case "object":
             args[key] = {};
             break;
-          default:
-            args[key] = schema.enum?.[0] ?? "value";
+          default: {
+            const sample = schema.enum?.[0] ?? "value";
+            // Respect minLength so a strict-but-satisfiable schema is not flagged.
+            const minLength = typeof schema.minLength === "number" ? schema.minLength : 0;
+            args[key] =
+              typeof sample === "string" && sample.length < minLength
+                ? sample.padEnd(minLength, "x")
+                : sample;
+          }
         }
       }
       const result = validateToolArguments(tool.name, args);

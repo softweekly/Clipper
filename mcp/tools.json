@@ -271,6 +271,67 @@
       }
     },
     {
+      "name": "render_composition",
+      "description": "Render a whole HyperFrames composition that you author yourself — intros, outros, a promo hero segment — instead of a single template. The HTML must be self-contained (inline <script>, a paused timeline in window.__timelines, root data-composition-id) and must reference media as assets/<file name>, with those files listed in 'assets'. The HTML runs in a local browser, so only pass markup you wrote. Takes roughly 30-90s for 10s of video.",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "html": {
+            "type": "string",
+            "minLength": 40,
+            "description": "Self-contained composition HTML with data-composition-id, an inline <script> and window.__timelines."
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "description": "Absolute paths to media copied into the composition's assets/ folder."
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 600,
+            "default": 10
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 4096
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 4096
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "high"
+            ],
+            "default": "draft"
+          },
+          "add_to_timeline": {
+            "type": "boolean",
+            "default": false
+          },
+          "track_id": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "html"
+        ]
+      }
+    },
+    {
       "name": "list_stickers",
       "description": "List sticker library entries (built-in generated shapes and user imports) with id, name, kind, and shape.",
       "readOnly": true,

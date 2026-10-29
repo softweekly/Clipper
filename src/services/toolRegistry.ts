@@ -533,6 +533,63 @@ function parseCaptionCues(value: ToolArgumentValue | undefined): { start: number
   return cues;
 }
 
+const renderComposition: ToolHandler = async (args) => {
+  const html = str(args, "html");
+  if (!html || html.trim().length === 0) {
+    fail("'html' is required: pass a self-contained composition (data-composition-id + window.__timelines).");
+  }
+
+  const assets: string[] = [];
+  const rawAssets = args.assets;
+  if (Array.isArray(rawAssets)) {
+    for (const entry of rawAssets) {
+      if (typeof entry === "string" && entry.trim()) assets.push(entry.trim());
+    }
+  }
+
+  const state = store();
+  const result = await api.renderComposition({
+    html,
+    assets,
+    duration: num(args, "duration") ?? 10,
+    width: num(args, "width") ?? state.resolution.width,
+    height: num(args, "height") ?? state.resolution.height,
+    quality: (str(args, "quality") as "draft" | "high" | undefined) ?? "draft",
+  });
+
+  const asset = await importMediaPath(result.path);
+  store().addAsset(asset);
+
+  let clip: ToolArgumentValue = null;
+  if (bool(args, "add_to_timeline") ?? false) {
+    const trackId = str(args, "track_id") ?? overlayTrackId();
+    const startTime = num(args, "start_time") ?? store().playheadPosition;
+    store().addClipToTrack(trackId, {
+      assetId: asset.id,
+      startTime,
+      duration: result.duration,
+      offset: 0,
+      layer: 1,
+      effects: [],
+      opacity: 1,
+      volume: 0,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+    clip = { track_id: trackId, start_time: round(startTime), duration: result.duration };
+  }
+
+  return {
+    path: result.path,
+    asset_id: asset.id,
+    duration: result.duration,
+    assets: result.assets,
+    added_to_timeline: clip !== null,
+    clip,
+  };
+};
+
 const renderCaptions: ToolHandler = async (args) => {
   const state = store();
   let cues = parseCaptionCues(args.cues);
@@ -1972,6 +2029,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   list_motion_graphics: listMotionGraphics,
   render_motion_graphic: renderMotionGraphic,
   render_captions: renderCaptions,
+  render_composition: renderComposition,
   list_stickers: listStickers,
   list_voices: listVoices,
   search_transcripts: searchTranscripts,

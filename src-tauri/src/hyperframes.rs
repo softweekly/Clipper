@@ -58,6 +58,8 @@ pub struct RenderedGraphic {
     pub background: String,
     /// Suggested compositing for the imported clip (normal/screen/multiply).
     pub blend_mode: String,
+    /// Media copied next to the composition, by file name (`assets/<name>`).
+    pub assets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -551,6 +553,7 @@ pub fn render(
         background,
         template.blend_mode,
         quality,
+        &[],
     )
 }
 
@@ -568,8 +571,10 @@ fn render_html(
     background: String,
     blend_mode: String,
     quality: &str,
+    assets: &[String],
 ) -> Result<RenderedGraphic, String> {
     let project = project_dir()?;
+    let copied_assets = copy_assets(&project, assets)?;
 
     std::fs::write(project.join("index.html"), html)
         .map_err(|e| format!("could not write the composition: {}", e))?;
@@ -620,6 +625,7 @@ fn render_html(
         duration,
         background,
         blend_mode,
+        assets: copied_assets,
     })
 }
 
@@ -628,6 +634,152 @@ fn uuid() -> String {
     let mut bytes = [0u8; 8];
     rand::thread_rng().fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Custom compositions
+// ---------------------------------------------------------------------------
+
+/// Guard rail: the composition is one self-contained HTML file.
+const MAX_COMPOSITION_BYTES: usize = 400 * 1024;
+/// Guard rail: media referenced by a composition.
+const MAX_COMPOSITION_ASSETS: usize = 40;
+
+/// Check that `html` is a composition the framework can actually drive.
+pub fn validate_composition(html: &str) -> Result<(), String> {
+    let trimmed = html.trim();
+    if trimmed.is_empty() {
+        return Err("the composition HTML is empty".to_string());
+    }
+    if trimmed.len() > MAX_COMPOSITION_BYTES {
+        return Err(format!(
+            "the composition HTML is too large ({} KB); keep it under {} KB",
+            trimmed.len() / 1024,
+            MAX_COMPOSITION_BYTES / 1024
+        ));
+    }
+    for (needle, hint) in [
+        (
+            "data-composition-id",
+            "a root element carrying data-composition-id",
+        ),
+        (
+            "window.__timelines",
+            "a paused timeline stored in window.__timelines[\"<id>\"]",
+        ),
+        ("<script", "an inline <script> that builds the timeline"),
+    ] {
+        if !trimmed.contains(needle) {
+            return Err(format!(
+                "the composition is missing {}. HyperFrames needs {}.",
+                needle, hint
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Copy media into `<project>/assets` so the served composition can read it.
+///
+/// The CLI serves the project over http, so `file://` references are blocked;
+/// assets must live next to the HTML and be referenced as `assets/<name>`.
+fn copy_assets(project: &Path, assets: &[String]) -> Result<Vec<String>, String> {
+    if assets.is_empty() {
+        return Ok(Vec::new());
+    }
+    if assets.len() > MAX_COMPOSITION_ASSETS {
+        return Err(format!(
+            "too many assets ({}); a composition can reference at most {}",
+            assets.len(),
+            MAX_COMPOSITION_ASSETS
+        ));
+    }
+
+    let dir = project.join("assets");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create the assets folder: {}", e))?;
+
+    let mut copied: Vec<String> = Vec::new();
+    for asset in assets {
+        let source = Path::new(asset.trim());
+        if !source.is_file() {
+            return Err(format!("the asset '{}' does not exist", asset));
+        }
+        let raw = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .trim();
+        if raw.is_empty() {
+            return Err(format!("'{}' has no usable file name", asset));
+        }
+        let safe: String = raw
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe = safe.trim().to_string();
+
+        // Never overwrite a file that was already copied for this composition.
+        let mut name = safe.clone();
+        let mut counter = 1;
+        while copied.iter().any(|existing| existing == &name) {
+            let (stem, extension) = match safe.rsplit_once('.') {
+                Some((stem, extension)) => (stem.to_string(), format!(".{}", extension)),
+                None => (safe.clone(), String::new()),
+            };
+            name = format!("{}-{}{}", stem, counter, extension);
+            counter += 1;
+        }
+
+        std::fs::copy(source, dir.join(&name))
+            .map_err(|e| format!("could not copy '{}': {}", asset, e))?;
+        copied.push(name);
+    }
+
+    Ok(copied)
+}
+
+/// Render a whole composition authored outside the template catalog.
+///
+/// The HTML is self-contained (text, SVG, canvas, CSS animation); media it needs
+/// must be listed in `assets` and referenced as `assets/<name>`. This runs
+/// locally-authored HTML, so the caller is responsible for what it passes.
+#[allow(clippy::too_many_arguments)]
+pub fn render_composition(
+    html: &str,
+    assets: &[String],
+    duration: f64,
+    width: u32,
+    height: u32,
+    quality: &str,
+) -> Result<RenderedGraphic, String> {
+    validate_composition(html)?;
+
+    let duration = if duration.is_finite() && duration >= 1.0 {
+        duration.min(600.0)
+    } else {
+        10.0
+    };
+
+    render_html(
+        html.to_string(),
+        "composition",
+        "composition.mp4",
+        duration,
+        width,
+        height,
+        // The composition paints its own backdrop; nothing to blend or key.
+        String::new(),
+        "normal".to_string(),
+        quality,
+        assets,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -850,6 +1002,7 @@ pub fn render_captions(
         background,
         blend_mode,
         quality,
+        &[],
     )
 }
 
@@ -953,15 +1106,111 @@ mod tests {
     }
 
 
+    const VALID_COMPOSITION: &str = r#"<!doctype html>
+<html>
+  <body>
+    <div id="root" data-composition-id="promo" data-start="0" data-duration="5"
+         data-width="1920" data-height="1080">hi</div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["promo"] = tl;
+    </script>
+  </body>
+</html>"#;
+
+    #[test]
+    fn compositions_are_validated_before_render() {
+        assert!(validate_composition(VALID_COMPOSITION).is_ok());
+
+        let empty = validate_composition("   ").expect_err("empty");
+        assert!(empty.contains("empty"), "{}", empty);
+
+        let no_root = validate_composition(
+            "<div><script>window.__timelines = {};</script></div>",
+        )
+        .expect_err("no root");
+        assert!(no_root.contains("data-composition-id"), "{}", no_root);
+
+        let no_timeline =
+            validate_composition("<div data-composition-id=\"x\"></div><script></script>")
+                .expect_err("no timeline");
+        assert!(no_timeline.contains("window.__timelines"), "{}", no_timeline);
+
+        // Contains the other two markers, so the script check is the one that fires.
+        let no_script = validate_composition(
+            "<div data-composition-id=\"x\" data-note=\"window.__timelines\"></div>",
+        )
+        .expect_err("no script");
+        assert!(no_script.contains("<script"), "{}", no_script);
+
+        let huge = "a".repeat(MAX_COMPOSITION_BYTES + 1);
+        let oversized = validate_composition(&huge).expect_err("too large");
+        assert!(oversized.contains("too large"), "{}", oversized);
+    }
+
+    #[test]
+    fn composition_assets_are_copied_next_to_the_html() {
+        let root = std::env::temp_dir().join(format!("clipper-composition-{}", uuid()));
+        let sources = root.join("sources");
+        std::fs::create_dir_all(&sources).expect("sources");
+        let first = sources.join("clip one.mp4");
+        let second = sources.join("clip_one.mp4");
+        std::fs::write(&first, b"a").expect("write");
+        std::fs::write(&second, b"b").expect("write");
+
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("project");
+
+        let copied = copy_assets(
+            &project,
+            &[
+                first.to_string_lossy().to_string(),
+                second.to_string_lossy().to_string(),
+            ],
+        )
+        .expect("copied");
+
+        assert_eq!(copied.len(), 2);
+        assert!(copied[0].contains("clip one.mp4"));
+        // The sanitised name collides, so the second copy is suffixed.
+        assert_ne!(copied[0], copied[1]);
+        for name in &copied {
+            assert!(project.join("assets").join(name).is_file(), "{}", name);
+        }
+
+        // Missing sources are reported, not silently skipped.
+        let missing = copy_assets(&project, &[root.join("nope.mp4").to_string_lossy().to_string()])
+            .expect_err("missing asset");
+        assert!(missing.contains("does not exist"), "{}", missing);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn captions_render_one_clip_per_line_with_absolute_timing() {
         let cues = vec![
-            CaptionCue { start: 0.5, end: 1.5, text: "First line".to_string() },
-            CaptionCue { start: 1.6, end: 3.0, text: "Second & <line>".to_string() },
+            CaptionCue {
+                start: 0.5,
+                end: 1.5,
+                text: "First line".to_string(),
+            },
+            CaptionCue {
+                start: 1.6,
+                end: 3.0,
+                text: "Second & <line>".to_string(),
+            },
             // Too short: dropped.
-            CaptionCue { start: 3.1, end: 3.15, text: "blink".to_string() },
+            CaptionCue {
+                start: 3.1,
+                end: 3.15,
+                text: "blink".to_string(),
+            },
             // Empty: dropped.
-            CaptionCue { start: 3.2, end: 4.0, text: "   ".to_string() },
+            CaptionCue {
+                start: 3.2,
+                end: 4.0,
+                text: "   ".to_string(),
+            },
         ];
 
         let html = build_captions_composition(&cues, 4.0, 1920, 1080, "#000000", "bottom", 54)
@@ -983,9 +1232,21 @@ mod tests {
     #[test]
     fn captions_alternate_tracks_and_scale_the_font() {
         let cues = vec![
-            CaptionCue { start: 0.0, end: 1.0, text: "a".to_string() },
-            CaptionCue { start: 1.0, end: 2.0, text: "b".to_string() },
-            CaptionCue { start: 2.0, end: 3.0, text: "c".to_string() },
+            CaptionCue {
+                start: 0.0,
+                end: 1.0,
+                text: "a".to_string(),
+            },
+            CaptionCue {
+                start: 1.0,
+                end: 2.0,
+                text: "b".to_string(),
+            },
+            CaptionCue {
+                start: 2.0,
+                end: 3.0,
+                text: "c".to_string(),
+            },
         ];
         let html = build_captions_composition(&cues, 3.0, 1280, 720, "#000000", "center", 60)
             .expect("composition");
@@ -1004,7 +1265,11 @@ mod tests {
             .expect_err("no cues");
         assert!(error.contains("no caption lines"), "{}", error);
 
-        let cues = vec![CaptionCue { start: 0.0, end: 2.0, text: "x".to_string() }];
+        let cues = vec![CaptionCue {
+            start: 0.0,
+            end: 2.0,
+            text: "x".to_string(),
+        }];
         let top = build_captions_composition(&cues, 2.0, 1920, 1080, "#000000", "somewhere", 54)
             .expect("composition");
         // Unknown positions fall back to the bottom.

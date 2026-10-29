@@ -64,6 +64,17 @@ jest.mock("@tauri-apps/api/core", () => ({
             variables: [],
           },
         ];
+      case "render_composition":
+        return {
+          path: "C:/mock/hyperframes/composition.mp4",
+          templateId: "composition",
+          width: 1920,
+          height: 1080,
+          duration: 10,
+          background: "",
+          blendMode: "normal",
+          assets: ["clip.mp4"],
+        };
       case "render_captions":
         return {
           path: "C:/mock/hyperframes/captions.mp4",
@@ -951,5 +962,54 @@ describe("styled captions", () => {
     const outcome = await executeTool("render_captions", {});
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.error).toContain("no captions");
+  });
+});
+
+describe("compositions", () => {
+  beforeEach(() => {
+    seed();
+  });
+
+  it("renders an authored composition and imports it without touching the timeline", async () => {
+    const outcome = await executeTool("render_composition", {
+      html: '<div data-composition-id="promo"></div><script>window.__timelines={}</script>',
+      assets: ["C:/footage/hero clip.mp4"],
+      duration: 12,
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.added_to_timeline).toBe(false);
+    expect(result.clip).toBeNull();
+    expect(result.assets).toEqual(["clip.mp4"]);
+
+    const state = useProjectStore.getState();
+    expect(
+      state.mediaBin.some((entry) => entry.path === "C:/mock/hyperframes/composition.mp4"),
+    ).toBe(true);
+    // Nothing lands on the timeline unless asked for.
+    expect(state.timeline.tracks.find((track) => track.id === "v2")?.clips).toHaveLength(0);
+  });
+
+  it("places the composition when requested, with no keying or blend", async () => {
+    const outcome = await executeTool("render_composition", {
+      html: '<div data-composition-id="promo"></div><script>window.__timelines={}</script>',
+      add_to_timeline: true,
+      start_time: 2,
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const clip = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v2")
+      ?.clips[0];
+    expect(clip?.startTime).toBe(2);
+    expect(clip?.effects).toHaveLength(0);
+  });
+
+  it("requires html", async () => {
+    const outcome = await executeTool("render_composition", {});
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toContain("html");
   });
 });

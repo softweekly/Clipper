@@ -109,6 +109,14 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Overlay templates**: *Film Grain* (black backdrop, screen blend) and *Vignette* (white backdrop, multiply blend); templates carry their own `category`, `defaultBackground` and `blendMode`, and the importer composites accordingly instead of always keying green
 - [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
 
+### Custom Compositions
+
+- [x] **`render_composition`**: the Director can author a whole sequence (intro, outro, promo) as one self-contained HTML composition and render it
+- [x] Validation before the CLI runs: `data-composition-id`, an inline `<script>`, a paused `window.__timelines`, and a size cap, with actionable errors
+- [x] Referenced media is copied into `<project>/assets/` (name-sanitised, collision-suffixed, capped) so compositions can use real footage instead of only text
+- [x] Results are imported into the media bin and left off the timeline unless `add_to_timeline` is set
+- [x] `RenderedGraphic` reports the copied assets so callers know the exact `assets/<name>` paths
+
 ### Styled Captions
 
 - [x] **HyperFrames caption overlays**: `render_captions` turns caption lines into a single composition (one clip per line, absolute timings, alternating tracks so neighbours never overlap) and renders it as a white-on-black overlay composited with **screen** blend
@@ -349,11 +357,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 217 tests passing |
+| `npm test` | ✅ 220 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 84 tests passing |
+| `cargo test --all-targets` | ✅ 86 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

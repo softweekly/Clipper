@@ -57,6 +57,25 @@ playhead to that moment.
 
 Both actions are a single undo step.
 
+### Custom compositions
+
+Beyond the template catalog, the Director can render a **whole sequence it authors
+itself** — an intro, an outro, or a promo hero segment — with `render_composition`.
+The HTML you get back is one self-contained file:
+
+- a root element with `data-composition-id` plus `data-start`/`data-duration`,
+- an inline `<script>` that builds a **paused** timeline in
+  `window.__timelines["<id>"]` (GSAP is inlined automatically — no CDN),
+- media referenced as `assets/<file name>`, with those absolute paths listed in
+  `assets` (the CLI serves the project over http, so `file://` is blocked).
+
+Results land in the media bin, not on the timeline, unless you pass
+`add_to_timeline`. Compositions are painted as-is: no green backdrop, no blend.
+
+> **Security note:** this runs HTML you (or the model) wrote inside a local
+> Chromium instance. Only render markup you are willing to execute — don't paste
+> compositions from untrusted sources.
+
 ### Styled captions
 
 Plain captions are burned into the export as SRT text. For a designed look, the

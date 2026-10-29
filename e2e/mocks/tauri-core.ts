@@ -54,6 +54,17 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
           variables: [{ name: "title", label: "Title", defaultValue: "Episode 01", kind: "text" }],
         },
       ] as T);
+    case "render_composition":
+      return Promise.resolve({
+        path: "C:/mock/hyperframes/composition.mp4",
+        templateId: "composition",
+        width: 1920,
+        height: 1080,
+        duration: 10,
+        background: "",
+        blendMode: "normal",
+        assets: ["clip.mp4"],
+      } as T);
     case "render_captions":
       return Promise.resolve({
         path: "C:/mock/hyperframes/captions.mp4",

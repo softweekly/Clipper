@@ -146,3 +146,19 @@ produces an asset and places it — exactly like `generate_voiceover`), and the 
 proves the render path works here. The blocker list is short and mostly about
 being explicit that this is an **optional external renderer**, not a replacement
 for the timeline.
+
+## Custom compositions (shipped)
+
+The template catalog covers overlays. Whole sequences (intros, outros, a promo
+hero segment) are rendered with `render_composition` instead:
+
+| Concern | Handling |
+| --- | --- |
+| Markup contract | Requires `data-composition-id`, an inline `<script>` and a paused `window.__timelines[...]`; capped at 400 KB |
+| Media | Absolute paths in `assets` are copied to `<project>/assets/` (sanitised names, collision suffixes, max 40) because the CLI serves the project over http and blocks `file://` |
+| GSAP | Inlined from `src-tauri/vendor/gsap.min.js`, never from a CDN |
+| Result | Imported into the media bin; placed on the timeline only when `add_to_timeline` is set |
+| Compositing | Painted as-is — no green backdrop and no blend effect |
+
+**Security:** the composition HTML runs in a local Chromium instance. Treat it as
+code: only render markup that is trusted.
