@@ -109,6 +109,12 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Overlay templates**: *Film Grain* (black backdrop, screen blend) and *Vignette* (white backdrop, multiply blend); templates carry their own `category`, `defaultBackground` and `blendMode`, and the importer composites accordingly instead of always keying green
 - [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
 
+### Voice List Loading
+
+- [x] **Tolerant `/voices` parsing**: one malformed entry used to fail the whole list ("missing field `voice_id` at line 1 column 4520"), so the picker could not load at all — entries without a usable id are now skipped, a nameless voice falls back to its id, and unknown fields are ignored
+- [x] **Actionable failures**: a genuine parse error now echoes the start of the response, and a response where *no* entry had an id says so instead of handing back an empty picker
+- [x] `parse_voices` factored out as a pure function so all of this is unit-tested without network access
+
 ### fal.ai Model Picking
 
 - [x] **Suggestion list audited against fal** (2026-10-29, via each model page's `llms.txt`): `mochi-1` and `kling-video/v1/standard` were dead, `recraft-v3` was the wrong path (`recraft/v3/text-to-image`), and `flux-realism` is a private model — all corrected, and Kling 2.5 / Veo 3.1 / Hailuo 2.3 added
@@ -370,7 +376,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 87 tests passing |
+| `cargo test --all-targets` | ✅ 91 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

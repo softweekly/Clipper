@@ -40,10 +40,85 @@ pub struct Voice {
     pub labels: serde_json::Value,
 }
 
+/// One entry as ElevenLabs sends it: every field is optional.
+///
+/// A single odd entry used to fail the whole list ("missing field `voice_id` at
+/// line 1 column 4520"), which is a terrible failure mode — you cannot pick a
+/// voice at all because one of them is malformed. Entries without an id are
+/// dropped instead, and a nameless one falls back to its id.
+#[derive(Debug, Deserialize)]
+struct RawVoice {
+    #[serde(default)]
+    voice_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    preview_url: Option<String>,
+    #[serde(default)]
+    labels: serde_json::Value,
+}
+
+impl RawVoice {
+    fn into_voice(self) -> Option<Voice> {
+        let voice_id = self.voice_id.unwrap_or_default().trim().to_string();
+        if voice_id.is_empty() {
+            return None;
+        }
+        let name = self.name.unwrap_or_default().trim().to_string();
+        Some(Voice {
+            name: if name.is_empty() {
+                voice_id.clone()
+            } else {
+                name
+            },
+            voice_id,
+            category: self.category.unwrap_or_default(),
+            description: self.description,
+            preview_url: self.preview_url,
+            labels: self.labels,
+        })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct VoicesResponse {
     #[serde(default)]
-    voices: Vec<Voice>,
+    voices: Vec<RawVoice>,
+}
+
+/// Parse a `/voices` payload, skipping entries that cannot be used.
+///
+/// Pure so the tolerant behaviour is testable without a network round trip.
+fn parse_voices(body: &str) -> Result<Vec<Voice>, String> {
+    let parsed: VoicesResponse = serde_json::from_str(body).map_err(|error| {
+        // Show where the payload went wrong: the response is long and the
+        // parser only names a byte offset.
+        let snippet: String = body.chars().take(160).collect();
+        format!(
+            "could not parse the ElevenLabs voice list: {} (response starts: {})",
+            error, snippet
+        )
+    })?;
+
+    let received = parsed.voices.len();
+    let voices: Vec<Voice> = parsed
+        .voices
+        .into_iter()
+        .filter_map(RawVoice::into_voice)
+        .collect();
+
+    if voices.is_empty() && received > 0 {
+        return Err(format!(
+            "ElevenLabs returned {} voice(s) but none had a usable voice_id",
+            received
+        ));
+    }
+
+    Ok(voices)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -316,9 +391,7 @@ impl ElevenLabsClient {
             return Err(response_error(status, &body));
         }
 
-        let parsed: VoicesResponse = serde_json::from_str(&body)
-            .map_err(|e| format!("could not parse the ElevenLabs voice list: {}", e))?;
-        Ok(parsed.voices)
+        parse_voices(&body)
     }
 
     pub async fn synthesize(
@@ -546,6 +619,72 @@ mod tests {
             voice("id-clone", "Kevin Clone", "cloned"),
             voice("id-custom", "Studio Kevin", "generated"),
         ]
+    }
+
+    #[test]
+    fn voice_list_skips_entries_without_an_id_instead_of_failing() {
+        // The payload that used to break the list: one entry has no voice_id.
+        let body = r#"{
+            "voices": [
+                {"voice_id": "id-kevin", "name": "Kevin", "category": "premade"},
+                {"name": "Mystery voice", "category": "cloned"},
+                {"voice_id": null, "name": "Null id"},
+                {"voice_id": "   ", "name": "Blank id"},
+                {"voice_id": "id-rachel", "name": "Rachel", "category": "premade"}
+            ]
+        }"#;
+
+        let voices = parse_voices(body).expect("the list must survive a bad entry");
+        assert_eq!(voices.len(), 2);
+        assert_eq!(voices[0].voice_id, "id-kevin");
+        assert_eq!(voices[1].voice_id, "id-rachel");
+    }
+
+    #[test]
+    fn nameless_voices_fall_back_to_their_id() {
+        let body = r#"{"voices": [{"voice_id": "id-quiet"}]}"#;
+        let voices = parse_voices(body).expect("parsed");
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].name, "id-quiet");
+        // Names still resolve, so the picker stays usable.
+        assert_eq!(resolve_voice(&voices, "id-quiet").expect("found").voice_id, "id-quiet");
+    }
+
+    #[test]
+    fn unknown_voice_fields_are_ignored() {
+        // ElevenLabs adds fields without notice; extra keys must not break parsing.
+        let body = r#"{
+            "voices": [{
+                "voice_id": "id-kevin",
+                "name": "Kevin",
+                "fine_tuning": {"is_allowed_to_fine_tune": true},
+                "settings": {"stability": 0.5},
+                "sharing": null
+            }],
+            "has_more": false,
+            "total_count": 1
+        }"#;
+
+        let voices = parse_voices(body).expect("parsed");
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].name, "Kevin");
+    }
+
+    #[test]
+    fn unusable_payloads_report_why() {
+        // Not JSON at all: the error echoes the start of the response.
+        let broken = parse_voices("{\"voices\": [").expect_err("truncated");
+        assert!(broken.contains("could not parse the ElevenLabs voice list"), "{}", broken);
+        assert!(broken.contains("response starts"), "{}", broken);
+
+        // Voices arrived, but none of them can be used: say so rather than
+        // handing back an empty picker.
+        let unusable = parse_voices(r#"{"voices": [{"name": "No id"}]}"#).expect_err("unusable");
+        assert!(unusable.contains("none had a usable voice_id"), "{}", unusable);
+
+        // An empty list is legitimate (a brand-new account), not an error.
+        assert!(parse_voices(r#"{"voices": []}"#).expect("empty").is_empty());
+        assert!(parse_voices("{}").expect("missing field").is_empty());
     }
 
     #[test]

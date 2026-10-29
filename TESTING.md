@@ -320,6 +320,7 @@ covered in the browser suite.
 | Real render (opt-in) | `cargo test --lib hyperframes -- --ignored` | Renders through the actual CLI and produces a ~duration MP4 (needs Node + network) |
 | Panel flow | Playwright E2E | Clicking a motion graphic renders it and places a clip on the overlay track |
 | Panel coexistence | Playwright E2E | Static title cards and motion graphics are both listed |
+| Voice list parsing | `cargo test --lib elevenlabs` | Entries missing/blank/null `voice_id` are skipped (the reported bug), nameless voices fall back to the id, unknown fields are ignored, truncated JSON and all-unusable lists report why |
 | fal model ids | `npx jest tests/falModels.test.ts` | Pasted URLs, quotes, query strings and `/api` are reduced to the bare id; empty input stays empty; obvious non-ids are rejected |
 | fal suggestions | `npx jest tests/falModels.test.ts` | Every suggested id passes the field's own check, survives normalisation unchanged, is unique per list, and the corrected Recraft path is pinned |
 | fal model field | Playwright E2E | A custom id that is not in the suggestion list can be typed, a pasted URL is normalised on blur, and the value persists after Save |
