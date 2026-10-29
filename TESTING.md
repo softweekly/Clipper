@@ -320,6 +320,9 @@ covered in the browser suite.
 | Real render (opt-in) | `cargo test --lib hyperframes -- --ignored` | Renders through the actual CLI and produces a ~duration MP4 (needs Node + network) |
 | Panel flow | Playwright E2E | Clicking a motion graphic renders it and places a clip on the overlay track |
 | Panel coexistence | Playwright E2E | Static title cards and motion graphics are both listed |
+| Caption composition | `cargo test --lib hyperframes` | One clip per line with absolute timing, escaped text, short/empty lines dropped, tracks alternate, font scales with the frame |
+| Caption tool | `npx jest tests/toolRegistry.test.ts` | Project captions render with a screen blend and the burn-in is cleared; explicit cues leave the project untouched; empty input errors |
+| Caption panel | Playwright E2E | "Render styled captions" in the Transcript tab places an overlay clip |
 
 ### 5i. Audio Mixing & Folders Tests
 

@@ -432,6 +432,57 @@ async fn hyperframes_status() -> Result<app::hyperframes::HyperframesStatus, Str
         .map_err(|e| e.to_string())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderCaptionsRequest {
+    #[serde(default)]
+    cues: Vec<app::hyperframes::CaptionCue>,
+    #[serde(default)]
+    duration: Option<f64>,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    /// Backdrop; defaults to black (white text, screen blend).
+    #[serde(default)]
+    background: Option<String>,
+    #[serde(default = "default_caption_position")]
+    position: String,
+    #[serde(default = "default_caption_font")]
+    font_size: u32,
+    #[serde(default = "default_graphic_quality")]
+    quality: String,
+}
+
+fn default_caption_position() -> String {
+    "bottom".to_string()
+}
+
+fn default_caption_font() -> u32 {
+    54
+}
+
+/// Render styled captions (HyperFrames) from caption lines.
+#[command]
+async fn render_captions(
+    request: RenderCaptionsRequest,
+) -> Result<app::hyperframes::RenderedGraphic, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app::hyperframes::render_captions(
+            &request.cues,
+            request.duration.unwrap_or(0.0),
+            request.width.unwrap_or(1920),
+            request.height.unwrap_or(1080),
+            request.background.as_deref(),
+            &request.position,
+            request.font_size,
+            &request.quality,
+        )
+    })
+    .await
+    .map_err(|e| format!("caption render task failed: {}", e))?
+}
+
 #[command]
 async fn list_motion_graphics() -> Result<Vec<app::hyperframes::MotionGraphicTemplate>, String> {
     Ok(app::hyperframes::templates())
@@ -1073,6 +1124,7 @@ fn main() {
             transcribe_voice_note,
             hyperframes_status,
             list_motion_graphics,
+            render_captions,
             render_motion_graphic,
             get_app_dirs,
             list_media_pool,

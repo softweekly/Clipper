@@ -59,6 +59,7 @@
 - [x] Real audio waveforms and Web Audio API playback/mixing with volume automation.
 - [x] **Audio tracks in the final mix** — music beds, voiceovers and external MP3/WAV/M4A files on audio tracks are summed into the export (volume, fader, mute/solo and keyframes honoured).
 - [x] **Motion graphics (HyperFrames)** — animated lower thirds, title cards, stat count-ups, film grain and vignette overlays rendered from generated HTML compositions (GSAP vendored — no CDN), imported as keyable or blend-composited clips; available to the Director as tools.
+- [x] **Styled captions** — caption lines rendered as a designed HyperFrames overlay (position/size configurable, screen-blended) instead of a plain subtitle burn, from the Transcript tab or the Director.
 - [x] **Managed folders** — a media pool for the Director to read from and an exports folder that export paths default to.
 - [x] Thumbnails, filmstrips, and proxy generation for high-res sources.
 - [x] Automatic 540p proxies for 1080p+ sources with an `Auto` preview quality mode.

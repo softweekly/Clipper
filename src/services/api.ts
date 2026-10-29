@@ -124,6 +124,12 @@ export interface MotionGraphicTemplate {
   variables: MotionGraphicVariable[];
 }
 
+export interface CaptionCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
 export interface RenderedGraphic {
   path: string;
   templateId: string;
@@ -393,6 +399,31 @@ export const api = {
         height: options.height ?? null,
         background: options.background ?? null,
         quality: options.quality ?? null,
+      },
+    });
+  },
+
+  /** Render styled captions (HyperFrames) into a video overlay. */
+  async renderCaptions(options: {
+    cues: CaptionCue[];
+    duration?: number;
+    width?: number;
+    height?: number;
+    background?: string;
+    position?: "bottom" | "center" | "top";
+    fontSize?: number;
+    quality?: "draft" | "high";
+  }): Promise<RenderedGraphic> {
+    return invoke("render_captions", {
+      request: {
+        cues: options.cues,
+        duration: options.duration ?? null,
+        width: options.width ?? null,
+        height: options.height ?? null,
+        background: options.background ?? null,
+        position: options.position ?? "bottom",
+        fontSize: options.fontSize ?? 54,
+        quality: options.quality ?? "draft",
       },
     });
   },

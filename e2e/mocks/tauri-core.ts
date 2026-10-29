@@ -54,6 +54,16 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
           variables: [{ name: "title", label: "Title", defaultValue: "Episode 01", kind: "text" }],
         },
       ] as T);
+    case "render_captions":
+      return Promise.resolve({
+        path: "C:/mock/hyperframes/captions.mp4",
+        templateId: "captions",
+        width: 1920,
+        height: 1080,
+        duration: 12,
+        background: "#000000",
+        blendMode: "screen",
+      } as T);
     case "render_motion_graphic": {
       const templateId =
         ((_args as { request?: { templateId?: string } })?.request?.templateId) ?? "lower-third";

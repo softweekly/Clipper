@@ -190,6 +190,87 @@
       }
     },
     {
+      "name": "render_captions",
+      "description": "Render the spoken captions as a styled overlay video with HyperFrames (white text on black, screen-blended) instead of burning plain subtitles. Uses the project captions when 'cues' is omitted, and removes the burn-in captions afterwards so they are not rendered twice. Takes 30-60s per minute of captions.",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "end": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "start",
+                "end",
+                "text"
+              ]
+            }
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 600
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "bottom",
+              "center",
+              "top"
+            ],
+            "default": "bottom"
+          },
+          "font_size": {
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 200,
+            "default": 54
+          },
+          "background": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "high"
+            ],
+            "default": "draft"
+          },
+          "track_id": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0
+          },
+          "add_to_timeline": {
+            "type": "boolean",
+            "default": true
+          },
+          "clear_burn_in": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    },
+    {
       "name": "list_stickers",
       "description": "List sticker library entries (built-in generated shapes and user imports) with id, name, kind, and shape.",
       "readOnly": true,

@@ -64,6 +64,16 @@ jest.mock("@tauri-apps/api/core", () => ({
             variables: [],
           },
         ];
+      case "render_captions":
+        return {
+          path: "C:/mock/hyperframes/captions.mp4",
+          templateId: "captions",
+          width: 1920,
+          height: 1080,
+          duration: 12,
+          background: "#000000",
+          blendMode: "screen",
+        };
       case "render_motion_graphic": {
         const request = (_args as { request?: { templateId?: string } })?.request;
         const overlay = request?.templateId === "grain-overlay";
@@ -895,5 +905,51 @@ describe("motion graphics", () => {
     const blend = clip?.effects.find((effect) => effect.id === "blend-mode");
     expect(blend?.params.value).toBe("screen");
     expect((outcome.result as Record<string, unknown>).background).toBe("#000000");
+  });
+});
+
+describe("styled captions", () => {
+  beforeEach(() => {
+    seed();
+  });
+
+  it("renders project captions to an overlay and clears the burn-in", async () => {
+    useProjectStore.getState().addCaptions([
+      { start: 0, end: 2, text: "hello" },
+      { start: 2, end: 4, text: "world" },
+    ]);
+
+    const outcome = await executeTool("render_captions", {});
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const result = outcome.result as Record<string, unknown>;
+    expect(result.cue_count).toBe(2);
+    expect(result.cleared_burn_in).toBe(true);
+    expect(useProjectStore.getState().captions).toHaveLength(0);
+
+    const clip = useProjectStore.getState().timeline.tracks.find((track) => track.id === "v2")
+      ?.clips[0];
+    expect(clip?.effects.find((effect) => effect.id === "blend-mode")?.params.value).toBe("screen");
+    expect(clip?.effects.find((effect) => effect.id === "chroma-key")).toBeUndefined();
+  });
+
+  it("accepts explicit cues and leaves project captions alone", async () => {
+    useProjectStore.getState().addCaptions([{ start: 0, end: 2, text: "kept" }]);
+
+    const outcome = await executeTool("render_captions", {
+      cues: [{ start: 0, end: 1, text: "from args" }],
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect((outcome.result as Record<string, unknown>).cue_count).toBe(1);
+    expect(useProjectStore.getState().captions).toHaveLength(1);
+  });
+
+  it("fails when there is nothing to caption", async () => {
+    const outcome = await executeTool("render_captions", {});
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toContain("no captions");
   });
 });

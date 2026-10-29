@@ -57,6 +57,21 @@ playhead to that moment.
 
 Both actions are a single undo step.
 
+### Styled captions
+
+Plain captions are burned into the export as SRT text. For a designed look, the
+Transcript tab has **Render styled captions**: it renders the spoken lines as a
+white-on-black HyperFrames overlay (large type, drop shadow, quick fades) and puts
+it on the overlay track, where it is composited with **screen** blend — no keying,
+no double captions.
+
+- Position can be **bottom** (default), **center** or **top**, and the type scales
+  with the frame size.
+- Rendering the whole set takes about 30–60 s per minute of captions.
+- When the captions came from the project's own caption track, the burn-in
+  captions are **cleared** afterwards so the export does not contain both.
+- The AI Director can do it too: *"render the captions as a styled overlay."*
+
 ### From the AI Director
 
 The same operations are exposed as tools, so you can just ask:

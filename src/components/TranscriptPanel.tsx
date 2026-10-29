@@ -44,7 +44,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ selectedAssetI
   const [before, setBefore] = useState(0);
   const [after, setAfter] = useState(0);
   const [replaceTrack, setReplaceTrack] = useState(true);
-  const [busy, setBusy] = useState<"transcribe" | "build" | "remove" | null>(null);
+  const [busy, setBusy] = useState<"transcribe" | "build" | "remove" | "captions" | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -143,6 +143,33 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ selectedAssetI
         `Added ${result.clips_added} clip(s) from ${result.match_count} mention(s) on ${String(
           result.track_id,
         ).toUpperCase()}.`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setStatus(null);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRenderCaptions = async () => {
+    if (!asset || transcript.length === 0) return;
+    setBusy("captions");
+    setError(null);
+    setStatus(`Rendering ${transcript.length} caption line(s) with HyperFrames…`);
+    try {
+      const outcome = await executeTool("render_captions", {
+        cues: transcript.map((segment) => ({
+          start: segment.start,
+          end: segment.end,
+          text: segment.text,
+        })),
+        duration: Math.ceil(asset.duration || transcript[transcript.length - 1].end),
+      });
+      if (!outcome.ok) throw new Error(outcome.error);
+      const result = outcome.result as Record<string, unknown>;
+      setStatus(
+        `Added styled captions (${result.cue_count} lines, ${String(result.blend_mode)} blend) to the overlay track.`,
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -335,6 +362,17 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({ selectedAssetI
         <p className="text-[9px] text-[#666]">
           Matches tolerate punctuation, case, and “it’s / it is” variants.
         </p>
+        <button
+          type="button"
+          data-testid="transcript-render-captions"
+          onClick={() => void handleRenderCaptions()}
+          disabled={busy !== null || transcript.length === 0}
+          className="w-full flex items-center justify-center gap-1.5 bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-[#3a3a3a] disabled:opacity-40 text-[#ddd] text-[10px] font-bold py-1.5 rounded transition"
+        >
+          {busy === "captions" ? <Loader2 size={11} className="animate-spin" /> : <Subtitles size={11} />}
+          {busy === "captions" ? "Rendering captions…" : "Render styled captions"}
+        </button>
+
         {error && (
           <p role="alert" data-testid="transcript-error" className="text-[10px] text-red-400">
             {error}

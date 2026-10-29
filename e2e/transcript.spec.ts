@@ -88,4 +88,16 @@ test.describe("Edit by text", () => {
     await panel.locator('[data-testid="transcript-query"]').fill("welcome bak");
     await expect(panel.locator('[data-testid="transcript-match-count"]')).toContainText("1 mention");
   });
+
+  test("renders styled captions from the transcript instead of burning them in", async ({ page }) => {
+    const panel = await seedTranscript(page);
+
+    await panel.locator('[data-testid="transcript-render-captions"]').click();
+    await expect(panel.locator('[data-testid="transcript-status"]')).toContainText("styled captions");
+
+    // The styled overlay lands on the overlay track.
+    await expect(
+      page.locator('[data-testid="timeline-track-v2-dropzone"] [data-testid="timeline-clip"]'),
+    ).toHaveCount(1);
+  });
 });

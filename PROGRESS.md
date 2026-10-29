@@ -109,6 +109,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Overlay templates**: *Film Grain* (black backdrop, screen blend) and *Vignette* (white backdrop, multiply blend); templates carry their own `category`, `defaultBackground` and `blendMode`, and the importer composites accordingly instead of always keying green
 - [x] Opt-in end-to-end render test (`cargo test --lib hyperframes -- --ignored`) proves a generated composition renders through the real CLI
 
+### Styled Captions
+
+- [x] **HyperFrames caption overlays**: `render_captions` turns caption lines into a single composition (one clip per line, absolute timings, alternating tracks so neighbours never overlap) and renders it as a white-on-black overlay composited with **screen** blend
+- [x] Configurable position (bottom/center/top) and font size that scales with the output frame; captions are HTML-escaped and short/empty lines dropped
+- [x] Panel button in the Transcript tab plus a tool for the Director; project burn-in captions are cleared so exports do not contain both
+- [x] `render_html` extracted so template graphics and captions share the CLI plumbing
+
 ### Audio & Folders
 
 - [x] **Audio-only tracks are mixed into the export** — MP3/WAV/M4A clips on audio tracks (music beds, voiceovers, external audio) are summed into the rendered file with clip volume, track fader, mute/solo and volume keyframes; previously they played in the mixer but were missing from the output
@@ -159,7 +166,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Schema-driven argument validation** in both languages: required fields, types, enums, numeric bounds, integer checks, and defaults, with errors that name the offending argument
 - [x] **Structured MCP results**: `content` + `structuredContent`, with `isError: true` for tool failures and JSON-RPC errors only for protocol problems
 - [x] **Per-tool timeouts** (2 min default, 20 min for analysis/generation, 1 h for exports) instead of a flat 30 s limit that aborted long renders
-- [x] **46-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
+- [x] **47-tool catalog** covering project state, analysis, editing, tracks, export, and generation:
   - Read/state: `get_project_state`, `get_timeline_summary`, `list_assets`, `get_media_metadata`, `get_environment_status`, `list_templates`, `list_stickers`
   - Analysis: `search_transcripts`, `get_transcript`, `generate_captions`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`
   - Transcript editing: `build_cut_from_transcript`, `remove_transcript_segments`
@@ -342,11 +349,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 214 tests passing |
+| `npm test` | ✅ 217 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 81 tests passing |
+| `cargo test --all-targets` | ✅ 84 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

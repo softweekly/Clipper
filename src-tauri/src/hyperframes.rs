@@ -527,7 +527,48 @@ pub fn render(
         .unwrap_or(&template.default_background)
         .to_string();
 
-    let html = build_composition(template_id, &variables, duration, width, height, &background)?;
+    let html = build_composition(
+        template_id,
+        &variables,
+        duration,
+        width,
+        height,
+        &background,
+    )?;
+    let effective_duration = if duration.is_finite() && duration >= 0.5 {
+        duration.min(15.0)
+    } else {
+        template.default_duration
+    };
+
+    render_html(
+        html,
+        template_id,
+        "graphic.mp4",
+        effective_duration,
+        width,
+        height,
+        background,
+        template.blend_mode,
+        quality,
+    )
+}
+
+/// Write a composition into a throwaway project and render it with the CLI.
+///
+/// Shared by the template renderer and the caption renderer.
+#[allow(clippy::too_many_arguments)]
+fn render_html(
+    html: String,
+    label: &str,
+    output_name: &str,
+    duration: f64,
+    width: u32,
+    height: u32,
+    background: String,
+    blend_mode: String,
+    quality: &str,
+) -> Result<RenderedGraphic, String> {
     let project = project_dir()?;
 
     std::fs::write(project.join("index.html"), html)
@@ -542,7 +583,7 @@ pub fn render(
     .map_err(|e| format!("could not write the project manifest: {}", e))?;
 
     let quality = if quality == "high" { "high" } else { "draft" };
-    let output = project.join("graphic.mp4");
+    let output = project.join(output_name);
     let args = cli_args(&[
         "render",
         "--quality",
@@ -561,7 +602,8 @@ pub fn render(
         let detail = detail.trim();
         let detail = detail.chars().take(600).collect::<String>();
         return Err(format!(
-            "HyperFrames could not render the graphic. {}",
+            "HyperFrames could not render {}. {}",
+            label,
             if detail.is_empty() {
                 "No output was produced.".to_string()
             } else {
@@ -570,22 +612,14 @@ pub fn render(
         ));
     }
 
-    let effective_duration = if duration.is_finite() && duration >= 0.5 {
-        duration.min(15.0)
-    } else {
-        find_template(template_id)
-            .map(|template| template.default_duration)
-            .unwrap_or(4.0)
-    };
-
     Ok(RenderedGraphic {
         path: output.to_string_lossy().to_string(),
-        template_id: template_id.to_string(),
+        template_id: label.to_string(),
         width: width.clamp(16, 4096),
         height: height.clamp(16, 4096),
-        duration: effective_duration,
+        duration,
         background,
-        blend_mode: template.blend_mode,
+        blend_mode,
     })
 }
 
@@ -594,6 +628,229 @@ fn uuid() -> String {
     let mut bytes = [0u8; 8];
     rand::thread_rng().fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Styled captions
+// ---------------------------------------------------------------------------
+
+/// A single timed caption line, in seconds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionCue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// Guard rail: a composition is one HTML file with one clip per line.
+const MAX_CAPTION_CUES: usize = 400;
+
+fn caption_alignment(position: &str) -> &'static str {
+    match position {
+        "top" => "flex-start",
+        "center" => "center",
+        _ => "flex-end",
+    }
+}
+
+/// Build a caption composition: one clip per line, absolutely timed.
+///
+/// Kept pure so timings, escaping and layout can be unit-tested without the CLI.
+pub fn build_captions_composition(
+    cues: &[CaptionCue],
+    duration: f64,
+    width: u32,
+    height: u32,
+    background: &str,
+    position: &str,
+    font_size: u32,
+) -> Result<String, String> {
+    let width = width.clamp(16, 4096);
+    let height = height.clamp(16, 4096);
+    let background = css_color(background, "#000000");
+    let requested_duration = if duration.is_finite() && duration >= 1.0 {
+        duration.min(600.0)
+    } else {
+        0.0
+    };
+
+    // Normalise the cues: drop empty/short lines and clamp them into the range.
+    let mut prepared: Vec<(f64, f64, String)> = Vec::new();
+    for cue in cues.iter().take(MAX_CAPTION_CUES) {
+        let text = cue.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let start = cue.start.max(0.0);
+        let mut end = cue.end.max(start);
+        if requested_duration > 0.0 {
+            end = end.min(requested_duration);
+        }
+        if end - start < 0.12 {
+            continue;
+        }
+        prepared.push((start, end, html_escape(text)));
+    }
+
+    if prepared.is_empty() {
+        return Err("there are no caption lines to render".to_string());
+    }
+
+    let total = if requested_duration > 0.0 {
+        requested_duration
+    } else {
+        let max_end = prepared
+            .iter()
+            .map(|(_, end, _)| *end)
+            .fold(0.0_f64, f64::max);
+        (max_end * 10.0).ceil() / 10.0
+    };
+
+    // Scale the type with the frame so 720p and 4K look the same.
+    let scaled_font = ((font_size.clamp(16, 200) as f64) * (height as f64) / 1080.0).round();
+    let font = scaled_font.clamp(14.0, 400.0);
+    let align = caption_alignment(position);
+
+    let mut clips = String::new();
+    let mut animation = String::new();
+    for (index, (start, end, text)) in prepared.iter().enumerate() {
+        let length = (end - start).max(0.12);
+        let track = 1 + (index % 2);
+        clips.push_str(&format!(
+            "<div id=\"cue{index}\" class=\"clip cue\" data-start=\"{start:.3}\" data-duration=\"{length:.3}\" data-track-index=\"{track}\">
+<span>{text}</span>
+</div>
+",
+            index = index,
+            start = start,
+            length = length,
+            track = track,
+            text = text
+        ));
+
+        animation.push_str(&format!(
+            "tl.fromTo(\"#cue{index}\", {{ autoAlpha: 0, y: 12 }}, {{ autoAlpha: 1, y: 0, duration: 0.16, ease: \"power2.out\" }}, {start:.3});
+",
+            index = index,
+            start = start
+        ));
+        if length > 0.35 {
+            let out_at = (end - 0.12).max(start + 0.16);
+            animation.push_str(&format!(
+                "tl.to(\"#cue{index}\", {{ autoAlpha: 0, duration: 0.12, ease: \"power2.in\" }}, {out_at:.3});
+",
+                index = index,
+                out_at = out_at
+            ));
+        }
+    }
+
+    let html = format!(
+        r##"<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={width}, height={height}" />
+    <script>{gsap}</script>
+    <style>
+      * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+      html, body {{ width: {width}px; height: {height}px; overflow: hidden; }}
+      #root {{ position: relative; width: {width}px; height: {height}px; overflow: hidden;
+              font-family: "Segoe UI", Inter, system-ui, sans-serif; }}
+      #backdrop {{ position: absolute; inset: 0; background: {background}; }}
+      .cue {{ position: absolute; inset: 0; display: flex; justify-content: {align};
+             align-items: center; padding: 0 7% 0 7%; }}
+      .cue {{ padding-bottom: {bottom_pad}px; padding-top: {top_pad}px; }}
+      .cue span {{ color: #ffffff; font-size: {font}px; font-weight: 700; line-height: 1.18;
+                  text-align: center; letter-spacing: -0.01em;
+                  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
+                  max-width: 100%; }}
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="clipper-captions" data-start="0"
+         data-duration="{total:.3}" data-width="{width}" data-height="{height}">
+      <div id="backdrop" class="clip" data-start="0" data-duration="{total:.3}" data-track-index="0"></div>
+      {clips}
+    </div>
+    <script>
+      const tl = gsap.timeline({{ paused: true }});
+      window.__timelines["clipper-captions"] = tl;
+{animation}
+      tl.seek(0);
+    </script>
+  </body>
+</html>
+"##,
+        width = width,
+        height = height,
+        gsap = GSAP_SOURCE,
+        background = background,
+        align = align,
+        bottom_pad = (height / 12),
+        top_pad = (height / 14),
+        font = font,
+        total = total,
+        clips = clips,
+        animation = animation,
+    );
+
+    Ok(html)
+}
+
+/// Render styled captions into a video overlay.
+#[allow(clippy::too_many_arguments)]
+pub fn render_captions(
+    cues: &[CaptionCue],
+    duration: f64,
+    width: u32,
+    height: u32,
+    background: Option<&str>,
+    position: &str,
+    font_size: u32,
+    quality: &str,
+) -> Result<RenderedGraphic, String> {
+    let background = background
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("#000000")
+        .to_string();
+    // White text on black is composited with `screen`; a green backdrop is keyed.
+    let blend_mode = if background.eq_ignore_ascii_case("#00ff00") {
+        "normal".to_string()
+    } else {
+        "screen".to_string()
+    };
+
+    let html = build_captions_composition(
+        cues,
+        duration,
+        width,
+        height,
+        &background,
+        position,
+        font_size,
+    )?;
+
+    let total = if duration.is_finite() && duration >= 1.0 {
+        duration.min(600.0)
+    } else {
+        let max_end = cues.iter().map(|cue| cue.end).fold(0.0_f64, f64::max);
+        (max_end * 10.0).ceil() / 10.0
+    };
+
+    render_html(
+        html,
+        "captions",
+        "captions.mp4",
+        total,
+        width,
+        height,
+        background,
+        blend_mode,
+        quality,
+    )
 }
 
 #[cfg(test)]
@@ -695,6 +952,69 @@ mod tests {
         assert!(html.contains("background: #000000"));
     }
 
+
+    #[test]
+    fn captions_render_one_clip_per_line_with_absolute_timing() {
+        let cues = vec![
+            CaptionCue { start: 0.5, end: 1.5, text: "First line".to_string() },
+            CaptionCue { start: 1.6, end: 3.0, text: "Second & <line>".to_string() },
+            // Too short: dropped.
+            CaptionCue { start: 3.1, end: 3.15, text: "blink".to_string() },
+            // Empty: dropped.
+            CaptionCue { start: 3.2, end: 4.0, text: "   ".to_string() },
+        ];
+
+        let html = build_captions_composition(&cues, 4.0, 1920, 1080, "#000000", "bottom", 54)
+            .expect("composition");
+
+        assert_eq!(html.matches("class=\"clip cue\"").count(), 2);
+        assert!(html.contains("data-start=\"0.500\""));
+        assert!(html.contains("data-duration=\"1.000\""));
+        assert!(html.contains("data-start=\"1.600\""));
+        assert!(!html.contains("blink"));
+        // Text is escaped.
+        assert!(html.contains("Second &amp; &lt;line&gt;"));
+        // Absolute timing, one paused timeline, no placeholders left.
+        assert!(html.contains("}, 0.500);"));
+        assert!(html.contains("window.__timelines[\"clipper-captions\"]"));
+        assert!(!html.contains("{{"));
+    }
+
+    #[test]
+    fn captions_alternate_tracks_and_scale_the_font() {
+        let cues = vec![
+            CaptionCue { start: 0.0, end: 1.0, text: "a".to_string() },
+            CaptionCue { start: 1.0, end: 2.0, text: "b".to_string() },
+            CaptionCue { start: 2.0, end: 3.0, text: "c".to_string() },
+        ];
+        let html = build_captions_composition(&cues, 3.0, 1280, 720, "#000000", "center", 60)
+            .expect("composition");
+
+        // Overlapping neighbours never share a track.
+        assert!(html.contains("data-track-index=\"1\""));
+        assert!(html.contains("data-track-index=\"2\""));
+        // 60px at 1080p scales to 40px at 720p.
+        assert!(html.contains("font-size: 40px"));
+        assert!(html.contains("justify-content: center"));
+    }
+
+    #[test]
+    fn captions_reject_empty_input_and_clamp_position() {
+        let error = build_captions_composition(&[], 4.0, 1920, 1080, "#000000", "bottom", 54)
+            .expect_err("no cues");
+        assert!(error.contains("no caption lines"), "{}", error);
+
+        let cues = vec![CaptionCue { start: 0.0, end: 2.0, text: "x".to_string() }];
+        let top = build_captions_composition(&cues, 2.0, 1920, 1080, "#000000", "somewhere", 54)
+            .expect("composition");
+        // Unknown positions fall back to the bottom.
+        assert!(top.contains("justify-content: flex-end"));
+        // The green backdrop keeps captions keyable instead of blended.
+        let green = build_captions_composition(&cues, 2.0, 1920, 1080, "#00ff00", "bottom", 54)
+            .expect("composition");
+        assert!(green.contains("background: #00ff00"));
+    }
+
     #[test]
     fn gsap_is_inlined_and_the_cdn_is_not_used() {
         let html = build_composition("title-card", &HashMap::new(), 4.0, 1920, 1080, "#00ff00")
@@ -704,7 +1024,10 @@ mod tests {
             !html.contains("cdn.jsdelivr.net"),
             "compositions must not depend on a CDN"
         );
-        assert!(html.contains("gsap.timeline"), "the runtime should be inlined");
+        assert!(
+            html.contains("gsap.timeline"),
+            "the runtime should be inlined"
+        );
         assert!(
             html.len() > 60_000,
             "expected the inlined library, got {} bytes",
@@ -739,8 +1062,16 @@ mod tests {
         vars.insert("name".to_string(), "Ada Lovelace".to_string());
         vars.insert("role".to_string(), "Analyst".to_string());
 
-        let graphic = render("lower-third", vars, 2.0, 1280, 720, Some("#00ff00"), "draft")
-            .expect("render should succeed");
+        let graphic = render(
+            "lower-third",
+            vars,
+            2.0,
+            1280,
+            720,
+            Some("#00ff00"),
+            "draft",
+        )
+        .expect("render should succeed");
 
         let path = Path::new(&graphic.path);
         assert!(path.exists(), "output should exist at {}", graphic.path);

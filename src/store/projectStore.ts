@@ -42,6 +42,8 @@ interface ProjectStore extends ProjectState {
   removeClipKeyframe: (clipId: string, property: string, time: number) => void;
   applyClipAudioPreset: (clipId: string, preset: "fadeIn" | "fadeOut" | "normalize") => void;
   addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
+  clearCaptions: () => void;
+
   addTransition: (transition: Omit<Transition, "id">) => void;
   updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
   removeTransition: (id: string) => void;
@@ -644,6 +646,13 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         style: {},
       }));
       const next = { ...state, captions: [...state.captions, ...newCaptions] };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  clearCaptions: () =>
+    set((state) => {
+      if (state.captions.length === 0) return state;
+      const next = { ...state, captions: [] };
       return { ...next, ...pushHistory(state, next) };
     }),
 

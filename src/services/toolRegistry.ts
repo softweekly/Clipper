@@ -516,6 +516,95 @@ function stringMap(value: ToolArgumentValue | undefined): Record<string, string>
   return out;
 }
 
+/** Read `args.cues` into validated caption lines. */
+function parseCaptionCues(value: ToolArgumentValue | undefined): { start: number; end: number; text: string }[] {
+  if (!Array.isArray(value)) return [];
+  const cues: { start: number; end: number; text: string }[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const start = entry.start;
+    const end = entry.end;
+    const text = entry.text;
+    if (typeof start !== "number" || typeof end !== "number" || typeof text !== "string") continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    if (!text.trim() || end <= start) continue;
+    cues.push({ start, end: end, text });
+  }
+  return cues;
+}
+
+const renderCaptions: ToolHandler = async (args) => {
+  const state = store();
+  let cues = parseCaptionCues(args.cues);
+  const fromProject = cues.length === 0;
+
+  if (fromProject) {
+    cues = state.captions.map((caption) => ({
+      start: caption.startTime,
+      end: caption.endTime,
+      text: caption.text,
+    }));
+  }
+
+  if (cues.length === 0) {
+    fail("there are no captions to render. Run generate_captions first, or pass 'cues'.");
+  }
+
+  const duration = num(args, "duration") ?? Math.ceil(Math.max(...cues.map((cue) => cue.end)) * 10) / 10;
+  const result = await api.renderCaptions({
+    cues,
+    duration,
+    width: state.resolution.width,
+    height: state.resolution.height,
+    background: str(args, "background"),
+    position: (str(args, "position") as "bottom" | "center" | "top" | undefined) ?? "bottom",
+    fontSize: num(args, "font_size"),
+    quality: (str(args, "quality") as "draft" | "high" | undefined) ?? "draft",
+  });
+
+  const asset = await importMediaPath(result.path);
+  store().addAsset(asset);
+
+  const keyTheGreen = (result.background ?? "").trim().toLowerCase().startsWith("#00ff00");
+  let clip: ToolArgumentValue = null;
+  if (bool(args, "add_to_timeline") ?? true) {
+    const trackId = str(args, "track_id") ?? overlayTrackId();
+    const startTime = num(args, "start_time") ?? store().playheadPosition;
+    store().addClipToTrack(trackId, {
+      assetId: asset.id,
+      startTime,
+      duration: result.duration,
+      offset: 0,
+      layer: 1,
+      effects: keyTheGreen
+        ? [makeEffect("chroma-key", "color", { color: "#00ff00", similarity: 0.3, blend: 0.1 })]
+        : [makeEffect("blend-mode", "transform", { value: result.blendMode ?? "screen" })],
+      opacity: 1,
+      volume: 0,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+    clip = { track_id: trackId, start_time: round(startTime), duration: result.duration };
+  }
+
+  // The styled overlay replaces the plain burn-in, so drop the SRT captions.
+  const clearedBurnIn = (bool(args, "clear_burn_in") ?? true) && fromProject && state.captions.length > 0;
+  if (clearedBurnIn) store().clearCaptions();
+
+  return {
+    path: result.path,
+    asset_id: asset.id,
+    cue_count: cues.length,
+    duration: result.duration,
+    background: result.background,
+    blend_mode: result.blendMode,
+    keyed: keyTheGreen,
+    cleared_burn_in: clearedBurnIn,
+    clip,
+  };
+};
+
 const listMotionGraphics: ToolHandler = async () => {
   const templates = await api.listMotionGraphics();
   const list = Array.isArray(templates) ? templates : [];
@@ -1882,6 +1971,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   list_templates: listTemplates,
   list_motion_graphics: listMotionGraphics,
   render_motion_graphic: renderMotionGraphic,
+  render_captions: renderCaptions,
   list_stickers: listStickers,
   list_voices: listVoices,
   search_transcripts: searchTranscripts,
