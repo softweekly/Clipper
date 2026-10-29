@@ -473,7 +473,7 @@ To generate video clips or images directly inside the AI Director:
    **Model ids are free text.** fal retires and renames endpoints constantly, so
    the built-in list is only a set of shortcuts. Open the model you want on
    [fal.ai/models](https://fal.ai/models), copy its endpoint id (for example
-   `fal-ai/flux/dev`, or something like `fal-ai/kling-video/v2/master/text-to-video`),
+   `fal-ai/flux/dev`, or something like `fal-ai/kling-video/v2.5-turbo/pro/text-to-video`),
    and paste it in — the full URL works too, it gets reduced to the id on blur.
    The field warns when a value does not look like an endpoint id, because a wrong
    id returns a 404 from fal at generation time.

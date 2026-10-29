@@ -1,4 +1,7 @@
 import {
+  FAL_IMAGE_TO_VIDEO_EXAMPLES,
+  FAL_TEXT_TO_IMAGE_EXAMPLES,
+  FAL_TEXT_TO_VIDEO_EXAMPLES,
   isLikelyFalModelId,
   normalizeFalModelId,
 } from "../src/lib/falModels";
@@ -58,5 +61,43 @@ describe("isLikelyFalModelId", () => {
     expect(isLikelyFalModelId("/flux")).toBe(false);
     expect(isLikelyFalModelId("fal-ai/flux dev")).toBe(false);
     expect(isLikelyFalModelId("fal ai/flux")).toBe(false);
+  });
+});
+
+describe("suggested endpoints", () => {
+  const lists = [
+    ["text-to-video", FAL_TEXT_TO_VIDEO_EXAMPLES],
+    ["text-to-image", FAL_TEXT_TO_IMAGE_EXAMPLES],
+    ["image-to-video", FAL_IMAGE_TO_VIDEO_EXAMPLES],
+  ] as const;
+
+  it("offers only ids that pass the same check the field applies", () => {
+    for (const [name, list] of lists) {
+      for (const option of list) {
+        expect({ list: name, id: option.id, ok: isLikelyFalModelId(option.id) }).toEqual({
+          list: name,
+          id: option.id,
+          ok: true,
+        });
+        // Suggestions must survive the normaliser unchanged, or picking one
+        // would silently edit the id.
+        expect(normalizeFalModelId(option.id)).toBe(option.id);
+      }
+    }
+  });
+
+  it("has no duplicates within a list", () => {
+    for (const [name, list] of lists) {
+      const ids = list.map((option) => option.id);
+      expect({ list: name, unique: new Set(ids).size === ids.length }).toEqual({
+        list: name,
+        unique: true,
+      });
+    }
+  });
+
+  it("keeps the corrected Recraft path, which was `recraft-v3` and 404s", () => {
+    expect(FAL_TEXT_TO_IMAGE_EXAMPLES.some((o) => o.id === "fal-ai/recraft/v3/text-to-image")).toBe(true);
+    expect(FAL_TEXT_TO_IMAGE_EXAMPLES.some((o) => o.id === "fal-ai/recraft-v3")).toBe(false);
   });
 });

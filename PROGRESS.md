@@ -111,6 +111,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### fal.ai Model Picking
 
+- [x] **Suggestion list audited against fal** (2026-10-29, via each model page's `llms.txt`): `mochi-1` and `kling-video/v1/standard` were dead, `recraft-v3` was the wrong path (`recraft/v3/text-to-image`), and `flux-realism` is a private model — all corrected, and Kling 2.5 / Veo 3.1 / Hailuo 2.3 added
 - [x] **Model ids are free text**: the three fal fields are text inputs with suggestions, not fixed dropdowns — any endpoint from fal.ai/models can be typed or pasted
 - [x] Pasted model page URLs are reduced to the bare id (`https://fal.ai/models/fal-ai/flux/dev/api` → `fal-ai/flux/dev`), and a value that cannot be a fal id (`flux`, `fal-ai/`) is flagged before a request 404s
 - [x] `src/lib/falModels.ts` owns the id helpers and the example list; the settings copy now says the list is a shortcut, not the catalogue (fal retires endpoints, so a hardcoded "catalogue" is always stale)
@@ -365,7 +366,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 228 tests passing |
+| `npm test` | ✅ 231 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |

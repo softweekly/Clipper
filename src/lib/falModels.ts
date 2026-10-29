@@ -15,24 +15,35 @@ export interface FalModelOption {
 /** Where to copy an endpoint id from. */
 export const FAL_MODELS_URL = "https://fal.ai/models";
 
-/** Shortcuts offered in the picker. Nothing here is guaranteed to be live. */
+/**
+ * Shortcuts offered in the picker.
+ *
+ * Every id below was checked against its model page on 2026-10-29. Verify with:
+ *
+ *   curl https://fal.ai/models/<id>/llms.txt | grep "Model ID"
+ *
+ * Four of the ids that used to ship here were unusable: `mochi-1` and
+ * `kling-video/v1/standard` no longer exist, `recraft-v3` is actually
+ * `recraft/v3/text-to-image`, and `flux-realism` is a private model. fal retires
+ * endpoints without notice, so treat this as a shortlist, never a catalogue.
+ */
 export const FAL_TEXT_TO_VIDEO_EXAMPLES: FalModelOption[] = [
   { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
-  { id: "fal-ai/kling-video/v1/standard", name: "Kling Standard" },
   { id: "fal-ai/minimax/video-01", name: "MiniMax Video-01" },
-  { id: "fal-ai/mochi-1", name: "Mochi 1" },
+  { id: "fal-ai/kling-video/v2.5-turbo/pro/text-to-video", name: "Kling 2.5 Turbo Pro" },
+  { id: "fal-ai/veo3.1", name: "Veo 3.1 (with sound)" },
 ];
 
 export const FAL_TEXT_TO_IMAGE_EXAMPLES: FalModelOption[] = [
   { id: "fal-ai/flux/dev", name: "FLUX.1 [dev]" },
-  { id: "fal-ai/flux-pro/v1.1", name: "FLUX Pro" },
-  { id: "fal-ai/recraft-v3", name: "Recraft v3" },
+  { id: "fal-ai/flux-pro/v1.1", name: "FLUX Pro 1.1" },
+  { id: "fal-ai/recraft/v3/text-to-image", name: "Recraft v3" },
 ];
 
 export const FAL_IMAGE_TO_VIDEO_EXAMPLES: FalModelOption[] = [
   { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
-  { id: "fal-ai/kling-video/v1/standard", name: "Kling Standard" },
-  { id: "fal-ai/minimax/video-01", name: "MiniMax Video-01" },
+  { id: "fal-ai/minimax/hailuo-2.3/standard/image-to-video", name: "Hailuo 2.3 Standard" },
+  { id: "fal-ai/kling-video/v2.5-turbo/pro/image-to-video", name: "Kling 2.5 Turbo Pro" },
 ];
 
 /**
