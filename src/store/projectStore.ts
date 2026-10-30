@@ -800,8 +800,11 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   removeTrack: (trackId) =>
     set((state) => {
       const track = state.timeline.tracks.find((entry) => entry.id === trackId);
-      // Refuse to drop a track that still holds clips, or the last one standing.
-      if (!track || track.clips.length > 0 || state.timeline.tracks.length <= 1) {
+      // The clips go with the track. That is undoable (the history snapshot keeps
+      // the whole timeline), so there is no reason to make the user clear a track
+      // by hand first. Only the last remaining track is protected, because a
+      // timeline with no tracks has nowhere to drop media.
+      if (!track || state.timeline.tracks.length <= 1) {
         return state;
       }
       const tracks = state.timeline.tracks.filter((entry) => entry.id !== trackId);

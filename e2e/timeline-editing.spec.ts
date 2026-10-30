@@ -50,13 +50,23 @@ test.describe("Timeline editing", () => {
     await expect(page.locator('[data-testid="track-header-v3"]')).toHaveCount(0);
   });
 
-  test("a track holding a clip cannot be deleted", async ({ page }) => {
+  test("deleting a track takes its clips with it, and undo restores both", async ({ page }) => {
     await recordTake(page);
     await expect(clipsOn(page, "v1")).toHaveCount(1);
 
     const remove = page.locator('[data-testid="track-remove-v1"]');
-    await expect(remove).toBeDisabled();
-    await expect(remove).toHaveAttribute("title", /Remove the clips before deleting/);
+    await expect(remove).toBeEnabled();
+    // The tooltip says what will be lost, and that it can be undone.
+    await expect(remove).toHaveAttribute("title", /and its 1 clip.*undo/i);
+
+    await remove.click();
+    await expect(page.locator('[data-testid="track-header-v1"]')).toHaveCount(0);
+    await expect(clipsOn(page, "v1")).toHaveCount(0);
+
+    // Undo puts the track back with the clip still on it.
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.locator('[data-testid="track-header-v1"]')).toBeVisible();
+    await expect(clipsOn(page, "v1")).toHaveCount(1);
   });
 
   test("clips slide onto another track of the same kind", async ({ page }) => {

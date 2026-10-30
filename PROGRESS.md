@@ -112,7 +112,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### Timeline Usability
 
 - [x] **Time ruler**: adaptive ticks — the label interval is chosen from a ladder (0.5 s … 30 min) so labels never collide at any zoom, with minor subdivisions between them and a marker at the sequence end
-- [x] **Track management**: `addTrack` / `removeTrack` (video tracks stack above the audio ones, ids stay sequential) with **+ Video** / **+ Audio** buttons; a track that still holds clips refuses deletion, and removing a track drops transitions that referenced it. Mute/hide/lock/solo were already on the headers
+- [x] **Track management**: `addTrack` / `removeTrack` (video tracks stack above the audio ones, ids stay sequential) with **+ Video** / **+ Audio** buttons; deleting a track takes its clips with it (the tooltip says how many) and is undoable, only the last remaining track is protected, and transitions that referenced the track are dropped. Mute/hide/lock/solo were already on the headers
 - [x] **Resizable panels**: draggable dividers (pointer-captured) between the source panel and the preview, and above the timeline; sizes are clamped so a panel can never be dragged out of reach
 - [x] **Clips slide across tracks**: dragging vertically onto another track of the same kind calls `moveClipToTrack`; locked tracks and cross-kind moves are refused
 - [x] **Recordings no longer stack**: a take is appended after the last clip on its track instead of landing on the playhead, so three recordings sit side by side rather than on top of each other
@@ -393,7 +393,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 250 tests passing |
+| `npm test` | ✅ 251 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |

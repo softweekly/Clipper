@@ -122,22 +122,55 @@ describe("track management", () => {
     expect(track).toMatchObject({ type: "audio", clips: [], volume: 1, muted: false, locked: false });
   });
 
-  it("removes an empty track but never one that still holds clips", () => {
+  it("deletes a track together with its clips, and undo brings both back", () => {
     useProjectStore.getState().addTrack("video");
-    useProjectStore.getState().removeTrack("v3");
-    expect(useProjectStore.getState().timeline.tracks.map((t) => t.id)).toEqual(["v1", "v2", "a1"]);
+    // Added through the store so the change is part of the history, exactly as in
+    // the app; a raw setState would leave the snapshot without these clips.
+    const { addClipToTrack } = useProjectStore.getState();
+    for (const id of ["kept", "kept2"]) {
+      addClipToTrack("v3", {
+        assetId: "asset-1",
+        startTime: id === "kept" ? 0 : 2,
+        duration: id === "kept" ? 2 : 3,
+        offset: 0,
+        layer: 0,
+        effects: [],
+        opacity: 1,
+        volume: 1,
+        transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+        keyframes: {},
+        speed: 1,
+      });
+    }
+    // `addClipToTrack` assigns the ids itself, so record what it created.
+    const addedIds =
+      useProjectStore
+        .getState()
+        .timeline.tracks.find((track) => track.id === "v3")
+        ?.clips.map((entry) => entry.id) ?? [];
+    expect(addedIds).toHaveLength(2);
 
-    // A track with a clip survives: deleting it would destroy the edit.
-    useProjectStore.setState((state) => ({
-      timeline: {
-        ...state.timeline,
-        tracks: state.timeline.tracks.map((track) =>
-          track.id === "v2" ? { ...track, clips: [clip("kept", 0, 2)] } : track,
-        ),
-      },
-    }));
-    useProjectStore.getState().removeTrack("v2");
-    expect(useProjectStore.getState().timeline.tracks.some((t) => t.id === "v2")).toBe(true);
+    useProjectStore.getState().removeTrack("v3");
+    const after = useProjectStore.getState().timeline.tracks;
+    expect(after.some((track) => track.id === "v3")).toBe(false);
+    expect(after.flatMap((track) => track.clips)).toHaveLength(0);
+
+    // The clips are not lost: the history snapshot carries the whole timeline.
+    useProjectStore.getState().undo();
+    const restored = useProjectStore.getState().timeline.tracks.find((t) => t.id === "v3");
+    expect(restored?.clips.map((c) => c.id)).toEqual(addedIds);
+  });
+
+  it("protects the last remaining track", () => {
+    // A timeline with no tracks has nowhere to drop anything.
+    const ids = useProjectStore.getState().timeline.tracks.map((track) => track.id);
+    for (const id of ids.slice(1)) {
+      useProjectStore.getState().removeTrack(id);
+    }
+    const remaining = useProjectStore.getState().timeline.tracks;
+    expect(remaining).toHaveLength(1);
+    useProjectStore.getState().removeTrack(remaining[0].id);
+    expect(useProjectStore.getState().timeline.tracks).toHaveLength(1);
   });
 
   it("drops transitions that pointed at a removed track", () => {

@@ -324,7 +324,7 @@ already in use is rejected with a message naming the action that owns it.
 - **Selection**: Click a clip to select it. Use **Ctrl/Cmd+click** for multi-selection or **Shift+click** for range selection.
 - **Group/Ungroup**: Use the timeline toolbar buttons to group selected clips so they move together.
 - **Navigation**: Click **or drag** anywhere on the **Time Ruler** or empty track background to jump/scrub the playhead. The ruler labels time at whatever spacing fits your zoom level, with subdivisions between the labels and a marker at the end of the sequence.
-- **Track controls**: Lock a track, mute/solo audio tracks, or hide video tracks from the preview. **+ Video** and **+ Audio** under the track headers add tracks; the bin icon on a header deletes an empty one (a track still holding clips refuses, so you cannot lose an edit by accident).
+- **Track controls**: Lock a track, mute/solo audio tracks, or hide video tracks from the preview. **+ Video** and **+ Audio** under the track headers add tracks; the bin icon on a header deletes the track **and the clips on it** — undo (Ctrl+Z) puts both back, so a mis-click is recoverable. The last remaining track is protected.
 - **Resizing panels**: drag the divider between the source panel and the preview, or the one above the timeline, to give either more room.
 - **Split**: Select a clip and click the split button in the toolbar to split it at the playhead.
 

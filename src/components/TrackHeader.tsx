@@ -24,6 +24,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
   const visible = track?.visible ?? true;
   const muted = track?.muted ?? false;
   const solo = track?.solo ?? false;
+  const clipCount = track?.clips.length ?? 0;
+  const isOnlyTrack = useProjectStore((state) => state.timeline.tracks.length) <= 1;
 
   return (
     <div
@@ -119,16 +121,16 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
             type="button"
             data-testid={`track-remove-${id}`}
             onClick={() => removeTrack(id)}
-            disabled={(track?.clips.length ?? 0) > 0}
+            disabled={isOnlyTrack}
             className={`ml-auto p-0.5 rounded ${
-              (track?.clips.length ?? 0) > 0
-                ? "text-[#3a3a3a] cursor-not-allowed"
-                : "text-[#666] hover:text-red-400"
+              isOnlyTrack ? "text-[#3a3a3a] cursor-not-allowed" : "text-[#666] hover:text-red-400"
             }`}
             title={
-              (track?.clips.length ?? 0) > 0
-                ? "Remove the clips before deleting this track"
-                : "Delete this empty track"
+              isOnlyTrack
+                ? "A project needs at least one track"
+                : clipCount > 0
+                  ? `Delete this track and its ${clipCount} clip${clipCount === 1 ? "" : "s"} — undo with Ctrl+Z`
+                  : "Delete this empty track"
             }
           >
             <svg
