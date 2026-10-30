@@ -90,6 +90,14 @@ export interface ElevenLabsVoice {
   labels?: Record<string, unknown>;
 }
 
+/** A voice's own settings, as stored on elevenlabs.io. */
+export interface ElevenLabsVoiceSettings {
+  stability: number;
+  similarityBoost: number;
+  style: number;
+  useSpeakerBoost: boolean;
+}
+
 export interface VoiceoverResult {
   path: string;
   voiceId: string;
@@ -511,6 +519,8 @@ export const api = {
     similarityBoost?: number;
     style?: number;
     speakerBoost?: boolean;
+    /** Defaults to true: use the settings saved on elevenlabs.io. */
+    useVoiceSettings?: boolean;
   }): Promise<VoiceoverResult> {
     return invoke("generate_voiceover", {
       request: {
@@ -521,6 +531,7 @@ export const api = {
         similarityBoost: options.similarityBoost ?? null,
         style: options.style ?? null,
         speakerBoost: options.speakerBoost ?? null,
+        useVoiceSettings: options.useVoiceSettings ?? true,
       },
     });
   },
@@ -642,6 +653,16 @@ export const api = {
   /** Cameras and microphones available for recording. */
   async listRecordingDevices(): Promise<RecordingDeviceList> {
     return invoke("list_recording_devices");
+  },
+
+  /** The settings saved for one voice on elevenlabs.io. */
+  async getElevenLabsVoiceSettings(voiceId: string): Promise<ElevenLabsVoiceSettings> {
+    return invoke("get_elevenlabs_voice_settings", { voiceId });
+  },
+
+  /** Models the Ollama server actually has installed. */
+  async listOllamaModels(baseUrl?: string): Promise<string[]> {
+    return invoke("list_ollama_models", { baseUrl: baseUrl ?? null });
   },
 
   /** Monitors available for screen capture (empty when the platform cannot report them). */

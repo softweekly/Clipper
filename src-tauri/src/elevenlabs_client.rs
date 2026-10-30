@@ -356,6 +356,54 @@ fn response_error(status: reqwest::StatusCode, body: &str) -> String {
     }
 }
 
+/// Parse a `/voices/{id}/settings` payload.
+///
+/// The API also sends `speed` and friends; unknown keys are ignored and missing
+/// ones fall back to the same defaults the rest of the app uses.
+pub fn parse_voice_settings(body: &str) -> Result<VoiceSettings, String> {
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| format!("could not parse the voice settings: {}", e))?;
+    let number = |key: &str, fallback: f64| {
+        value
+            .get(key)
+            .and_then(|entry| entry.as_f64())
+            .unwrap_or(fallback)
+    };
+    Ok(VoiceSettings {
+        stability: number("stability", 0.5),
+        similarity_boost: number("similarity_boost", 0.75),
+        style: number("style", 0.0),
+        use_speaker_boost: value
+            .get("use_speaker_boost")
+            .and_then(|entry| entry.as_bool())
+            .unwrap_or(true),
+    }
+    .clamped())
+}
+
+/// Request body for text-to-speech.
+///
+/// `None` omits `voice_settings` entirely, which tells ElevenLabs to use the
+/// settings saved for that voice on elevenlabs.io — the ones the user tuned on the
+/// website. That is different from sending our own defaults, which would override
+/// them.
+pub fn tts_body(text: &str, model_id: &str, settings: Option<&VoiceSettings>) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "text": text,
+        "model_id": model_id,
+    });
+    if let Some(settings) = settings {
+        let settings = settings.clamped();
+        body["voice_settings"] = serde_json::json!({
+            "stability": settings.stability,
+            "similarity_boost": settings.similarity_boost,
+            "style": settings.style,
+            "use_speaker_boost": settings.use_speaker_boost,
+        });
+    }
+    body
+}
+
 impl ElevenLabsClient {
     pub fn from_keyring() -> Result<Self, String> {
         let api_key = get_api_key().map_err(|e| e.to_string())?;
@@ -394,23 +442,36 @@ impl ElevenLabsClient {
         parse_voices(&body)
     }
 
+    /// The voice's own settings from elevenlabs.io (`GET /voices/{id}/settings`).
+    pub async fn voice_settings(&self, voice_id: &str) -> Result<VoiceSettings, String> {
+        let response = self
+            .client
+            .get(format!("{}/voices/{}/settings", ELEVENLABS_API_BASE, voice_id))
+            .header("xi-api-key", &self.api_key)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("could not read ElevenLabs response: {}", e))?;
+        if !status.is_success() {
+            return Err(response_error(status, &body));
+        }
+
+        parse_voice_settings(&body)
+    }
+
     pub async fn synthesize(
         &self,
         text: &str,
         voice_id: &str,
         model_id: &str,
-        settings: &VoiceSettings,
+        settings: Option<&VoiceSettings>,
     ) -> Result<Vec<u8>, String> {
-        let body = serde_json::json!({
-            "text": text,
-            "model_id": model_id,
-            "voice_settings": {
-                "stability": settings.stability,
-                "similarity_boost": settings.similarity_boost,
-                "style": settings.style,
-                "use_speaker_boost": settings.use_speaker_boost,
-            }
-        });
+        let body = tts_body(text, model_id, settings);
 
         let response = self
             .client
@@ -546,10 +607,11 @@ pub async fn generate_voiceover(
     let voice = resolve_voice(&voices, voice_query.unwrap_or(""))?;
 
     let model = model_id.unwrap_or(DEFAULT_MODEL).to_string();
-    let settings = settings.unwrap_or_default().clamped();
+    // None is meaningful: it asks ElevenLabs for the voice's saved settings.
+    let settings = settings.map(|value| value.clamped());
 
     let bytes = client
-        .synthesize(text, &voice.voice_id, &model, &settings)
+        .synthesize(text, &voice.voice_id, &model, settings.as_ref())
         .await?;
 
     let path = voiceover_dir()?.join(format!("voiceover-{}.mp3", uuid()));
@@ -730,6 +792,49 @@ mod tests {
     fn rejects_empty_query_and_empty_library() {
         assert!(resolve_voice(&sample(), "   ").is_err());
         assert!(resolve_voice(&[], "kevin").is_err());
+    }
+
+    #[test]
+    fn voice_settings_can_be_left_to_the_account() {
+        // Omitting `voice_settings` is how the voice's saved settings win...
+        let custom = VoiceSettings {
+            stability: 0.2,
+            similarity_boost: 0.9,
+            style: 0.4,
+            use_speaker_boost: false,
+        };
+        let with = tts_body("hello", "eleven_multilingual_v2", Some(&custom));
+        assert_eq!(with["voice_settings"]["stability"], 0.2);
+        assert_eq!(with["voice_settings"]["similarity_boost"], 0.9);
+        assert_eq!(with["voice_settings"]["use_speaker_boost"], false);
+
+        // ...and leaving the key out is a different request entirely.
+        let without = tts_body("hello", "eleven_multilingual_v2", None);
+        assert!(without.get("voice_settings").is_none(), "{:?}", without);
+        assert_eq!(without["text"], "hello");
+        assert_eq!(without["model_id"], "eleven_multilingual_v2");
+    }
+
+    #[test]
+    fn parses_the_settings_saved_for_a_voice() {
+        let body = r#"{
+            "stability": 0.35,
+            "similarity_boost": 0.8,
+            "style": 0.15,
+            "use_speaker_boost": false,
+            "speed": 1.1
+        }"#;
+        let parsed = parse_voice_settings(body).expect("parsed");
+        assert!((parsed.stability - 0.35).abs() < 1e-9);
+        assert!((parsed.similarity_boost - 0.8).abs() < 1e-9);
+        assert!((parsed.style - 0.15).abs() < 1e-9);
+        assert!(!parsed.use_speaker_boost);
+
+        // Missing fields fall back to the app defaults instead of failing.
+        let defaults = parse_voice_settings("{}").expect("defaults");
+        assert!((defaults.stability - 0.5).abs() < 1e-9);
+
+        assert!(parse_voice_settings("not json").is_err());
     }
 
     #[test]

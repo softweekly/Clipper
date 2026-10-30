@@ -257,6 +257,19 @@ test.describe("Clipper E2E UI", () => {
     await expect(page.getByRole("heading", { name: "Settings" })).not.toBeVisible();
   });
 
+  test("the Ollama model picker lists the models the server actually has", async ({ page }) => {
+    const modal = page.locator('[data-testid="settings-modal"]');
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+
+    // Ollama is the default provider; open its model picker.
+    await modal.getByRole("button", { name: /llama3\.2/i }).click();
+    const search = modal.locator('input[placeholder="Search models..."]').first();
+
+    // A locally pulled model that no built-in list would contain.
+    await search.fill("deepseek");
+    await expect(modal.getByText("deepseek-v4.1-flash:1017-cloud")).toBeVisible();
+  });
+
   test("fal model ids are free text, accept a pasted URL, and survive a save", async ({ page }) => {
     const modal = page.locator('[data-testid="settings-modal"]');
     await page.getByRole("button", { name: "Settings", exact: true }).click();

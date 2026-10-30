@@ -116,6 +116,16 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         ],
         platform: "windows",
       } as T);
+    case "list_ollama_models":
+      // A locally pulled model the built-in suggestions would never know about.
+      return Promise.resolve(["llama3.2:latest", "deepseek-v4.1-flash:1017-cloud"] as T);
+    case "get_elevenlabs_voice_settings":
+      return Promise.resolve({
+        stability: 0.35,
+        similarityBoost: 0.8,
+        style: 0.15,
+        useSpeakerBoost: false,
+      } as T);
     case "list_displays":
       return Promise.resolve([
         { name: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true },

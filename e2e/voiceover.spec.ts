@@ -37,6 +37,24 @@ test.describe("Voiceovers and chat controls", () => {
     await expect(page.locator('[data-testid="settings-modal"]')).toBeVisible();
   });
 
+  test("voice settings can come from the ElevenLabs account", async ({ page }) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.locator('[data-testid="elevenlabs-toggle"]').click();
+
+    // The choice is explicit, and on by default (the website holds the truth).
+    const toggle = page.locator('[data-testid="elevenlabs-use-account-settings-toggle"]');
+    await expect(page.locator('[data-testid="elevenlabs-use-account-settings"]')).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Save Settings" }).click();
+    await expect(page.locator('[data-testid="settings-modal"]')).not.toBeVisible();
+
+    // The panel says which settings a generation will use.
+    await page.locator("header").getByRole("button", { name: "Voiceover", exact: true }).click();
+    await expect(page.locator('[data-testid="voiceover-settings-source"]')).toContainText(
+      "elevenlabs.io",
+    );
+  });
+
   test("generates a voiceover with a voice addressed by name", async ({ page }) => {
     // Enable ElevenLabs in Settings and save.
     await page.getByRole("button", { name: "Settings", exact: true }).click();

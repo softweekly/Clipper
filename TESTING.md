@@ -328,6 +328,9 @@ covered in the browser suite.
 | Recording finalize | `cargo test --lib media_engine` | Temp Matroska path derivation; loopback devices flagged and plain microphones not; monitor rectangles parsed (including negative origins and malformed lines) |
 | Loopback + monitors | `npx jest tests/recordingSources.test.ts` | A monitor maps to its capture rect, a missing monitor falls back to the desktop, system audio picks a loopback (never a mic) and explains what to enable |
 | Recorder UI | Playwright E2E | The screen picker offers both monitors plus "All screens"; system audio lists only loopback devices, auto-selects one and restores the full list for microphone mode |
+| Voice settings ownership | `cargo test --lib elevenlabs` | Omitting `voice_settings` produces a request without the key (account settings win) while explicit settings are still sent and clamped; `parse_voice_settings` tolerates extra fields and missing ones |
+| Ollama model list | `cargo test --lib ollama` + Playwright E2E | `/api/tags` payloads parse into sorted unique names, and the picker shows a mocked locally-pulled model that is absent from the built-in list |
+| Account voice settings | Playwright E2E | The Settings toggle defaults to on, and the voiceover panel states that elevenlabs.io settings are in use |
 | Voice list parsing | `cargo test --lib elevenlabs` | Entries missing/blank/null `voice_id` are skipped (the reported bug), nameless voices fall back to the id, unknown fields are ignored, truncated JSON and all-unusable lists report why |
 | fal model ids | `npx jest tests/falModels.test.ts` | Pasted URLs, quotes, query strings and `/api` are reduced to the bare id; empty input stays empty; obvious non-ids are rejected |
 | fal suggestions | `npx jest tests/falModels.test.ts` | Every suggested id passes the field's own check, survives normalisation unchanged, is unique per list, and the corrected Recraft path is pinned |

@@ -383,6 +383,7 @@ const generateVoiceover: ToolHandler = async (args) => {
     modelId: str(args, "model_id"),
     stability: num(args, "stability"),
     similarityBoost: num(args, "similarity_boost"),
+    useVoiceSettings: (bool(args, "use_voice_settings") ?? true),
     style: num(args, "style"),
   });
 

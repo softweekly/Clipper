@@ -13,6 +13,7 @@ use app::elevenlabs_client::{
     self as elevenlabs, GeneratedVoiceover, Voice, VoiceSettings,
 };
 use app::mcp_bridge::McpBridge;
+use app::ollama_client;
 use app::mcp_commands;
 use app::media_engine::{
     AppDirs, AudioMixClip, CaptionSegment, MediaEngine, PoolEntry, RenderSegment,
@@ -334,24 +335,49 @@ struct GenerateVoiceoverRequest {
     similarity_boost: Option<f64>,
     style: Option<f64>,
     speaker_boost: Option<bool>,
+    /// Leave the voice's settings to elevenlabs.io (the defaults are `true`).
+    #[serde(default)]
+    use_voice_settings: Option<bool>,
 }
 
 #[command]
 async fn generate_voiceover(request: GenerateVoiceoverRequest) -> Result<GeneratedVoiceover, String> {
-    let settings = VoiceSettings {
-        stability: request.stability.unwrap_or(0.5),
-        similarity_boost: request.similarity_boost.unwrap_or(0.75),
-        style: request.style.unwrap_or(0.0),
-        use_speaker_boost: request.speaker_boost.unwrap_or(true),
+    // `None` asks ElevenLabs for the settings saved on the voice itself, which is
+    // what the website shows; only send our own values when the user turns that off.
+    let settings = if request.use_voice_settings.unwrap_or(true) {
+        None
+    } else {
+        Some(VoiceSettings {
+            stability: request.stability.unwrap_or(0.5),
+            similarity_boost: request.similarity_boost.unwrap_or(0.75),
+            style: request.style.unwrap_or(0.0),
+            use_speaker_boost: request.speaker_boost.unwrap_or(true),
+        })
     };
 
     elevenlabs::generate_voiceover(
         &request.text,
         request.voice.as_deref(),
         request.model_id.as_deref(),
-        Some(settings),
+        settings,
     )
     .await
+}
+
+/// The settings saved for one voice on elevenlabs.io.
+#[command]
+async fn get_elevenlabs_voice_settings(voice_id: String) -> Result<VoiceSettings, String> {
+    let client = elevenlabs::ElevenLabsClient::from_keyring()?;
+    client.voice_settings(&voice_id).await
+}
+
+/// Models the Ollama server actually has installed (not a curated list).
+#[command]
+async fn list_ollama_models(base_url: Option<String>) -> Result<Vec<String>, String> {
+    let base = base_url
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "http://localhost:11434".to_string());
+    ollama_client::installed_models(&base).await
 }
 
 #[derive(serde::Serialize)]
@@ -1164,6 +1190,8 @@ fn main() {
             delete_elevenlabs_api_key_command,
             list_elevenlabs_voices,
             generate_voiceover,
+            get_elevenlabs_voice_settings,
+            list_ollama_models,
             transcribe_voice_note,
             hyperframes_status,
             list_motion_graphics,

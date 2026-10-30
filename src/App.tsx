@@ -105,6 +105,7 @@ export const App: React.FC = () => {
           elevenLabsStability: parsed.elevenLabsStability ?? 0.5,
           elevenLabsSimilarity: parsed.elevenLabsSimilarity ?? 0.75,
           elevenLabsStyle: parsed.elevenLabsStyle ?? 0,
+          elevenLabsUseAccountSettings: parsed.elevenLabsUseAccountSettings ?? true,
         };
       }
     } catch {
@@ -128,6 +129,7 @@ export const App: React.FC = () => {
       elevenLabsStability: 0.5,
       elevenLabsSimilarity: 0.75,
       elevenLabsStyle: 0,
+      elevenLabsUseAccountSettings: true,
     };
   });
 
@@ -716,6 +718,7 @@ export const App: React.FC = () => {
               stability={aiSettings.elevenLabsStability ?? 0.5}
               similarity={aiSettings.elevenLabsSimilarity ?? 0.75}
               style={aiSettings.elevenLabsStyle ?? 0}
+              useAccountSettings={aiSettings.elevenLabsUseAccountSettings ?? true}
               onOpenSettings={() => setIsSettingsOpen(true)}
             />
           )}

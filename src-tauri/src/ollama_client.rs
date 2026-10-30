@@ -22,6 +22,65 @@ pub struct OllamaClient {
     pub base_url: String,
 }
 
+/// Names of the models the server actually has, from `GET /api/tags`.
+///
+/// A curated list in the UI goes stale immediately (a locally pulled model is
+/// never in it), so the picker asks the server instead.
+pub async fn installed_models(base_url: &str) -> Result<Vec<String>, String> {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("an Ollama URL is required".to_string());
+    }
+    let url = format!("{}/api/tags", base);
+    let response = reqwest::Client::new()
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("could not reach Ollama at {}: {}", base, e))?;
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("could not read the Ollama response: {}", e))?;
+    let names = parse_model_names(&body);
+    if names.is_empty() {
+        return Err(format!(
+            "Ollama at {} reported no installed models",
+            base
+        ));
+    }
+    Ok(names)
+}
+
+/// Pull model names out of an `/api/tags` payload, newest-first from the server.
+///
+/// Kept pure so the parsing is testable without a running server.
+pub fn parse_model_names(body: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = value
+        .get("models")
+        .and_then(|models| models.as_array())
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|model| {
+                    model
+                        .get("name")
+                        .or_else(|| model.get("model"))
+                        .and_then(|name| name.as_str())
+                        .map(|name| name.trim().to_string())
+                })
+                .filter(|name| !name.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.dedup();
+    names
+}
+
 impl OllamaClient {
     pub fn new(base_url: String) -> Self {
         Self {
@@ -152,4 +211,29 @@ Current project state also includes:
 
         Ok(res.response)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_ollama_models_come_from_the_server_payload() {
+        let body = r#"{"models":[
+            {"name":"llama3.2:latest","model":"llama3.2:latest"},
+            {"name":"deepseek-v4.1-flash:1017-cloud"},
+            {"model":"no-name-field"}
+        ]}"#;
+        assert_eq!(
+            parse_model_names(body),
+            vec![
+                "deepseek-v4.1-flash:1017-cloud".to_string(),
+                "llama3.2:latest".to_string(),
+                "no-name-field".to_string()
+            ]
+        );
+        assert!(parse_model_names("{}").is_empty());
+        assert!(parse_model_names("nonsense").is_empty());
+    }
+
 }

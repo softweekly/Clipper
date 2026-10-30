@@ -1372,7 +1372,7 @@
     },
     {
       "name": "generate_voiceover",
-      "description": "Generate a voiceover from text with an ElevenLabs voice. Address the voice by its common name (for example \"Kevin\" or \"Rachel\") or its voice id; the audio is imported into the media bin and placed on an audio track.",
+      "description": "Generate a voiceover from text with an ElevenLabs voice. Address the voice by its common name (for example \"Kevin\" or \"Rachel\") or its voice id; the audio is imported into the media bin and placed on an audio track. By default the voice's own settings from elevenlabs.io are used; pass use_voice_settings=false to override them with stability/similarity/style.",
       "readOnly": false,
       "inputSchema": {
         "type": "object",
@@ -1409,6 +1409,11 @@
           "add_to_timeline": {
             "type": "boolean",
             "default": true
+          },
+          "use_voice_settings": {
+            "type": "boolean",
+            "default": true,
+            "description": "Keep the settings saved for this voice on elevenlabs.io (default). Set false to send the stability/similarity/style arguments instead."
           }
         },
         "required": [

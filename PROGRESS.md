@@ -132,6 +132,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Pick which screen**: `list_displays` enumerates monitors via PowerShell, and `gdigrab` captures the chosen monitor's rectangle — no more fixed 1280×720 region
 - [x] **System audio actually works**: DirectShow cannot list speakers, so `loopbackAudio` (Stereo Mix, VB-Cable, virtual-audio-capturer…) is detected separately, offered first for *System audio*, selected automatically, and, when absent, the panel explains how to enable one instead of silently recording a microphone
 
+### Model & Voice Settings
+
+- [x] **Ollama models come from the server**: `list_ollama_models` reads `GET /api/tags`, so anything you pulled locally (a "V4") appears in the picker instead of only the curated names shipped in the build; the built-in list stays as a fallback when the server is unreachable
+- [x] **ElevenLabs voice settings from your account**: `voice_settings` is now **omitted** from the TTS request when you leave the choice to elevenlabs.io, so the stability/similarity/style saved on the website win. A Settings toggle ("Use the voice settings from my ElevenLabs account", on by default) switches between that and the app's sliders, and `generate_voiceover` gained `use_voice_settings` for the Director
+- [x] `get_elevenlabs_voice_settings` reads one voice's saved settings (`GET /voices/{id}/settings`), with a tolerant parser for the extra fields the API sends
+- [x] The voiceover panel says which settings a generation will use
+
 ### Voice List Loading
 
 - [x] **Tolerant `/voices` parsing**: one malformed entry used to fail the whole list ("missing field `voice_id` at line 1 column 4520"), so the picker could not load at all — entries without a usable id are now skipped, a nameless voice falls back to its id, and unknown fields are ignored
@@ -399,7 +406,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 97 tests passing |
+| `cargo test --all-targets` | ✅ 100 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

@@ -36,6 +36,8 @@ export interface AiSettings {
   elevenLabsStability: number;
   elevenLabsSimilarity: number;
   elevenLabsStyle: number;
+  /** Use the per-voice settings saved on elevenlabs.io instead of the sliders. */
+  elevenLabsUseAccountSettings: boolean;
 }
 
 interface SettingsModalProps {
@@ -382,6 +384,35 @@ const ProviderSection: React.FC<ProviderSectionProps> = ({
 }) => {
   const provider = AI_PROVIDERS.find((p) => p.id === providerId) ?? AI_PROVIDERS[0];
   const [providerOpen, setProviderOpen] = useState(false);
+  // Ollama's own list, so a locally pulled model (a "V4", say) is selectable
+  // instead of only what this build was released with.
+  const [liveOllamaModels, setLiveOllamaModels] = useState<{ id: string; name: string }[] | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (providerId !== "ollama") {
+      setLiveOllamaModels(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listOllamaModels(baseUrl || "http://localhost:11434")
+      .then((names) => {
+        if (cancelled) return;
+        setLiveOllamaModels(names.map((name) => ({ id: name, name })));
+      })
+      .catch(() => {
+        // Server unreachable: keep the built-in suggestions as a fallback.
+        if (!cancelled) setLiveOllamaModels(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [providerId, baseUrl]);
+
+  const modelOptions =
+    liveOllamaModels && liveOllamaModels.length > 0 ? liveOllamaModels : provider.models;
   const providerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -489,11 +520,11 @@ const ProviderSection: React.FC<ProviderSectionProps> = ({
         )}
 
         {/* Model picker */}
-        {provider.models.length > 0 ? (
+        {modelOptions.length > 0 ? (
           <SearchableSelect
             label="Model"
             value={model}
-            options={provider.models}
+            options={modelOptions}
             onChange={setModel}
             placeholder="Search models..."
           />
@@ -839,6 +870,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   const [elStability, setElStability] = useState(settings.elevenLabsStability ?? 0.5);
   const [elSimilarity, setElSimilarity] = useState(settings.elevenLabsSimilarity ?? 0.75);
   const [elStyle, setElStyle] = useState(settings.elevenLabsStyle ?? 0);
+  const [elUseAccountSettings, setElUseAccountSettings] = useState(
+    settings.elevenLabsUseAccountSettings ?? true,
+  );
   const [elKey, setElKey] = useState("");
   const [elKeyStored, setElKeyStored] = useState(false);
   const [elVoices, setElVoices] = useState<ElevenLabsVoice[]>([]);
@@ -868,6 +902,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setElStability(settings.elevenLabsStability ?? 0.5);
     setElSimilarity(settings.elevenLabsSimilarity ?? 0.75);
     setElStyle(settings.elevenLabsStyle ?? 0);
+    setElUseAccountSettings(settings.elevenLabsUseAccountSettings ?? true);
     setElKey("");
     setElVoices([]);
     setElError(null);
@@ -926,6 +961,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       elevenLabsStability: elStability,
       elevenLabsSimilarity: elSimilarity,
       elevenLabsStyle: elStyle,
+      elevenLabsUseAccountSettings: elUseAccountSettings,
     };
     try {
       localStorage.setItem("clipper-ai-settings", JSON.stringify(next));
@@ -1038,6 +1074,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             onLoadVoices={handleLoadVoices}
             error={elError}
           />
+
+          {elEnabled && (
+            <label
+              data-testid="elevenlabs-use-account-settings"
+              className="flex items-center justify-between border-t border-gray-800 pt-3 cursor-pointer"
+            >
+              <span className="flex flex-col gap-0.5 pr-3">
+                <span className="text-xs text-gray-300">
+                  Use the voice settings from my ElevenLabs account
+                </span>
+                <span className="text-[10px] text-gray-500 leading-snug">
+                  Reads the stability, similarity and style saved for this voice on
+                  elevenlabs.io. Turn this off to use the sliders above instead.
+                </span>
+              </span>
+              <Toggle
+                testId="elevenlabs-use-account-settings-toggle"
+                checked={elUseAccountSettings}
+                onChange={() => setElUseAccountSettings(!elUseAccountSettings)}
+              />
+            </label>
+          )}
 
           <div className="border-t border-gray-800 pt-4 space-y-2">
             <div>

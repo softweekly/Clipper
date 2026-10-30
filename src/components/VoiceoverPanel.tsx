@@ -13,6 +13,8 @@ interface VoiceoverPanelProps {
   stability: number;
   similarity: number;
   style: number;
+  /** True: let elevenlabs.io decide; false: send the sliders above. */
+  useAccountSettings: boolean;
   onOpenSettings: () => void;
 }
 
@@ -36,6 +38,7 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
   stability,
   similarity,
   style,
+  useAccountSettings,
   onOpenSettings,
 }) => {
   const { timeline, playheadPosition, addAsset, addClipToTrack } = useProjectStore();
@@ -83,6 +86,12 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
     };
   }, [enabled, loadVoices]);
 
+  // Surface which settings a generation will use, since the sliders in Settings
+  // are ignored while the account's own settings are in charge.
+  const settingsNote = useAccountSettings
+    ? "Using the stability, similarity and style saved for this voice on elevenlabs.io."
+    : "Using the stability, similarity and style from Settings.";
+
   const handleGenerate = async () => {
     const script = text.trim();
     if (!script) {
@@ -101,6 +110,9 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
         stability,
         similarityBoost: similarity,
         style,
+        // When the account's settings are in charge the sliders are not sent at
+        // all, so what the website stores is what you hear.
+        useVoiceSettings: useAccountSettings,
       });
 
       const asset = await importMediaPath(result.path);
@@ -217,6 +229,12 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
           </div>
           <p className="text-[9px] text-[#666] mt-1">
             Use the common name (“Kevin” matches “Kevin - Warm, Friendly”).
+          </p>
+          <p
+            data-testid="voiceover-settings-source"
+            className="text-[9px] text-[#555] mt-0.5 leading-snug"
+          >
+            {settingsNote}
           </p>
         </div>
 

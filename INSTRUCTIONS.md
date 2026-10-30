@@ -490,7 +490,12 @@ To generate video clips or images directly inside the AI Director:
    - **Text-to-Photo Model** — used for text-to-image.
    - **Image-to-Video Model** — used when animating an existing image.
 
-   **Model ids are free text.** fal retires and renames endpoints constantly, so
+   **The model list comes from your Ollama server.** Open the model picker and you
+see whatever `ollama list` would show — a model you pulled yourself (a "V4") is
+there even though this build never heard of it. If the server is unreachable the
+built-in suggestions stay as a fallback.
+
+**Model ids are free text.** (fal.ai) fal retires and renames endpoints constantly, so
    the built-in list is only a set of shortcuts. Open the model you want on
    [fal.ai/models](https://fal.ai/models), copy its endpoint id (for example
    `fal-ai/flux/dev`, or something like `fal-ai/kling-video/v2.5-turbo/pro/text-to-video`),
