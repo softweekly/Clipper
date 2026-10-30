@@ -134,6 +134,11 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Model & Voice Settings
 
+- [x] **ElevenLabs v4 / v4 Turbo selectable**: ids confirmed against the account's `GET /v1/models` (`eleven_v4`, `eleven_v4_turbo`), listed alongside v3
+- [x] **v4 has no Style slider**: `tts_body` omits `style` for any `eleven_v4*` model and keeps sending it for v3 and older (`supports_style_setting`), so the request matches what the model actually accepts
+- [x] **The Director can direct a performance**: its tool description and system prompt now explain inline audio tags (`[whispers]`, `[laughs]`), writing one scene so context stitches, punctuation-driven pauses, v4 style-via-tags, and native multilingual output on cloned voices. The Voiceover panel states the same where the script is typed
+- [x] Script text is passed through verbatim, so tags reach the model untouched (tested)
+
 - [x] **Ollama models come from the server**: `list_ollama_models` reads `GET /api/tags`, so anything you pulled locally (a "V4") appears in the picker instead of only the curated names shipped in the build; the built-in list stays as a fallback when the server is unreachable
 - [x] **ElevenLabs voice settings from your account**: `voice_settings` is now **omitted** from the TTS request when you leave the choice to elevenlabs.io, so the stability/similarity/style saved on the website win. A Settings toggle ("Use the voice settings from my ElevenLabs account", on by default) switches between that and the app's sliders, and `generate_voiceover` gained `use_voice_settings` for the Director
 - [x] `get_elevenlabs_voice_settings` reads one voice's saved settings (`GET /voices/{id}/settings`), with a tolerant parser for the extra fields the API sends
@@ -406,7 +411,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
-| `cargo test --all-targets` | ✅ 100 tests passing |
+| `cargo test --all-targets` | ✅ 102 tests passing |
 | `cargo build --bin mcp_server` | ✅ Passing |
 
 ---

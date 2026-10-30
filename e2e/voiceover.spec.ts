@@ -37,6 +37,25 @@ test.describe("Voiceovers and chat controls", () => {
     await expect(page.locator('[data-testid="settings-modal"]')).toBeVisible();
   });
 
+  test("v4 is selectable and the panel explains inline direction tags", async ({ page }) => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const modal = page.locator('[data-testid="settings-modal"]');
+    await page.locator('[data-testid="elevenlabs-toggle"]').click();
+
+    // The account's v4 models are offered, marked for what they change.
+    const modelSelect = modal.locator('select:has(option[value="eleven_v4"])');
+    await expect(modelSelect.locator('option[value="eleven_v4_turbo"]')).toHaveCount(1);
+    await modelSelect.selectOption("eleven_v4");
+    await page.getByRole("button", { name: "Save Settings" }).click();
+    await expect(modal).not.toBeVisible();
+
+    // Script direction is how style is expressed on v4, so say so where the script is typed.
+    await page.locator("header").getByRole("button", { name: "Voiceover", exact: true }).click();
+    const hint = page.locator('[data-testid="voiceover-direction-hint"]');
+    await expect(hint).toContainText("[whispers]");
+    await expect(hint).toContainText("no Style slider");
+  });
+
   test("voice settings can come from the ElevenLabs account", async ({ page }) => {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.locator('[data-testid="elevenlabs-toggle"]').click();

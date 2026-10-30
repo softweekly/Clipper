@@ -118,8 +118,35 @@ drop it straight onto the timeline. You refer to voices **by name — “Kevin�
 3. Paste the key (it is stored in your operating system's credential manager).
 4. Set the **default voice** by typing a name such as `Kevin`, or press **Load voices**
    to fetch the names on your account into the suggestion list.
-5. Pick a model — **Multilingual v2** for quality, **Turbo/Flash v2.5** for speed —
-   and adjust stability, similarity, and style if you want.
+5. Pick a model — **v4** for the most expressive read, **v4 Turbo** when latency
+   matters, **v3** if you want the Style slider, **Multilingual v2** for plain
+   quality — and adjust stability and similarity if you want.
+   The models listed come from your account: v4 and v4 Turbo appear as soon as
+   ElevenLabs enables them for you.
+
+### Scripting for expressive models (v3 / v4)
+
+v4 is a different kind of model: it reads **the whole passage**, not isolated
+sentences, and it takes direction from the script itself. Three habits make the
+difference:
+
+1. **Direct the performance inline.** Put instructions in square brackets where they
+   happen — `[whispers]`, `[laughs]`, `[sighs]` — and stack or sequence them:
+   `[sighs] [quietly] I thought you knew.` Punctuation does the rest: the model
+   infers pauses, breaths and emotional shifts from commas, ellipses and full stops.
+2. **Write one scene, not lines.** Because context is stitched across the passage,
+   tone and pacing carry over, and you can regenerate a single line later without
+   it sounding pasted in. Multi-speaker exchanges also time themselves more
+   naturally when both sides are in the same request.
+3. **Style is the script on v4.** The Style slider was removed in v4 — it is not
+   sent and the performance comes from your tags and context. Stability and
+   similarity still apply. v3 keeps the slider; Multilingual v2 predates tags.
+
+Cloned voices speak 90+ languages natively: give a cloned voice text in another
+language and it uses that language's accent instead of carrying the original one.
+
+The AI Director knows all of this — asking it to "narrate this scene, and make the
+last line a whisper" produces tags in the script rather than a flat read.
 
 ### Generating a voiceover
 

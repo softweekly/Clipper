@@ -19,6 +19,9 @@ interface VoiceoverPanelProps {
 }
 
 const MODELS = [
+  { id: "eleven_v4", name: "v4" },
+  { id: "eleven_v4_turbo", name: "v4 Turbo" },
+  { id: "eleven_v3", name: "v3" },
   { id: "eleven_multilingual_v2", name: "Multilingual v2" },
   { id: "eleven_turbo_v2_5", name: "Turbo v2.5" },
   { id: "eleven_flash_v2_5", name: "Flash v2.5" },
@@ -85,6 +88,9 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
       cancelled = true;
     };
   }, [enabled, loadVoices]);
+
+  // v4 moved style control into the script itself.
+  const isV4 = defaultModel.trim().toLowerCase().startsWith("eleven_v4");
 
   // Surface which settings a generation will use, since the sliders in Settings
   // are ignored while the account's own settings are in charge.
@@ -275,6 +281,14 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
           placeholder="Type or paste the narration…"
           className="flex-1 min-h-[120px] resize-none bg-black border border-[#2a2a2a] rounded p-2 text-[11px] leading-relaxed text-white placeholder:text-[#555] focus:outline-none focus:border-[#3a7a9a]"
         />
+        <p
+          data-testid="voiceover-direction-hint"
+          className="text-[9px] text-[#666] leading-snug"
+        >
+          {isV4
+            ? "v4 has no Style slider: direct the read inline with tags — [whispers], [laughs], [sighs] — and let punctuation carry the pauses."
+            : "Direct the read inline with tags — [whispers], [laughs], [sighs]. Punctuation carries pauses and breaths."}
+        </p>
         <div className="flex items-center justify-between text-[10px] text-[#666]">
           <span>{text.trim().length} characters</span>
           <label className="flex items-center gap-1.5 cursor-pointer">

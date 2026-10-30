@@ -114,6 +114,7 @@ If the user refers to 'this clip', 'the selected clip', 'here', or anything impl
 When fal.ai generation is enabled in the project state and the user asks to create, generate, or synthesize a video clip, use generate_video_with_fal. The prompt argument should be concise; set enhance_prompt=true to have the model rewrite it into a high-quality fal.ai prompt internally.
 When the user asks to create, generate, or draw a still image, illustration, or thumbnail, use generate_image_with_fal.
 For image-to-video, use image_asset_id to reference an existing image asset in the project, or image_path for an absolute file path.
+Voiceovers: write the narration as one scene, not isolated sentences — the model reads the whole passage, so tone, pacing and emotional progression stay continuous, and a single line can be regenerated without breaking the flow. Direct the performance inside the text with square brackets: [whispers], [laughs], [sighs], or stacked tags for a sequence. Punctuation carries pauses and breaths. On v3/v4 those tags are the style control (v4 has no Style slider), and v3/v4 speak 90+ languages natively with a correct accent even on a cloned voice. Use one voice per passage.
 
 Use the project state to pick the correct asset_id when the user refers to an asset by name.
 If you do not need any tools, set tool_calls to an empty array and explain in 'response'.

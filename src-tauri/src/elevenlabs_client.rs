@@ -394,14 +394,24 @@ pub fn tts_body(text: &str, model_id: &str, settings: Option<&VoiceSettings>) ->
     });
     if let Some(settings) = settings {
         let settings = settings.clamped();
-        body["voice_settings"] = serde_json::json!({
+        let mut voice_settings = serde_json::json!({
             "stability": settings.stability,
             "similarity_boost": settings.similarity_boost,
-            "style": settings.style,
             "use_speaker_boost": settings.use_speaker_boost,
         });
+        // v4 removed the Style slider; style is expressed with inline tags in the
+        // script instead. Only send the field to models that still have it.
+        if supports_style_setting(model_id) {
+            voice_settings["style"] = serde_json::json!(settings.style);
+        }
+        body["voice_settings"] = voice_settings;
     }
     body
+}
+
+/// Does this model still take the Style slider? v3 and earlier do; v4 does not.
+pub fn supports_style_setting(model_id: &str) -> bool {
+    !model_id.trim().to_ascii_lowercase().starts_with("eleven_v4")
 }
 
 impl ElevenLabsClient {
@@ -683,6 +693,7 @@ mod tests {
         ]
     }
 
+
     #[test]
     fn voice_list_skips_entries_without_an_id_instead_of_failing() {
         // The payload that used to break the list: one entry has no voice_id.
@@ -792,6 +803,44 @@ mod tests {
     fn rejects_empty_query_and_empty_library() {
         assert!(resolve_voice(&sample(), "   ").is_err());
         assert!(resolve_voice(&[], "kevin").is_err());
+    }
+
+    #[test]
+    fn v4_leaves_style_to_inline_tags() {
+        let settings = VoiceSettings {
+            stability: 0.5,
+            similarity_boost: 0.75,
+            style: 0.6,
+            use_speaker_boost: true,
+        };
+
+        // v3 and older still accept the slider.
+        let v3 = tts_body("hello", "eleven_v3", Some(&settings));
+        assert_eq!(v3["voice_settings"]["style"], 0.6);
+        assert!(supports_style_setting("eleven_multilingual_v2"));
+
+        // v4 dropped it: sending the field would be ignored at best.
+        for model in ["eleven_v4", "eleven_v4_turbo", "ELEVEN_V4"] {
+            let body = tts_body("hello", model, Some(&settings));
+            assert!(
+                body["voice_settings"].get("style").is_none(),
+                "{} carried a style setting",
+                model
+            );
+            // The fields v4 still honours are sent.
+            assert_eq!(body["voice_settings"]["stability"], 0.5);
+            assert_eq!(body["voice_settings"]["similarity_boost"], 0.75);
+            assert!(!supports_style_setting(model));
+        }
+    }
+
+    #[test]
+    fn inline_direction_tags_are_passed_through_untouched() {
+        // Script direction is the v4 style mechanism, so the text must survive
+        // verbatim - brackets, stacked tags and all.
+        let script = "[whispers] I never said that. [laughs] Well... [sighs] maybe once.";
+        let body = tts_body(script, "eleven_v4", None);
+        assert_eq!(body["text"], script);
     }
 
     #[test]

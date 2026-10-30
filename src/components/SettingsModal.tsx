@@ -148,6 +148,9 @@ const AI_PROVIDERS: AiProviderOption[] = [
 ];
 
 const ELEVENLABS_MODELS = [
+  { id: "eleven_v4", name: "v4 (most expressive, tags in script)" },
+  { id: "eleven_v4_turbo", name: "v4 Turbo (expressive, low latency)" },
+  { id: "eleven_v3", name: "v3 (expressive, style slider)" },
   { id: "eleven_multilingual_v2", name: "Multilingual v2 (best quality)" },
   { id: "eleven_turbo_v2_5", name: "Turbo v2.5 (fast, low latency)" },
   { id: "eleven_flash_v2_5", name: "Flash v2.5 (fastest)" },
