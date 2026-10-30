@@ -100,6 +100,31 @@ test.describe("Voiceovers and chat controls", () => {
     await expect(audioTrack.locator('[data-testid="timeline-clip"]')).toHaveCount(1);
   });
 
+  test("the prompt box grows with the text and Enter sends", async ({ page }) => {
+    // The chat is a docked panel, so open it first.
+    await page.getByRole("button", { name: "AI Director", exact: true }).click();
+    const input = page.locator('[data-testid="chat-input"]');
+    await expect(input).toBeVisible();
+
+    const height = async () => (await input.boundingBox())?.height ?? 0;
+
+    // Measure both states in the same layout: one line, then four.
+    await input.fill("one line");
+    await expect.poll(height).toBeGreaterThan(0);
+    const oneRow = await height();
+
+    // A multi-line prompt is readable while writing it, not hidden in one row.
+    await input.fill("Write a cold open for this clip\nsecond line\nthird line\nfourth line");
+    await expect.poll(height).toBeGreaterThan(oneRow + 20);
+
+    // Shift+Enter keeps writing; Enter sends and the box collapses again.
+    await input.press("Shift+Enter");
+    await input.pressSequentially("more text");
+    await expect(input).toHaveValue(/more text/);
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+  });
+
   test("chat has a New button that clears the conversation", async ({ page }) => {
     await page.getByRole("button", { name: "AI Director", exact: true }).click();
     const field = page.getByPlaceholder("Command the director...");

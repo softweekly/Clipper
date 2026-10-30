@@ -132,6 +132,12 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Pick which screen**: `list_displays` enumerates monitors via PowerShell, and `gdigrab` captures the chosen monitor's rectangle — no more fixed 1280×720 region
 - [x] **System audio actually works**: DirectShow cannot list speakers, so `loopbackAudio` (Stereo Mix, VB-Cable, virtual-audio-capturer…) is detected separately, offered first for *System audio*, selected automatically, and, when absent, the panel explains how to enable one instead of silently recording a microphone
 
+### Chat Composer
+
+- [x] **The prompt box grows with the text**: it was a single-line `<input>`, so a multi-line brief was invisible while being written. It is a textarea now — one row until needed, capped at ~140 px, then scrolling
+- [x] Sized with `field-sizing: content` where the engine supports it (immune to the panel's slide-in animation reflowing the measurement), with a JS measuring fallback for older engines
+- [x] **Enter** sends, **Shift+Enter** inserts a newline
+
 ### Model & Voice Settings
 
 - [x] **ElevenLabs v4 / v4 Turbo selectable**: ids confirmed against the account's `GET /v1/models` (`eleven_v4`, `eleven_v4_turbo`), listed alongside v3

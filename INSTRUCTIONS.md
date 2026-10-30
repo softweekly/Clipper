@@ -105,6 +105,13 @@ The same operations are exposed as tools, so you can just ask:
 The Director resolves the phrase against the transcript, merges overlapping
 handles so footage is never duplicated, and places the result on the timeline.
 
+## 💬 Commanding the Director
+
+The prompt box at the bottom of the **AI Director** panel grows as you type — one
+row until you need more, up to about six lines, then it scrolls. **Enter** sends and
+**Shift+Enter** starts a new line, so a multi-line brief stays readable while you
+write it.
+
 ## 🎙️ Voiceovers (ElevenLabs)
 
 Turn your script into narration with any voice on your ElevenLabs account, then

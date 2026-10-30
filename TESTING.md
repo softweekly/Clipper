@@ -328,6 +328,7 @@ covered in the browser suite.
 | Recording finalize | `cargo test --lib media_engine` | Temp Matroska path derivation; loopback devices flagged and plain microphones not; monitor rectangles parsed (including negative origins and malformed lines) |
 | Loopback + monitors | `npx jest tests/recordingSources.test.ts` | A monitor maps to its capture rect, a missing monitor falls back to the desktop, system audio picks a loopback (never a mic) and explains what to enable |
 | Recorder UI | Playwright E2E | The screen picker offers both monitors plus "All screens"; system audio lists only loopback devices, auto-selects one and restores the full list for microphone mode |
+| Chat composer | Playwright E2E | One line measures short, four lines measures taller, Shift+Enter keeps writing and Enter clears the box |
 | v4 request shape | `cargo test --lib elevenlabs` | `eleven_v4*` requests carry stability/similarity but no `style`; v3 and older still carry it; inline tags survive verbatim |
 | v4 in the UI | Playwright E2E | v4 and v4 Turbo are selectable, and the voiceover panel explains inline tags plus the missing Style slider |
 | Voice settings ownership | `cargo test --lib elevenlabs` | Omitting `voice_settings` produces a request without the key (account settings win) while explicit settings are still sent and clamped; `parse_voice_settings` tolerates extra fields and missing ones |

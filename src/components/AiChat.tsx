@@ -4,6 +4,16 @@ import { Loader2, Mic, Plus, Square } from "lucide-react";
 import { api } from "../services/api";
 import { useProjectStore } from "../store/projectStore";
 import { parseDirectorResponse } from "../utils/aiDirector";
+
+/**
+ * `field-sizing: content` lets the textarea size itself, which is immune to the
+ * panel slide-in animation that made a JS measurement read the wrong width.
+ * Older engines fall back to measuring in an effect.
+ */
+const SUPPORTS_FIELD_SIZING =
+  typeof CSS !== "undefined" &&
+  typeof CSS.supports === "function" &&
+  CSS.supports("field-sizing", "content");
 import { executeTool } from "../services/toolRegistry";
 
 import type { AiSettings } from "./SettingsModal";
@@ -18,6 +28,9 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
     { role: "user" | "ai" | "status"; text: string }[]
   >([]);
   const [input, setInput] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Tallest the prompt box grows before it starts scrolling. */
+  const MAX_INPUT_HEIGHT = 140;
   const [isLoading, setIsLoading] = useState(false);
   const [useFal, setUseFal] = useState(settings.falEnabled ?? false);
   const [falStatus, setFalStatus] = useState<string | null>(null);
@@ -127,6 +140,41 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
    * `override` lets dictation send the transcribed text without waiting for the
    * input state to settle.
    */
+  // Grow with the text, up to a limit, then scroll. A single-row input made
+  // multi-line prompts unreadable while they were being written.
+  useEffect(() => {
+    // Browsers with field-sizing size the box themselves; nothing to measure.
+    if (SUPPORTS_FIELD_SIZING) return;
+    const element = inputRef.current;
+    if (!element) return;
+
+    const resize = () => {
+      // Collapse to zero first: the box sits in a stretching flex row, so
+      // `height: auto` would report the row height, not the content height.
+      element.style.height = "0px";
+      const content = element.scrollHeight;
+      element.style.height = `${Math.min(content, MAX_INPUT_HEIGHT)}px`;
+      element.style.overflowY = content > MAX_INPUT_HEIGHT ? "auto" : "hidden";
+    };
+
+    resize();
+
+    // The panel slides in, so the first measurement can happen at a narrow width
+    // where the placeholder wraps and the box looks full. Re-measure whenever the
+    // container's width changes, and ignore the height changes we cause ourselves.
+    let lastWidth = element.clientWidth;
+    const parent = element.parentElement;
+    const observer = new ResizeObserver(() => {
+      const width = element.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      resize();
+    });
+    if (parent) observer.observe(parent);
+
+    return () => observer.disconnect();
+  }, [input]);
+
   const sendMessage = async (override?: string) => {
     const prompt = (override ?? input).trim();
     if (!prompt || isLoading) return;
@@ -459,11 +507,25 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
               <Mic size={14} />
             )}
           </button>
-          <input
+          <textarea
+            ref={inputRef}
+            data-testid="chat-input"
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            className="flex-1 bg-[#0a0a0a] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 transition"
+            onKeyDown={(e) => {
+              // Enter sends; Shift+Enter is a new line, as in any chat box.
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
+            style={
+              SUPPORTS_FIELD_SIZING
+                ? ({ fieldSizing: "content", maxHeight: MAX_INPUT_HEIGHT } as React.CSSProperties)
+                : { maxHeight: MAX_INPUT_HEIGHT }
+            }
+            className="flex-1 resize-none bg-[#0a0a0a] border border-[#333] rounded-lg px-3 py-2 text-sm leading-snug focus:outline-none focus:border-blue-500"
             placeholder="Command the director..."
           />
           <button
