@@ -440,7 +440,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
               return (
                 <video
                   key={layer.clip.id}
-                  data-testid={sourceAssetId ? "source-preview-video" : undefined}
+                  data-testid={sourceAssetId ? "source-preview-video" : "preview-layer-video"}
                   ref={(el) => {
                     if (el) videoRefs.current.set(layer.clip.id, el);
                     else videoRefs.current.delete(layer.clip.id);
@@ -464,7 +464,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                   onPause={sourceAssetId ? () => onSourcePlaybackState?.(false) : undefined}
                   onEnded={sourceAssetId ? () => onSourcePlaybackState?.(false) : undefined}
                   onError={sourceAssetId ? () => setPlaybackError("Unable to play this video. Check its format and file access.") : undefined}
-                  muted={index > 0}
+                  // Timeline audio is owned by the AudioMixer (it applies clip,
+                  // track and master volume plus keyframes). Letting the <video>
+                  // play the same sound too doubled it and beat against the mixer's
+                  // element, which is what made timeline playback sound wrong.
+                  muted={index > 0 || !sourceAssetId}
                   playsInline
                 />
               );

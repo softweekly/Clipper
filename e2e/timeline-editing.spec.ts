@@ -69,6 +69,21 @@ test.describe("Timeline editing", () => {
     await expect(clipsOn(page, "v1")).toHaveCount(1);
   });
 
+  test("timeline audio has a single owner: the preview layers are silent", async ({ page }) => {
+    await recordTake(page);
+
+    // The AudioMixer plays timeline sound (with clip/track/master volume and
+    // keyframes); the <video> layers must stay muted or the take is heard twice
+    // and beats against itself.
+    const layers = page.locator('[data-testid="preview-layer-video"]');
+    await expect(layers.first()).toBeVisible();
+    const muted = await layers.evaluateAll((elements) =>
+      elements.map((element) => (element as HTMLVideoElement).muted),
+    );
+    expect(muted.length).toBeGreaterThan(0);
+    expect(muted.every(Boolean)).toBe(true);
+  });
+
   test("clips slide onto another track of the same kind", async ({ page }) => {
     await recordTake(page);
     const source = clipsOn(page, "v1");

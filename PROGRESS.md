@@ -111,6 +111,8 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ### Timeline Usability
 
+- [x] **Timeline audio had two owners**: the preview's `<video>` played a clip's sound while `AudioMixer` played it again through a Web Audio gain — two decoders, slightly different positions, so takes beat against themselves (and came out ~6 dB hot). The program preview layers are now always muted; the mixer is the only source of timeline sound, which is also where clip/track/master volume and keyframes are applied
+
 - [x] **Time ruler**: adaptive ticks — the label interval is chosen from a ladder (0.5 s … 30 min) so labels never collide at any zoom, with minor subdivisions between them and a marker at the sequence end
 - [x] **Track management**: `addTrack` / `removeTrack` (video tracks stack above the audio ones, ids stay sequential) with **+ Video** / **+ Audio** buttons; deleting a track takes its clips with it (the tooltip says how many) and is undoable, only the last remaining track is protected, and transitions that referenced the track are dropped. Mute/hide/lock/solo were already on the headers
 - [x] **Resizable panels**: draggable dividers (pointer-captured) between the source panel and the preview, and above the timeline; sizes are clamped so a panel can never be dragged out of reach
