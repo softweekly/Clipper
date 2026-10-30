@@ -12,7 +12,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
   const track = useProjectStore((state) =>
     state.timeline.tracks.find((t) => t.id === id),
   );
-  const { setTrackLocked, setTrackVisible, setTrackMuted, setTrackSolo } =
+  const { setTrackLocked, setTrackVisible, setTrackMuted, setTrackSolo, removeTrack } =
     useProjectStore();
 
   const isAudio = type === "audio";
@@ -115,6 +115,35 @@ export const TrackHeader: React.FC<TrackHeaderProps> = ({ id, type, height }) =>
             <Eye size={10} className="text-[#777]" />
           )}
           <span className="truncate">{id.toUpperCase()}</span>
+          <button
+            type="button"
+            data-testid={`track-remove-${id}`}
+            onClick={() => removeTrack(id)}
+            disabled={(track?.clips.length ?? 0) > 0}
+            className={`ml-auto p-0.5 rounded ${
+              (track?.clips.length ?? 0) > 0
+                ? "text-[#3a3a3a] cursor-not-allowed"
+                : "text-[#666] hover:text-red-400"
+            }`}
+            title={
+              (track?.clips.length ?? 0) > 0
+                ? "Remove the clips before deleting this track"
+                : "Delete this empty track"
+            }
+          >
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+            </svg>
+          </button>
         </div>
       </div>
     </div>

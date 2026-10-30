@@ -56,6 +56,8 @@ interface ProjectStore extends ProjectState {
   setTrackLocked: (trackId: string, locked: boolean) => void;
   setTrackVisible: (trackId: string, visible: boolean) => void;
   setTrackMuted: (trackId: string, muted: boolean) => void;
+  addTrack: (type: "video" | "audio") => void;
+  removeTrack: (trackId: string) => void;
   setTrackSolo: (trackId: string, solo: boolean) => void;
   undo: () => void;
   redo: () => void;
@@ -763,6 +765,56 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       );
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
       return { ...next, ...pushHistory(state, next, `track:${trackId}:visible`) };
+    }),
+
+  addTrack: (type) =>
+    set((state) => {
+      // Next free id of this kind: v1..vN, a1..aN.
+      const prefix = type === "audio" ? "a" : "v";
+      const used = new Set(state.timeline.tracks.map((track) => track.id));
+      let index = 1;
+      while (used.has(`${prefix}${index}`)) index += 1;
+      const track = {
+        id: `${prefix}${index}`,
+        type,
+        clips: [],
+        volume: 1,
+        visible: true,
+        muted: false,
+        locked: false,
+      };
+
+      // Video stacks upwards above the audio tracks; audio goes at the bottom.
+      const tracks = [...state.timeline.tracks];
+      if (type === "video") {
+        const firstAudio = tracks.findIndex((entry) => entry.type === "audio");
+        tracks.splice(firstAudio === -1 ? tracks.length : firstAudio, 0, track);
+      } else {
+        tracks.push(track);
+      }
+
+      const next = { ...state, timeline: { ...state.timeline, tracks } };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  removeTrack: (trackId) =>
+    set((state) => {
+      const track = state.timeline.tracks.find((entry) => entry.id === trackId);
+      // Refuse to drop a track that still holds clips, or the last one standing.
+      if (!track || track.clips.length > 0 || state.timeline.tracks.length <= 1) {
+        return state;
+      }
+      const tracks = state.timeline.tracks.filter((entry) => entry.id !== trackId);
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks,
+        },
+        // Transitions referencing the removed track would dangle.
+        transitions: state.transitions.filter((entry) => entry.trackId !== trackId),
+      };
+      return { ...next, ...pushHistory(state, next) };
     }),
 
   setTrackMuted: (trackId, muted) =>

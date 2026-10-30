@@ -14,6 +14,22 @@ export function pickOverlayTrackId(tracks: Track[]): string | undefined {
 /** Default clip duration for still-image assets (stickers, images, templates). */
 export const DEFAULT_IMAGE_DURATION = 5;
 
+/**
+ * Where a new clip should start so it lands *after* everything already on the
+ * track.
+ *
+ * Recordings used to be dropped at the playhead, so every take covered the one
+ * before it. Appending keeps each take visible and in order.
+ */
+export function appendStartForTrack(
+  clips: { startTime: number; duration: number }[],
+): number {
+  return clips.reduce(
+    (end, clip) => Math.max(end, clip.startTime + clip.duration),
+    0,
+  );
+}
+
 export interface OverlayInsertContext {
   timelineTracks: Track[];
   playheadPosition: number;

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { MediaBin } from "./components/MediaBin";
 import { FilmoraTimeline } from "./components/FilmoraTimeline";
+import { Splitter } from "./components/Splitter";
 import { DualViewer } from "./components/DualViewer";
 import { EditorToolbar } from "./components/EditorToolbar";
 import { SettingsModal, type AiSettings } from "./components/SettingsModal";
@@ -147,6 +148,9 @@ export const App: React.FC = () => {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [gridEnabled, setGridEnabled] = useState(true);
   const [timelineZoom, setTimelineZoom] = useState(1);
+  // Panel sizes are draggable; the splitter handlers clamp them.
+  const [leftPanelWidth, setLeftPanelWidth] = useState(288);
+  const [timelineHeight, setTimelineHeight] = useState(260);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isRenderQueueOpen, setIsRenderQueueOpen] = useState(false);
   const [isHotkeysOpen, setIsHotkeysOpen] = useState(false);
@@ -684,7 +688,8 @@ export const App: React.FC = () => {
         {/* Left source panel */}
         <aside
           data-testid="source-panel"
-          className="flex-shrink-0 w-72 bg-[#121212] border-r border-[#222] transition-all duration-200"
+          style={{ width: leftPanelWidth }}
+          className="flex-shrink-0 bg-[#121212] border-r border-[#222]"
         >
           {activeTopTab === "media" && (
             <MediaBin
@@ -717,6 +722,15 @@ export const App: React.FC = () => {
           {activeTopTab === "record" && <RecordingPanel />}
         </aside>
 
+        <Splitter
+          orientation="vertical"
+          testId="splitter-left"
+          label="Resize the source panel"
+          onResize={(delta) =>
+            setLeftPanelWidth((width) => Math.min(560, Math.max(200, width + delta)))
+          }
+        />
+
         {/* Center preview + timeline */}
         <div className="flex-1 flex flex-col overflow-hidden bg-[#0a0a0a]">
           <DualViewer
@@ -747,7 +761,21 @@ export const App: React.FC = () => {
             falEnhancePrompt={aiSettings.falEnhancePrompt}
           />
 
-          <div data-testid="timeline-area" className="h-[260px] flex-shrink-0 border-t border-[#222]">
+          <Splitter
+            orientation="horizontal"
+            testId="splitter-timeline"
+            label="Resize the timeline"
+            onResize={(delta) =>
+              // Dragging up grows the timeline, hence the sign flip.
+              setTimelineHeight((height) => Math.min(620, Math.max(140, height - delta)))
+            }
+          />
+
+          <div
+            data-testid="timeline-area"
+            style={{ height: timelineHeight }}
+            className="flex-shrink-0 border-t border-[#222]"
+          >
             <FilmoraTimeline
               onClipSelect={(id) => setSelectedClipId(id)}
               onPlayheadDrag={() => {}}

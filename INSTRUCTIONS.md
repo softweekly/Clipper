@@ -317,12 +317,15 @@ already in use is rejected with a message naming the action that owns it.
 ### Editing the Timeline
 
 - **Adding Clips**: Drag an asset from the **Media Bin** and drop it onto a track (V1, V2, A1).
-- **Moving Clips**: Click and hold the center of a clip to slide it to a new timestamp.
+- **Moving Clips**: Click and hold the center of a clip to slide it to a new
+  timestamp — or **drag it up or down onto another track** of the same kind (a
+  video clip onto V2, an audio clip onto A2).
 - **Trimming**: Grab the **left or right edge** of a clip to adjust its start/end points.
 - **Selection**: Click a clip to select it. Use **Ctrl/Cmd+click** for multi-selection or **Shift+click** for range selection.
 - **Group/Ungroup**: Use the timeline toolbar buttons to group selected clips so they move together.
-- **Navigation**: Click **or drag** anywhere on the **Time Ruler** or empty track background to jump/scrub the playhead.
-- **Track controls**: Lock a track, mute/solo audio tracks, or hide video tracks from the preview.
+- **Navigation**: Click **or drag** anywhere on the **Time Ruler** or empty track background to jump/scrub the playhead. The ruler labels time at whatever spacing fits your zoom level, with subdivisions between the labels and a marker at the end of the sequence.
+- **Track controls**: Lock a track, mute/solo audio tracks, or hide video tracks from the preview. **+ Video** and **+ Audio** under the track headers add tracks; the bin icon on a header deletes an empty one (a track still holding clips refuses, so you cannot lose an edit by accident).
+- **Resizing panels**: drag the divider between the source panel and the preview, or the one above the timeline, to give either more room.
 - **Split**: Select a clip and click the split button in the toolbar to split it at the playhead.
 
 ### Effects, Filters, Transitions, and Titles

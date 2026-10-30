@@ -7,6 +7,7 @@ import {
 } from "../store/projectStore";
 import type { Transition } from "../types/project";
 import { TrackHeader } from "./TrackHeader";
+import { rulerTicks } from "../lib/timelineRuler";
 import { ClipFilmstrip } from "./ClipFilmstrip";
 import { AudioWaveform } from "./AudioWaveform";
 import { Wand2, Plus } from "lucide-react";
@@ -32,6 +33,8 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   const {
     timeline,
     playheadPosition,
+    moveClipToTrack,
+    addTrack,
     setPlayheadPosition,
     addClipToTrack,
     mediaBin,
@@ -192,6 +195,29 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       const rawTime = draggingClip.initialStartTime + deltaTime;
       const { time: snappedTime, line } = snapTime(rawTime, draggingClip.id);
       setSnapLine(line);
+
+      // Dropping onto another track of the same kind moves the clip across.
+      const rows = trackRowsRef.current?.getBoundingClientRect();
+      const sourceTrack = timeline.tracks.find((track) =>
+        track.clips.some((clip) => clip.id === draggingClip.id),
+      );
+      if (rows && sourceTrack) {
+        const offsetY = e.clientY - rows.top;
+        let top = 0;
+        for (const track of timeline.tracks) {
+          const height = track.type === "audio" ? 60 : 72;
+          const withinRow = offsetY >= top && offsetY < top + height;
+          if (withinRow && track.id !== sourceTrack.id) {
+            const sameKind = track.type === sourceTrack.type;
+            if (sameKind && !track.locked && !sourceTrack.locked) {
+              moveClipToTrack(draggingClip.id, track.id, snappedTime);
+              return;
+            }
+          }
+          top += height;
+        }
+      }
+
       moveClip(draggingClip.id, snappedTime);
     } else if (draggingClip.type === "trim-start") {
       const rawStart = Math.max(
@@ -368,16 +394,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     });
   };
 
-  const formatTime = (seconds: number) => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    const frames = Math.floor((seconds % 1) * 30);
-    if (h > 0) {
-      return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
-    }
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}:${frames.toString().padStart(2, "0")}`;
-  };
 
   const trackAreaWidth = Math.max(0, duration * PIXELS_PER_SECOND);
 
@@ -402,15 +418,25 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
           className="absolute top-0 h-full"
           style={{ left: TRACK_HEADER_WIDTH, width: trackAreaWidth }}
         >
-          {Array.from({ length: Math.ceil(duration / 5) + 1 }).map((_, i) => (
+          {rulerTicks(duration, PIXELS_PER_SECOND).map((tick) => (
             <div
-              key={i}
-              className="absolute top-0 bottom-0 border-l border-[#3a3a3a] text-[10px] text-[#888] pl-1 select-none"
-              style={{ left: i * 5 * PIXELS_PER_SECOND }}
+              key={tick.time}
+              data-testid={tick.major ? "ruler-tick-major" : "ruler-tick-minor"}
+              className={`absolute top-0 select-none border-l ${
+                tick.major
+                  ? "bottom-0 border-[#3a3a3a] text-[10px] text-[#888] pl-1"
+                  : "bottom-2 border-[#2a2a2a]"
+              }`}
+              style={{ left: tick.time * PIXELS_PER_SECOND }}
             >
-              <span className="block mt-0.5">{formatTime(i * 5)}</span>
+              {tick.label && <span className="block mt-0.5">{tick.label}</span>}
             </div>
           ))}
+          {/* Total length, so the end of the sequence is visible at a glance. */}
+          <div
+            className="absolute top-0 bottom-0 w-px bg-[#444]"
+            style={{ left: duration * PIXELS_PER_SECOND }}
+          />
         </div>
 
         {/* Playhead on ruler */}
@@ -439,6 +465,26 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
               height={track.type === "audio" ? 60 : 72}
             />
           ))}
+          <div className="flex items-center gap-1 px-1 py-1 border-t border-[#222]">
+            <button
+              type="button"
+              data-testid="add-video-track"
+              onClick={() => addTrack("video")}
+              className="flex-1 text-[9px] text-[#999] hover:text-white bg-[#1a1a1a] hover:bg-[#242424] rounded px-1 py-1"
+              title="Add a video track"
+            >
+              + Video
+            </button>
+            <button
+              type="button"
+              data-testid="add-audio-track"
+              onClick={() => addTrack("audio")}
+              className="flex-1 text-[9px] text-[#999] hover:text-white bg-[#1a1a1a] hover:bg-[#242424] rounded px-1 py-1"
+              title="Add an audio track"
+            >
+              + Audio
+            </button>
+          </div>
         </div>
 
         {/* Tracks area */}

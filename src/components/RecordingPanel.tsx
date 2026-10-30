@@ -6,6 +6,7 @@ import {
   type RecordingDeviceList,
   type RecordingMode,
 } from "../services/api";
+import { appendStartForTrack } from "../lib/timelinePlacement";
 import {
   cropForDisplay,
   displayLabel,
@@ -62,7 +63,7 @@ function formatElapsed(seconds: number): string {
  * the fact with the neural segmentation engine.
  */
 export const RecordingPanel: React.FC = () => {
-  const { timeline, playheadPosition, addAsset, addClipToTrack } = useProjectStore();
+  const { timeline, addAsset, addClipToTrack } = useProjectStore();
 
   const [mode, setMode] = useState<RecordingMode>("screen");
   const [devices, setDevices] = useState<RecordingDeviceList | null>(null);
@@ -470,9 +471,13 @@ export const RecordingPanel: React.FC = () => {
       ? (timeline.tracks.find((track) => track.type === "audio")?.id ?? "a1")
       : (timeline.tracks.find((track) => track.type === "video")?.id ?? "v1");
 
+    // Append after the existing takes instead of covering the previous one.
+    const targetTrack = timeline.tracks.find((track) => track.id === trackId);
+    const startTime = appendStartForTrack(targetTrack?.clips ?? []);
+
     addClipToTrack(trackId, {
       assetId: asset.id,
-      startTime: playheadPosition,
+      startTime,
       duration: asset.duration > 0 ? asset.duration : 5,
       offset: 0,
       layer: 0,
