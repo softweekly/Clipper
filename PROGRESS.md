@@ -114,7 +114,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Timeline audio had two owners**: the preview's `<video>` played a clip's sound while `AudioMixer` played it again through a Web Audio gain — two decoders, slightly different positions, so takes beat against themselves (and came out ~6 dB hot). The program preview layers are now always muted; the mixer is the only source of timeline sound, which is also where clip/track/master volume and keyframes are applied
 
 - [x] **Time ruler**: adaptive ticks — the label interval is chosen from a ladder (0.5 s … 30 min) so labels never collide at any zoom, with minor subdivisions between them and a marker at the sequence end
-- [x] **Track management**: `addTrack` / `removeTrack` (video tracks stack above the audio ones, ids stay sequential) with **+ Video** / **+ Audio** buttons; deleting a track takes its clips with it (the tooltip says how many) and is undoable, only the last remaining track is protected, and transitions that referenced the track are dropped. Mute/hide/lock/solo were already on the headers
+- [x] **Track management**: `addTrack` / `removeTrack` (video tracks stack above the audio ones, ids stay sequential) with **+V** / **+A** buttons in the corner of the time ruler (clicks there no longer scrub the playhead); deleting a track takes its clips with it (the tooltip says how many) and is undoable, only the last remaining track is protected, and transitions that referenced the track are dropped. Mute/hide/lock/solo were already on the headers
 - [x] **Resizable panels**: draggable dividers (pointer-captured) between the source panel and the preview, and above the timeline; sizes are clamped so a panel can never be dragged out of reach
 - [x] **Clips slide across tracks**: dragging vertically onto another track of the same kind calls `moveClipToTrack`; locked tracks and cross-kind moves are refused
 - [x] **Recordings no longer stack**: a take is appended after the last clip on its track instead of landing on the playhead, so three recordings sit side by side rather than on top of each other
@@ -131,8 +131,6 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Verified before import**: the result is probed; if the remux fails the Matroska capture is returned instead, and only a genuinely unusable file raises an error (with the bytes written)
 - [x] **Pick which screen**: `list_displays` enumerates monitors via PowerShell, and `gdigrab` captures the chosen monitor's rectangle — no more fixed 1280×720 region
 - [x] **System audio actually works**: DirectShow cannot list speakers, so `loopbackAudio` (Stereo Mix, VB-Cable, virtual-audio-capturer…) is detected separately, offered first for *System audio*, selected automatically, and, when absent, the panel explains how to enable one instead of silently recording a microphone
-
-### Timeline Usability
 
 - [x] **Waveforms on every track**: video clips draw peaks as well as audio clips, inside the clip and under the filmstrip; the strip is dimmed when the track is muted so a silent track looks silent
 - [x] **Trim-aware**: peaks are extracted for the whole source, so the strip is sliced by the clip's `offset`/`duration`/`speed` — a trimmed clip shows the seconds it actually uses (`slicePeaks`, unit-tested) instead of the head of the file
@@ -376,7 +374,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 
 ## 🐛 Fixed in this pass
 
-### Recording
+### Recording fixes
 
 - **The media bin ignored assets added from anywhere else.** `MediaBin` kept its own local list, so recordings, AI-generated clips, voiceovers, and stickers never appeared in *Project Media* (and the recording flow had nowhere to show its output). The bin now renders the project store's `mediaBin`, which is the single source of truth.
 - **Background-removal output was an invalid container.** The segmentation engine copied AAC audio into a WebM (`-c:a copy`), and its chroma-key fallback encoded `yuva420p` with libx264 (no alpha support). Both paths now encode Opus in VP9, and the engine reports which method actually ran so the UI can say so.

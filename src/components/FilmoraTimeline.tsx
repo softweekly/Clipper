@@ -414,7 +414,35 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
         onClick={handleRulerClick}
         onMouseDown={handleRulerMouseDown}
       >
-        <div className={`absolute top-0 left-0 h-full w-[${TRACK_HEADER_WIDTH}px]`} />
+        {/* The corner of the ruler: where new tracks are added. */}
+        <div
+          data-testid="add-track-controls"
+          // The ruler scrubs the playhead on click; adding a track must not.
+          onClick={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+          className={`absolute top-0 left-0 h-full w-[${TRACK_HEADER_WIDTH}px] flex items-center justify-center gap-1 border-r border-[#2a2a2a] bg-[#121212] z-10`}
+        >
+          <button
+            type="button"
+            data-testid="add-video-track"
+            onClick={() => addTrack("video")}
+            title="Add a video track"
+            aria-label="Add video track"
+            className="text-[9px] leading-none px-1.5 py-1 rounded border border-[#2a2a2a] bg-[#1a1a1a] text-[#9aa] hover:bg-[#20364a] hover:text-white hover:border-[#3a7a9a] transition"
+          >
+            +V
+          </button>
+          <button
+            type="button"
+            data-testid="add-audio-track"
+            onClick={() => addTrack("audio")}
+            title="Add an audio track"
+            aria-label="Add audio track"
+            className="text-[9px] leading-none px-1.5 py-1 rounded border border-[#2a2a2a] bg-[#1a1a1a] text-[#9aa] hover:bg-[#20364a] hover:text-white hover:border-[#3a7a9a] transition"
+          >
+            +A
+          </button>
+        </div>
         <div
           className="absolute top-0 h-full"
           style={{ left: TRACK_HEADER_WIDTH, width: trackAreaWidth }}
@@ -466,26 +494,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
               height={track.type === "audio" ? 60 : 72}
             />
           ))}
-          <div className="flex items-center gap-1 px-1 py-1 border-t border-[#222]">
-            <button
-              type="button"
-              data-testid="add-video-track"
-              onClick={() => addTrack("video")}
-              className="flex-1 text-[9px] text-[#999] hover:text-white bg-[#1a1a1a] hover:bg-[#242424] rounded px-1 py-1"
-              title="Add a video track"
-            >
-              + Video
-            </button>
-            <button
-              type="button"
-              data-testid="add-audio-track"
-              onClick={() => addTrack("audio")}
-              className="flex-1 text-[9px] text-[#999] hover:text-white bg-[#1a1a1a] hover:bg-[#242424] rounded px-1 py-1"
-              title="Add an audio track"
-            >
-              + Audio
-            </button>
-          </div>
         </div>
 
         {/* Tracks area */}

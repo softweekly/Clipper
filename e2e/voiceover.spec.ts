@@ -101,9 +101,12 @@ test.describe("Voiceovers and chat controls", () => {
   });
 
   test("the prompt box grows with the text and Enter sends", async ({ page }) => {
-    // The chat is a docked panel, so open it first.
-    await page.getByRole("button", { name: "AI Director", exact: true }).click();
     const input = page.locator('[data-testid="chat-input"]');
+    // The chat is a docked panel and earlier tests may have left it open, in which
+    // case clicking the toggle would close it.
+    if (!(await input.isVisible())) {
+      await page.getByRole("button", { name: "AI Director", exact: true }).click();
+    }
     await expect(input).toBeVisible();
 
     const height = async () => (await input.boundingBox())?.height ?? 0;

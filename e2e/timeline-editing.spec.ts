@@ -37,9 +37,20 @@ test.describe("Timeline editing", () => {
   });
 
   test("tracks can be added and empty ones removed", async ({ page }) => {
+    // The control lives in the corner of the ruler, not under the headers.
+    const controls = page.locator('[data-testid="timeline-ruler"] [data-testid="add-track-controls"]');
+    await expect(controls).toBeVisible();
+    await expect(controls.locator('[data-testid="add-video-track"]')).toBeVisible();
+    await expect(controls.locator('[data-testid="add-audio-track"]')).toBeVisible();
+
+    // Adding a track must not scrub the playhead (the ruler handles clicks).
+    const playhead = page.locator('[data-testid="timeline-ruler"] div.pointer-events-none').first();
+    const before = await playhead.getAttribute("style");
+
     // A third video track and a second audio track, in the expected order.
     await page.locator('[data-testid="add-video-track"]').click();
     await expect(page.locator('[data-testid="track-header-v3"]')).toBeVisible();
+    expect(await playhead.getAttribute("style")).toBe(before);
     await expect(page.locator('[data-testid="timeline-track-v3-dropzone"]')).toBeVisible();
 
     await page.locator('[data-testid="add-audio-track"]').click();
