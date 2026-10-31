@@ -193,7 +193,10 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
     case "sync_mcp_state":
       return Promise.resolve(undefined as T);
     case "extract_waveform":
-      return Promise.resolve({ samples: Array.from({ length: 200 }, () => Math.random()) } as T);
+      // The command returns number[]; an object here used to crash the timeline.
+      return Promise.resolve(
+        Array.from({ length: 200 }, (_, index) => 0.15 + Math.abs(Math.sin(index / 7)) * 0.7) as T,
+      );
     case "detect_hw_encoders":
       return Promise.resolve(["libx264"] as T);
     case "check_whisper_status":

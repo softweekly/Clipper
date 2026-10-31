@@ -1,47 +1,29 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { getWaveform } from "../services/waveforms";
+import { slicePeaks } from "../lib/waveformPeaks";
 
 interface AudioWaveformProps {
   path?: string;
   width?: number;
   seed?: string;
   color?: string;
+  /** Where the clip starts inside the source, and how much of it is shown. */
+  offset?: number;
+  duration?: number;
+  sourceDuration?: number;
+  speed?: number;
+  /** Strip height in pixels. */
+  height?: number;
+  /** Draw flatter when the track is muted, so the picture tells the truth. */
+  muted?: boolean;
 }
 
-// Deterministic pseudo-random generator so the placeholder doesn't shimmer.
-function mulberry32(a: number): () => number {
-  return () => {
-    let t = (a += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >> 7), t | 61);
-    return ((t ^ (t >> 14)) >> 0) / 4294967296;
-  };
-}
-
-function hash(str: string): number {
-  let h = 0;
-  for (let i = 0; i < str.length; i++) {
-    h = (h << 5) - h + str.charCodeAt(i);
-    h |= 0;
-  }
-  return Math.abs(h);
-}
-
-function drawPlaceholder(ctx: CanvasRenderingContext2D, width: number, height: number, seed: string) {
+function drawSilence(ctx: CanvasRenderingContext2D, width: number, height: number) {
+  // No peaks (silent source, or extraction failed): a flat line, not invented bars.
   ctx.clearRect(0, 0, width, height);
-  const rnd = mulberry32(hash(seed));
-  const barWidth = 2;
-  const gap = 1;
-  const bars = Math.max(1, Math.floor(width / (barWidth + gap)));
-  const center = height / 2;
-
-  ctx.fillStyle = "rgba(100, 200, 255, 0.25)";
-  for (let i = 0; i < bars; i++) {
-    const amplitude = 2 + rnd() * 6;
-    const x = i * (barWidth + gap);
-    ctx.fillRect(x, center - amplitude / 2, barWidth, amplitude);
-  }
+  ctx.fillStyle = "rgba(120, 160, 190, 0.35)";
+  ctx.fillRect(0, height / 2 - 0.5, width, 1);
 }
 
 export const AudioWaveform: React.FC<AudioWaveformProps> = ({
@@ -49,6 +31,12 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({
   width: targetWidth,
   seed = "audio",
   color = "rgba(100, 220, 255, 0.85)",
+  offset = 0,
+  duration = 0,
+  sourceDuration = 0,
+  speed = 1,
+  height = 36,
+  muted = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [data, setData] = useState<number[] | null>(null);
@@ -58,7 +46,9 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({
     const samples = Math.max(40, Math.min(400, Math.ceil(targetWidth || 120 / 3)));
     let cancelled = false;
     getWaveform(path, samples).then((envelope) => {
-      if (!cancelled) setData(envelope);
+      // Trust the type, verify the shape: a malformed payload must degrade to a
+      // flat line, not take the whole timeline down with it.
+      if (!cancelled) setData(Array.isArray(envelope) ? envelope : []);
     });
     return () => {
       cancelled = true;
@@ -71,37 +61,43 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const width = targetWidth || canvas.offsetWidth || 120;
-    const height = 36;
+    const width = Math.max(1, Math.round(targetWidth || canvas.offsetWidth || 120));
     canvas.width = width;
     canvas.height = height;
 
     if (!data || data.length === 0) {
-      drawPlaceholder(ctx, width, height, seed);
+      drawSilence(ctx, width, height);
       return;
     }
+
+    // Only the trimmed window of the source belongs to this clip.
+    const visible =
+      duration > 0
+        ? slicePeaks(data, offset, duration, sourceDuration, speed)
+        : data;
 
     ctx.clearRect(0, 0, width, height);
     const barWidth = 2;
     const gap = 1;
     const center = height / 2;
     const bars = Math.max(1, Math.floor(width / (barWidth + gap)));
-    const step = data.length / bars;
+    const step = visible.length / bars;
 
-    ctx.fillStyle = color;
+    ctx.fillStyle = muted ? "rgba(120, 160, 190, 0.35)" : color;
     for (let i = 0; i < bars; i++) {
-      const idx = Math.min(data.length - 1, Math.floor(i * step));
-      const amplitude = Math.max(1, data[idx] * (height - 4));
+      const idx = Math.min(visible.length - 1, Math.floor(i * step));
+      const amplitude = Math.max(1, visible[idx] * (height - 4));
       const x = i * (barWidth + gap);
       ctx.fillRect(x, center - amplitude / 2, barWidth, amplitude);
     }
-  }, [data, seed, targetWidth, color]);
+  }, [data, seed, targetWidth, color, height, muted, offset, duration, sourceDuration, speed]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="w-full h-9"
-      style={{ minWidth: "100%" }}
+      data-testid="clip-waveform"
+      className="w-full"
+      style={{ minWidth: "100%", height }}
     />
   );
 };

@@ -10,6 +10,7 @@ import { TrackHeader } from "./TrackHeader";
 import { rulerTicks } from "../lib/timelineRuler";
 import { ClipFilmstrip } from "./ClipFilmstrip";
 import { AudioWaveform } from "./AudioWaveform";
+import { audioSourcePath } from "../services/audioProxies";
 import { Wand2, Plus } from "lucide-react";
 import { fileSrc } from "../utils/fileSrc";
 import { DEFAULT_IMAGE_DURATION } from "../lib/timelinePlacement";
@@ -598,6 +599,25 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                           G
                         </div>
                       )}
+                      {/* Waveform: every clip that carries sound, not just audio tracks */}
+                      {asset && (asset.type === "video" || asset.type === "audio") && (
+                        <div
+                          className="absolute inset-x-0 bottom-0 pointer-events-none"
+                          style={{ height: Math.max(18, Math.min(40, 72 * 0.34)) }}
+                        >
+                          <AudioWaveform
+                            path={audioSourcePath(asset)}
+                            width={clipWidth}
+                            height={Math.max(18, Math.min(40, 72 * 0.34))}
+                            offset={clip.offset}
+                            duration={clip.duration}
+                            sourceDuration={asset.duration}
+                            speed={clip.speed ?? 1}
+                            muted={Boolean(track.muted)}
+                          />
+                        </div>
+                      )}
+
                       {/* Filmstrip thumbnails */}
                       {asset?.path && asset.type === "video" ? (
                         <ClipFilmstrip
@@ -670,23 +690,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                     </div>
                   ))}
 
-                {/* Audio waveform */}
-                {track.type === "audio" &&
-                  track.clips.map((clip) => {
-                    const asset = mediaBin.find((a) => a.id === clip.assetId);
-                    return (
-                      <div
-                        key={`wave-${clip.id}`}
-                        className="absolute top-1/2 -translate-y-1/2 pointer-events-none opacity-90"
-                        style={{
-                          left: clip.startTime * PIXELS_PER_SECOND,
-                          width: clip.duration * PIXELS_PER_SECOND,
-                        }}
-                      >
-                        <AudioWaveform path={asset?.path} width={clip.duration * PIXELS_PER_SECOND} />
-                      </div>
-                    );
-                  })}
               </div>
             ))}
 

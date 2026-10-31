@@ -351,6 +351,7 @@ already in use is rejected with a message naming the action that owns it.
 ### Editing the Timeline
 
 - **Adding Clips**: Drag an asset from the **Media Bin** and drop it onto a track (V1, V2, A1).
+- **Waveforms**: every clip that carries sound draws its waveform — video tracks included — so you can cut on a beat or a breath rather than by guesswork. A muted track's waveform is dimmed. Trimmed clips show the part of the source they use.
 - **Moving Clips**: Click and hold the center of a clip to slide it to a new
   timestamp — or **drag it up or down onto another track** of the same kind (a
   video clip onto V2, an audio clip onto A2).

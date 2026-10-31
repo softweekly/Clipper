@@ -84,6 +84,15 @@ test.describe("Timeline editing", () => {
     expect(muted.every(Boolean)).toBe(true);
   });
 
+  test("clips on video tracks show a waveform, not just audio tracks", async ({ page }) => {
+    await recordTake(page);
+    const clip = clipsOn(page, "v1").first();
+    await expect(clip).toBeVisible();
+
+    // A screen recording carries sound, so its video clip draws peaks too.
+    await expect(clip.locator('[data-testid="clip-waveform"]')).toHaveCount(1);
+  });
+
   test("clips slide onto another track of the same kind", async ({ page }) => {
     await recordTake(page);
     const source = clipsOn(page, "v1");

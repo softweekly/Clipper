@@ -132,6 +132,13 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] **Pick which screen**: `list_displays` enumerates monitors via PowerShell, and `gdigrab` captures the chosen monitor's rectangle — no more fixed 1280×720 region
 - [x] **System audio actually works**: DirectShow cannot list speakers, so `loopbackAudio` (Stereo Mix, VB-Cable, virtual-audio-capturer…) is detected separately, offered first for *System audio*, selected automatically, and, when absent, the panel explains how to enable one instead of silently recording a microphone
 
+### Timeline Usability
+
+- [x] **Waveforms on every track**: video clips draw peaks as well as audio clips, inside the clip and under the filmstrip; the strip is dimmed when the track is muted so a silent track looks silent
+- [x] **Trim-aware**: peaks are extracted for the whole source, so the strip is sliced by the clip's `offset`/`duration`/`speed` — a trimmed clip shows the seconds it actually uses (`slicePeaks`, unit-tested) instead of the head of the file
+- [x] Peaks come from the **audio proxy** when one exists, so drawing a strip never re-decodes a 4K source
+- [x] A missing or malformed waveform payload now draws a flat line instead of crashing the timeline
+
 ### Chat Composer
 
 - [x] **The prompt box grows with the text**: it was a single-line `<input>`, so a multi-line brief was invisible while being written. It is a textarea now — one row until needed, capped at ~140 px, then scrolling
@@ -413,7 +420,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | :--- | :--- |
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
-| `npm test` | ✅ 251 tests passing |
+| `npm test` | ✅ 258 tests passing |
 | `npx playwright test --project=mock` | ✅ 59 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
