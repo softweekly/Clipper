@@ -1,6 +1,91 @@
-> Last updated: gesture-based undo/redo history, real menu bar, working fullscreen/mixer controls, and honest disabled states for no-op actions.
+> Last updated: timeline usability pass (time ruler, +V/+A in the ruler corner, cross-track drag,
+> resizable panels, waveforms on every track), ElevenLabs v4, live Ollama model list, and recording
+> hardening (finalize/remux, loopback audio, per-monitor capture).
 > Project: Clipper — a Filmora 15-inspired AI video editor (NLE)
 > Stack: React + TypeScript + Tailwind CSS, Tauri, Rust, FFmpeg
+
+---
+
+## 📍 Pick up here (session handoff)
+
+**State at HEAD:** working tree clean. Verified locally: `npm run typecheck`, **258 Jest**
+(17 suites), `npm run build`, **74 Playwright** (mock project), **102 Rust** (+1 ignored
+real-render test), `cargo clippy --all-targets --all-features` = 0 warnings, and **48 MCP
+tools** with a parity test that every tool has a handler (the standalone server asserts the
+same count).
+
+### What works end to end
+
+- **Editing** — import (dialog + drag/drop), timeline playback, trim / move / **cross-track
+  drag**, split, duplicate, delete, grouping, undo/redo (gesture-coalesced), keyframes,
+  transitions, effects and filters, caption burn-in, export with the full audio mix, proxies,
+  and cached thumbnails/waveforms.
+- **Timeline UI** — adaptive **time ruler** (labels never collide at any zoom), **+V / +A** in
+  the ruler corner, delete a track **with its clips** (undoable; the last track is protected),
+  mute / hide / lock / solo, **resizable panels** via splitters, and **waveforms on every
+  track** — video clips included, sliced to the trimmed range, dimmed when the track is muted.
+- **Recording** — screen / webcam / mic, **per-monitor** capture, **system audio through a
+  loopback device** (Stereo Mix, VB-Cable detected and offered first, auto-selected), capture
+  written to Matroska then remuxed to MP4 after waiting for FFmpeg to close, `<name>-ffmpeg.log`
+  kept for diagnosis, and a take with no video track is refused instead of imported blank.
+- **AI** — Director chat with an auto-growing composer (Enter sends, Shift+Enter newlines),
+  **Ollama models read from the server**, fal.ai with free-text model ids, ElevenLabs with
+  voices by common name (tolerant `/voices` parsing), **v4 / v4 Turbo**, and **the per-voice
+  settings saved on elevenlabs.io**, plus edit-by-text, the transcript panel, styled captions,
+  motion-graphic templates and whole-composition rendering.
+- **Graphics** — HyperFrames templates (lower third, title card, stat, grain, vignette) with
+  vendored GSAP; `render_captions` for designed captions; `render_composition` for
+  Director-authored intros/outros/promos (see `docs/promo-brief.md`, `PROMO_PROMPT.md`).
+
+### Known gaps, in the order I would take them
+
+1. **Waveform readability at the extremes** — the strip height is fixed, so clips under ~1 s
+   read as a sliver and high zoom leaves the bars sparse. Scale bar width with zoom, or hide
+   the strip below a pixel threshold.
+2. **Surface Ollama fetch failures** — if `GET /api/tags` fails the picker silently falls back
+   to the built-in list; say why instead.
+3. **Show the account's voice settings** — `get_elevenlabs_voice_settings` exists and nothing
+   calls it. Display the website's stability/similarity/style (read-only, or as slider seeds).
+4. **v4 tag vocabulary** — the Director's guidance comes from the docs; a rejected tag form
+   surfaces as an HTTP 400. Pin the accepted phrasing once one is seen.
+5. **Long-take recording** — verified with a 3 s take only; a multi-minute take's
+   finalize/remux has not been exercised here.
+6. **Real composition render** — validation and asset staging are unit-tested, but an actual
+   Director-authored promo through the CLI is not, and video *inside* a composition may show a
+   frozen frame (the framework seeks the timeline, not the `<video>` element).
+7. **Panel sizes are not persisted** between sessions.
+8. **Chat composer fallback** — engines without `field-sizing` use the JS measuring path, which
+   no test exercises.
+
+### Needs your machine or accounts
+
+- **System audio** requires **Stereo Mix** enabled (Windows: Sound settings → Recording →
+  right-click → Show Disabled Devices) or a virtual cable such as VB-Cable. The app cannot
+  enable it for you.
+- **A longer recording** (a minute or more) should be tried once to confirm the finalize path.
+- **Paid paths**: fal.ai generation and ElevenLabs synthesis cost money. Request shapes are
+  tested; billed runs are not.
+
+### Where things live
+
+| Area | Files |
+| --- | --- |
+| Timeline UI | `src/components/FilmoraTimeline.tsx`, `TrackHeader.tsx`, `Splitter.tsx`, `AudioWaveform.tsx`, `src/lib/timelineRuler.ts`, `src/lib/waveformPeaks.ts` |
+| Store | `src/store/projectStore.ts` (history, tracks, clips, captions, transitions) |
+| Recorder | `src/components/RecordingPanel.tsx`, `src/lib/recordingSources.ts`, `src-tauri/src/media_engine.rs` |
+| Voice | `src/components/VoiceoverPanel.tsx`, `src-tauri/src/elevenlabs_client.rs` |
+| Graphics | `src-tauri/src/hyperframes.rs` (+ `src-tauri/vendor/gsap.min.js`), `src/components/TitlesLibrary.tsx` |
+| Tool layer | `mcp/tools.json` (48 tools), `src/services/toolRegistry.ts`, `src-tauri/src/mcp_tools.rs` |
+| Prompt docs | `PROMO_PROMPT.md`, `docs/promo-brief.md`, `docs/hyperframes-integration.md` |
+
+### Fast verification
+
+```bash
+npm run typecheck && npm test && npm run build
+npx playwright test --project=mock
+cd src-tauri && cargo test --all-targets && cargo clippy --all-targets --all-features
+cargo test --lib hyperframes -- --ignored --nocapture   # real render; needs Node + network
+```
 
 ---
 
@@ -230,7 +315,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 - [x] In-app `mcp_invoke_tool` Tauri command for `add_asset`, `add_clip`, `export_video`
 - [x] Standalone stdio MCP server binary (`mcp_server`)
   - JSON-RPC transport plus `ping`, `resources/*`, `prompts/list`, and `logging/setLevel` probes
-  - Proxies to the running app automatically, or serves 10 tools standalone
+  - Proxies to the running app automatically, or serves the catalog standalone (all 48 tools; a parity test asserts it)
 - [x] **Single shared tool manifest** (`mcp/tools.json`, version 1) compiled into the app *and* imported by the TypeScript registry, so Rust/TS can never drift
 - [x] **Schema-driven argument validation** in both languages: required fields, types, enums, numeric bounds, integer checks, and defaults, with errors that name the offending argument
 - [x] **Structured MCP results**: `content` + `structuredContent`, with `isError: true` for tool failures and JSON-RPC errors only for protocol problems
@@ -350,7 +435,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 ### MCP / AI
 
 - [x] Robust MCP tool layer: shared manifest, schema validation, structured results, per-tool timeouts, analysis tools (`search_transcripts`, `suggest_cuts`, `analyze_color`, `auto_color`, `smart_broll`), and sticker/template tools
-- [x] MCP bridge proxies to the live app; standalone server serves 10 tools without the app
+- [x] MCP bridge proxies to the live app; the standalone server serves the full catalog without the app (48 tools today)
 - [x] fal.ai video generation in AI Director — text-to-video and image-to-video generation, user-supplied API key stored in OS credential manager, prompt enhancement toggle, model/duration settings, and auto-import of generated clips to the timeline.
 - [x] fal.ai image generation, generation progress events, cost confirmation before generation, and fal tools exposed through the MCP bridge/standalone server.
 - [x] Image-to-video from the Media Bin — hover button on image assets generates a video via fal.ai using the preferred image-to-video model, prompts the user for an animation description, and imports the result into the media bin.
@@ -419,7 +504,7 @@ Build a desktop non-linear video editor that closely resembles the look and work
 | `npm run typecheck` | ✅ Passing (src + tests) |
 | `npm run build` | ✅ Passing |
 | `npm test` | ✅ 258 tests passing |
-| `npx playwright test --project=mock` | ✅ 59 tests passing |
+| `npx playwright test --project=mock` | ✅ 74 tests passing |
 | `cargo check` | ✅ Passing |
 | `cargo clippy --all-targets --all-features` | ✅ Passing |
 | `cargo test --all-targets` | ✅ 102 tests passing |

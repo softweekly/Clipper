@@ -2,6 +2,21 @@
 
 Welcome to **Clipper**. This document provides everything you need to get the project running, use the editor, and integrate it with AI agents.
 
+## 🆕 What changed recently
+
+- **Timeline** — the time ruler labels itself at any zoom; **+V / +A** in its corner add tracks;
+  deleting a track now deletes its clips too (undo restores both); clips drag onto other tracks of
+  the same kind; the source panel and timeline sizes are draggable; **every track with sound shows
+  a waveform**, trimmed clips included.
+- **Recording** — pick which monitor to capture, record system audio through a detected loopback
+  device, and get a real error (with FFmpeg's own words) instead of a blank clip when a take fails.
+- **Voiceovers** — **v4 and v4 Turbo** are selectable; by default the settings saved for the voice
+  on elevenlabs.io are used; the panel explains the inline script tags (`[whispers]`, `[laughs]`).
+- **AI Director** — Ollama models are read from your server; the prompt box grows as you type
+  (Enter sends, Shift+Enter adds a line); it knows how to direct a voiceover and how to author a
+  whole composition.
+- **fal.ai** — model ids are free text; paste the model page URL and it is reduced to the id.
+
 ## ⚙️ Installation & Setup
 
 ### 1. Prerequisites
@@ -494,7 +509,7 @@ cargo build --bin mcp_server
 cargo run --bin mcp_server     # speaks JSON-RPC over stdin/stdout
 ```
 
-- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (42 tools).
+- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (48 tools).
 - **When Clipper is running**, the standalone server detects the app's bridge port (`mcp-port.txt` in the local app-data folder) and proxies every call to the live project, credentials, and media engine.
 - **When Clipper is not running**, it serves the standalone subset (`get_media_metadata`, `get_environment_status`, `generate_captions`, `suggest_cuts`, `analyze_color`, `list_stickers`, `add_asset`, `add_clip`, `export_timeline`) against a small in-memory project, and returns a clear error for app-only tools.
 - Every call is validated against the manifest first: wrong argument names, types, enum values, or out-of-range numbers produce an error naming the argument.

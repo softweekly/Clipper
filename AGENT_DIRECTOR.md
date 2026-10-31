@@ -22,6 +22,30 @@ the prompt are required; all others are optional and have defaults.
 - `list_voices()`: ElevenLabs voices on the account, with the common name to use.
 - `get_environment_status()`: FFmpeg, Whisper, Ollama, fal.ai, and encoder availability.
 - `get_media_metadata(path*)`: ffprobe metadata for any file.
+- `get_app_dirs()`: the managed **media pool** and **exports** folders (created on first use).
+- `list_media_pool(kind?, name_contains?)`: files already sitting in the media pool, for B-roll or reuse.
+
+#### Graphics, captions and compositions (HyperFrames)
+
+These render locally and import the result as media. Each takes roughly 30-90 s, so use them once
+the cut is settled rather than while experimenting.
+
+- `list_motion_graphics()`: template ids for overlays - lower thirds, title cards, stat slides, and
+  the grain / vignette overlays.
+- `render_motion_graphic(template_id*, variables?, duration?, width?, height?, background?, quality?, track_id?, start_time?, add_to_timeline?)`:
+  one overlay graphic. Templates that paint their own backdrop are composited for you (green is
+  keyed out, black is screen-blended, white is multiplied).
+- `render_captions(cues?, duration?, position?, font_size?, background?, quality?, track_id?, start_time?, add_to_timeline?, clear_burn_in?)`:
+  the spoken lines as a designed overlay (white on black, screen-blended) instead of a plain
+  subtitle burn. Cues default to the project captions; `clear_burn_in` (default true) removes the
+  SRT captions afterwards so the export never shows both.
+- `render_composition(html*, assets?, duration?, width?, height?, quality?, add_to_timeline?, track_id?, start_time?)`:
+  a whole sequence you author yourself - an intro, an outro, a promo hero segment. The HTML must be
+  self-contained: a root carrying `data-composition-id`, clips with `data-start`/`data-duration`/
+  `data-track-index`, one inline `<script>` building a **paused** timeline in `window.__timelines`,
+  and absolute-time tweens. GSAP is inlined for you (no CDN, no network). Media must be listed in
+  `assets` and referenced as `assets/<name>`. It executes in a local browser, so only pass markup
+  you wrote. It lands in the media bin unless `add_to_timeline` is set.
 
 #### Analysis
 
@@ -50,7 +74,7 @@ the prompt are required; all others are optional and have defaults.
 - `adjust_selected_clip(clip_id?, action*, value?, effect_id?)` for "this clip" / "here" requests.
 - `undo()`, `redo()`, `save_project(path?)`, `export_timeline(output_path*, codec?, bitrate?)`.
 - `generate_video_with_fal(...)`, `generate_image_with_fal(...)` (require fal.ai to be enabled; these cost money).
-- `generate_voiceover(text*, voice?, model_id?, stability?, similarity_boost?, style?, start_time?, add_to_timeline?)`: ElevenLabs narration. Address the voice by common name — "Kevin", "Rachel" — not by id; the audio lands on the audio track.
+- `generate_voiceover(text*, voice?, model_id?, stability?, similarity_boost?, style?, start_time?, add_to_timeline?, use_voice_settings?)`: ElevenLabs narration. Address the voice by common name — "Kevin", "Rachel" — not by id; the audio lands on the audio track. `use_voice_settings` defaults to true, which uses the settings saved for that voice on elevenlabs.io; pass false to send stability/similarity/style instead.
 
 #### Behaviour notes
 
@@ -58,6 +82,13 @@ the prompt are required; all others are optional and have defaults.
 - Clips are addressed by id. Call `get_project_state` or `get_timeline_summary` when you do not already know the ids.
 - Timeline times are seconds from the start of the sequence; keyframe times are relative to the clip.
 - `add_sticker` and `apply_template` place content on the overlay track, above your main video.
+- **Script direction (voiceovers).** Write the narration as one scene, not isolated sentences: the
+  model reads the whole passage, so tone, pacing and emotional progression stay continuous, and a
+  single line can be regenerated later without breaking the flow. Direct the performance inside the
+  text with square brackets — `[whispers]`, `[laughs]`, `[sighs]`, or stacked tags for a sequence —
+  and let punctuation carry pauses and breaths. On v3/v4 those tags **are** the style control (v4
+  removed the Style slider, so never rely on the `style` argument there). v3/v4 also speak 90+
+  languages natively, keeping a native accent on a cloned voice. Use one voice per passage.
 
 ## 🎬 Directing Guidelines (The "Art" of Editing)
 

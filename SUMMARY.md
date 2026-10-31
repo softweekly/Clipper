@@ -4,6 +4,25 @@
 
 **Clipper** is an open-source Non-Linear Editor (NLE) inspired by Wondershare Filmora. It combines a modern React/TypeScript/Tailwind frontend, a Tauri + Rust native backend, and FFmpeg-based media processing. AI-driven automation is available through the in-app AI Director chat and the Model Context Protocol (MCP) server.
 
+## 🆕 Recently added
+
+- **Timeline usability** — adaptive time ruler, **+V / +A** track creation in the ruler corner,
+  delete a track *with its clips* (undoable), drag clips across same-kind tracks, resizable
+  panels, and **waveforms on every track** (video included, sliced to the trimmed range).
+- **Recording hardening** — per-monitor capture, system audio through a detected loopback device,
+  crash-safe Matroska capture remuxed to MP4, FFmpeg's log kept, and no more silently imported
+  blank takes.
+- **ElevenLabs v4 / v4 Turbo** — verified model ids, `style` correctly omitted on v4 (style comes
+  from inline tags), and **the per-voice settings saved on elevenlabs.io** used by default.
+- **Director script direction** — the tool description and prompt teach inline audio tags, writing
+  one scene, and multilingual output.
+- **Live Ollama models** — the picker reads `GET /api/tags`, so a locally pulled model is selectable.
+- **fal.ai** — model ids are free text (paste a model-page URL and it is reduced to the id) and the
+  suggested list was audited against fal (two dead ids, one wrong path and one private model removed).
+- **Graphics** — styled caption overlays, motion-graphic templates with vendored GSAP, and
+  `render_composition` for Director-authored intros/outros/promos.
+- **Chat composer** — grows with the text (Enter sends, Shift+Enter newlines).
+
 ## 🛠️ Technical Architecture
 
 ### 1. The Frontend (UI/UX)
@@ -33,7 +52,7 @@
 
 - **In-app bridge**: Chat panel sends project state to a configured LLM provider, parses the JSON tool-call response, and executes tools in the frontend.
 - **Standalone MCP server**: A stdio-based MCP server binary (`mcp_server`) exposes `tools/list` and `tools/call` and transparently proxies to the running app (falling back to a documented in-memory project when it is not running). It can be registered with MCP clients such as Claude Desktop.
-- **One tool catalog, two languages**: `mcp/tools.json` (37 tools) is compiled into the Rust app and imported by the TypeScript executor, so discovery, schemas, validation, defaults, and error messages are identical everywhere. Long-running tools get per-tool timeouts, and failures come back as `isError` results with actionable messages.
+- **One tool catalog, two languages**: `mcp/tools.json` (48 tools) is compiled into the Rust app and imported by the TypeScript executor, so discovery, schemas, validation, defaults, and error messages are identical everywhere. Long-running tools get per-tool timeouts, and failures come back as `isError` results with actionable messages.
 - **fal.ai integration**: Text-to-video, image-to-video, and text-to-image generation with secure API-key storage, prompt enhancement, progress events, cost confirmation, preferred model selection for each service, and automatic import of generated media. Image-to-video can be triggered directly from an image asset in the Media Bin.
 - **Selected-clip awareness**: The Director knows which timeline clip is selected and can apply commands like "shorten this", "add a zoom here", or "lower the volume" directly to it.
 - **Provider picker**: A searchable model dropdown supports Ollama, OpenAI, OpenRouter, Anthropic, and arbitrary custom model IDs, with provider-specific base URL and API key prompts. Settings persist in localStorage and sync to the Tauri backend.

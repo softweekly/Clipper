@@ -2,6 +2,21 @@
 
 This document outlines the testing strategy and verification procedures for **Clipper**. Because Clipper is a hybrid application involving a React frontend, a Rust backend, and external binaries (FFmpeg, Ollama), it requires a multi-layered testing approach.
 
+## ✅ Current suite at HEAD
+
+| Suite | Command | Result |
+| :--- | :--- | :--- |
+| TypeScript | `npm run typecheck` | clean |
+| Unit | `npx jest` | **258 tests**, 17 suites |
+| Build | `npm run build` | passing (~15 MB dist, includes MediaPipe wasm) |
+| End-to-end | `npx playwright test --project=mock` | **74 tests** |
+| Rust | `cargo test --all-targets` | **102 tests** (+1 ignored) |
+| Lint | `cargo clippy --all-targets --all-features` | 0 warnings |
+
+The ignored Rust tests are opt-in and hit the outside world: the HyperFrames real-render check
+(`cargo test --lib hyperframes -- --ignored`) needs Node and network, and the ElevenLabs probe was
+removed. Nothing in the default run depends on a network, a GPU, or a paid key.
+
 ## 🧪 Testing Layers
 
 ### 1. Environment Smoke Tests
@@ -161,7 +176,7 @@ bridge/server, and the TypeScript executor. All three read the same
 
 | Test | Command | Expected |
 | :--- | :--- | :--- |
-| Manifest integrity | `cargo test --lib mcp_tools` | ≥30 tools, unique names, every tool has an object schema and a real description |
+| Manifest integrity | `cargo test --lib mcp_tools` | 48 tools with unique names, every tool has an object schema and a real description, and every tool has a handler (parity test) |
 | Read-only flags | `cargo test --lib mcp_tools` | `get_project_state`/`search_transcripts` marked read-only, `add_clip` not |
 | Required arguments | `cargo test --lib mcp_tools` | Missing required argument names the argument |
 | Defaults | `cargo test --lib mcp_tools` | Declared defaults are filled in |
