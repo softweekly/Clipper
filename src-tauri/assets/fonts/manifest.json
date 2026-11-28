@@ -1,0 +1,34 @@
+{
+  "Basement Grotesque": {
+    "900": "BasementGrotesque-900.otf",
+    "default": "BasementGrotesque-900.otf"
+  },
+  "Chivo Mono": {
+    "400": "ChivoMono-400.ttf",
+    "700": "ChivoMono-700.ttf",
+    "default": "ChivoMono-400.ttf"
+  },
+  "Lato": {
+    "400": "Lato-400.ttf",
+    "700": "Lato-700.ttf",
+    "default": "Lato-400.ttf"
+  },
+  "Monoton": {
+    "400": "Monoton-400.ttf",
+    "default": "Monoton-400.ttf"
+  },
+  "Poppins": {
+    "300": "Poppins-300.ttf",
+    "400": "Poppins-400.ttf",
+    "500": "Poppins-500.ttf",
+    "600": "Poppins-600.ttf",
+    "700": "Poppins-700.ttf",
+    "800": "Poppins-800.ttf",
+    "900": "Poppins-900.ttf",
+    "default": "Poppins-400.ttf"
+  },
+  "Roboto": {
+    "400": "Roboto-400.ttf",
+    "default": "Roboto-400.ttf"
+  }
+}

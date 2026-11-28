@@ -47,6 +47,11 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     selectedClipIds,
     selectClip,
     clearSelection,
+    updateClip,
+    rippleTrimClip,
+    rollTrimClips,
+    slipClip,
+    slideClip,
   } = useProjectStore();
 
   const BASE_PIXELS_PER_SECOND = 40;
@@ -57,14 +62,23 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
   const trackRowsRef = useRef<HTMLDivElement>(null);
   const [draggingClip, setDraggingClip] = useState<{
     id: string;
-    type: "move" | "trim-start" | "trim-end";
+    type:
+      | "move"
+      | "trim-start"
+      | "trim-end"
+      | "ripple-start"
+      | "ripple-end"
+      | "slip"
+      | "slide"
+      | "roll";
+    edge: "start" | "end" | null;
     initialX: number;
     initialStartTime: number;
     initialDuration: number;
+    initialOffset: number;
+    initialSpeed: number;
   } | null>(null);
   const [lastSelectedClipId, setLastSelectedClipId] = useState<string | null>(null);
-  // A clip drag is a single undo step, so the history transaction stays open
-  // until the pointer is released.
   const dragTransactionRef = useRef(false);
 
   const [draggingPlayhead, setDraggingPlayhead] = useState(false);
@@ -162,13 +176,36 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     e.stopPropagation();
     if (isTrackLocked(clipId)) return;
 
+    const clip = timeline.tracks
+      .flatMap((track) => track.clips)
+      .find((c) => c.id === clipId);
+    if (!clip) return;
+
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const edgeThreshold = 8;
 
-    let type: "move" | "trim-start" | "trim-end" = "move";
-    if (x < edgeThreshold) type = "trim-start";
-    else if (x > rect.width - edgeThreshold) type = "trim-end";
+    let type:
+      | "move"
+      | "trim-start"
+      | "trim-end"
+      | "ripple-start"
+      | "ripple-end"
+      | "slip"
+      | "slide"
+      | "roll" = "move";
+    let edge: "start" | "end" | null = null;
+    if (x < edgeThreshold) {
+      edge = "start";
+      type = e.shiftKey ? "ripple-start" : e.altKey ? "roll" : "trim-start";
+    } else if (x > rect.width - edgeThreshold) {
+      edge = "end";
+      type = e.shiftKey ? "ripple-end" : e.altKey ? "roll" : "trim-end";
+    } else if (e.altKey) {
+      type = "slip";
+    } else if (e.ctrlKey || e.metaKey) {
+      type = "slide";
+    }
 
     beginHistoryTransaction(`drag:${clipId}`);
     dragTransactionRef.current = true;
@@ -176,10 +213,125 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     setDraggingClip({
       id: clipId,
       type,
+      edge,
       initialX: e.clientX,
       initialStartTime: startTime,
       initialDuration: duration,
+      initialOffset: clip.offset,
+      initialSpeed: clip.speed ?? 1,
     });
+  };
+
+  const moveDraggedClip = (
+    e: React.MouseEvent,
+    drag: NonNullable<typeof draggingClip>,
+    deltaTime: number,
+  ) => {
+    const rawTime = drag.initialStartTime + deltaTime;
+    const { time: snappedTime, line } = snapTime(rawTime, drag.id);
+    setSnapLine(line);
+
+    // Dropping onto another track of the same kind moves the clip across.
+    const rows = trackRowsRef.current?.getBoundingClientRect();
+    const sourceTrack = timeline.tracks.find((track) =>
+      track.clips.some((clip) => clip.id === drag.id),
+    );
+    if (rows && sourceTrack) {
+      const offsetY = e.clientY - rows.top;
+      let top = 0;
+      for (const track of timeline.tracks) {
+        const height = track.type === "audio" ? 60 : 72;
+        const withinRow = offsetY >= top && offsetY < top + height;
+        if (withinRow && track.id !== sourceTrack.id) {
+          const sameKind = track.type === sourceTrack.type;
+          if (sameKind && !track.locked && !sourceTrack.locked) {
+            moveClipToTrack(drag.id, track.id, snappedTime);
+            return;
+          }
+        }
+        top += height;
+      }
+    }
+
+    moveClip(drag.id, snappedTime);
+  };
+
+  const trimClipStart = (drag: NonNullable<typeof draggingClip>, deltaTime: number) => {
+    const rawStart = Math.max(0, drag.initialStartTime + deltaTime);
+    const { time: snappedStart, line } = snapTime(rawStart, drag.id);
+    setSnapLine(line);
+    const shift = snappedStart - drag.initialStartTime;
+    const newDuration = Math.max(0.1, drag.initialDuration - shift);
+    updateClip(drag.id, {
+      startTime: snappedStart,
+      offset: Math.max(0, drag.initialOffset + shift * drag.initialSpeed),
+      duration: newDuration,
+    });
+  };
+
+  const trimClipEnd = (drag: NonNullable<typeof draggingClip>, deltaTime: number) => {
+    const rawEnd = drag.initialStartTime + drag.initialDuration + deltaTime;
+    const { time: snappedEnd, line } = snapTime(rawEnd, drag.id);
+    setSnapLine(line);
+    updateClipDuration(
+      drag.id,
+      Math.max(0.1, snappedEnd - drag.initialStartTime),
+    );
+  };
+
+  const rippleTrimStart = (drag: NonNullable<typeof draggingClip>, deltaTime: number) => {
+    const rawStart = Math.max(0, drag.initialStartTime + deltaTime);
+    const { time: snappedStart, line } = snapTime(rawStart, drag.id);
+    setSnapLine(line);
+    const shift = snappedStart - drag.initialStartTime;
+    const newDuration = Math.max(0.1, drag.initialDuration - shift);
+    rippleTrimClip(drag.id, "start", newDuration);
+  };
+
+  const rippleTrimEnd = (drag: NonNullable<typeof draggingClip>, deltaTime: number) => {
+    const rawEnd = drag.initialStartTime + drag.initialDuration + deltaTime;
+    const { time: snappedEnd, line } = snapTime(rawEnd, drag.id);
+    setSnapLine(line);
+    rippleTrimClip(
+      drag.id,
+      "end",
+      Math.max(0.1, snappedEnd - drag.initialStartTime),
+    );
+  };
+
+  const slideDraggedClip = (drag: NonNullable<typeof draggingClip>, deltaTime: number) => {
+    const rawStart = Math.max(0, drag.initialStartTime + deltaTime);
+    const { time: snappedStart, line } = snapTime(rawStart, drag.id);
+    setSnapLine(line);
+    slideClip(drag.id, snappedStart);
+  };
+
+  const rollTrimAtClip = (drag: NonNullable<typeof draggingClip>, deltaTime: number) => {
+    const track = timeline.tracks.find((t) =>
+      t.clips.some((c) => c.id === drag.id),
+    );
+    const clip = track?.clips.find((c) => c.id === drag.id);
+    if (!track || !clip) return;
+    const epsilon = 1e-3;
+    const left =
+      drag.edge === "end"
+        ? clip
+        : track.clips.find(
+            (c) =>
+              c.id !== clip.id &&
+              Math.abs(c.startTime + c.duration - clip.startTime) < epsilon,
+          );
+    const right =
+      drag.edge === "start"
+        ? clip
+        : track.clips.find(
+            (c) =>
+              c.id !== clip.id &&
+              Math.abs(c.startTime - (clip.startTime + clip.duration)) < epsilon,
+          );
+    if (left && right && left.id !== right.id) {
+      rollTrimClips(left.id, right.id, deltaTime);
+    }
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
@@ -189,58 +341,32 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     }
     if (!draggingClip || isTrackLocked(draggingClip.id)) return;
 
-    const deltaX = e.clientX - draggingClip.initialX;
-    const deltaTime = deltaX / PIXELS_PER_SECOND;
-
-    if (draggingClip.type === "move") {
-      const rawTime = draggingClip.initialStartTime + deltaTime;
-      const { time: snappedTime, line } = snapTime(rawTime, draggingClip.id);
-      setSnapLine(line);
-
-      // Dropping onto another track of the same kind moves the clip across.
-      const rows = trackRowsRef.current?.getBoundingClientRect();
-      const sourceTrack = timeline.tracks.find((track) =>
-        track.clips.some((clip) => clip.id === draggingClip.id),
-      );
-      if (rows && sourceTrack) {
-        const offsetY = e.clientY - rows.top;
-        let top = 0;
-        for (const track of timeline.tracks) {
-          const height = track.type === "audio" ? 60 : 72;
-          const withinRow = offsetY >= top && offsetY < top + height;
-          if (withinRow && track.id !== sourceTrack.id) {
-            const sameKind = track.type === sourceTrack.type;
-            if (sameKind && !track.locked && !sourceTrack.locked) {
-              moveClipToTrack(draggingClip.id, track.id, snappedTime);
-              return;
-            }
-          }
-          top += height;
-        }
-      }
-
-      moveClip(draggingClip.id, snappedTime);
-    } else if (draggingClip.type === "trim-start") {
-      const rawStart = Math.max(
-        0,
-        draggingClip.initialStartTime + deltaTime,
-      );
-      const { time: snappedStart, line } = snapTime(rawStart, draggingClip.id);
-      setSnapLine(line);
-      const durationDiff = draggingClip.initialStartTime - snappedStart;
-      updateClipDuration(
-        draggingClip.id,
-        Math.max(0.1, draggingClip.initialDuration + durationDiff),
-      );
-      moveClip(draggingClip.id, snappedStart);
-    } else if (draggingClip.type === "trim-end") {
-      const rawEnd = draggingClip.initialStartTime + draggingClip.initialDuration + deltaTime;
-      const { time: snappedEnd, line } = snapTime(rawEnd, draggingClip.id);
-      setSnapLine(line);
-      updateClipDuration(
-        draggingClip.id,
-        Math.max(0.1, snappedEnd - draggingClip.initialStartTime),
-      );
+    const deltaTime = (e.clientX - draggingClip.initialX) / PIXELS_PER_SECOND;
+    switch (draggingClip.type) {
+      case "move":
+        moveDraggedClip(e, draggingClip, deltaTime);
+        return;
+      case "trim-start":
+        trimClipStart(draggingClip, deltaTime);
+        return;
+      case "trim-end":
+        trimClipEnd(draggingClip, deltaTime);
+        return;
+      case "ripple-start":
+        rippleTrimStart(draggingClip, deltaTime);
+        return;
+      case "ripple-end":
+        rippleTrimEnd(draggingClip, deltaTime);
+        return;
+      case "slip":
+        slipClip(draggingClip.id, deltaTime * draggingClip.initialSpeed);
+        return;
+      case "slide":
+        slideDraggedClip(draggingClip, deltaTime);
+        return;
+      case "roll":
+        rollTrimAtClip(draggingClip, deltaTime);
+        return;
     }
   };
 
@@ -267,7 +393,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
       return;
     }
 
-    // Audio-only media belongs on audio tracks, everything else on video tracks.
     const audioAsset = asset.type === "audio";
     if (audioAsset !== (targetTrack.type === "audio")) {
       clearDraggedAssetId();
@@ -282,7 +407,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
     addClipToTrack(trackId, {
       assetId: asset.id,
       startTime,
-      // Still images report no duration from ffprobe; give them an editable default.
       duration:
         asset.duration > 0
           ? asset.duration
@@ -414,10 +538,8 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
         onClick={handleRulerClick}
         onMouseDown={handleRulerMouseDown}
       >
-        {/* The corner of the ruler: where new tracks are added. */}
         <div
           data-testid="add-track-controls"
-          // The ruler scrubs the playhead on click; adding a track must not.
           onClick={(event) => event.stopPropagation()}
           onMouseDown={(event) => event.stopPropagation()}
           className={`absolute top-0 left-0 h-full w-[${TRACK_HEADER_WIDTH}px] flex items-center justify-center gap-1 border-r border-[#2a2a2a] bg-[#121212] z-10`}
@@ -461,7 +583,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
               {tick.label && <span className="block mt-0.5">{tick.label}</span>}
             </div>
           ))}
-          {/* Total length, so the end of the sequence is visible at a glance. */}
           <div
             className="absolute top-0 bottom-0 w-px bg-[#444]"
             style={{ left: duration * PIXELS_PER_SECOND }}
@@ -607,7 +728,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                           G
                         </div>
                       )}
-                      {/* Waveform: every clip that carries sound, not just audio tracks */}
                       {asset && (asset.type === "video" || asset.type === "audio") && (
                         <div
                           className="absolute inset-x-0 bottom-0 pointer-events-none"
@@ -621,12 +741,12 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                             duration={clip.duration}
                             sourceDuration={asset.duration}
                             speed={clip.speed ?? 1}
+                            speedClip={clip}
                             muted={Boolean(track.muted)}
                           />
                         </div>
                       )}
 
-                      {/* Filmstrip thumbnails */}
                       {asset?.path && asset.type === "video" ? (
                         <ClipFilmstrip
                           path={asset.path}
@@ -650,18 +770,15 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                         </div>
                       )}
 
-                      {/* Clip label */}
                       <div className="absolute inset-0 flex items-center px-2 z-10">
                         <span className="text-[10px] font-medium text-white truncate drop-shadow">
                           {asset?.name || clip.assetId}
                         </span>
                       </div>
 
-                      {/* Trim handles */}
                       <div className="absolute left-0 top-0 bottom-0 w-2 cursor-w-resize bg-white/10 hover:bg-white/25 z-20" />
                       <div className="absolute right-0 top-0 bottom-0 w-2 cursor-e-resize bg-white/10 hover:bg-white/25 z-20" />
 
-                      {/* Transition handle */}
                       {isAdjacent && (
                         <button
                           onClick={(e) => {
@@ -682,7 +799,6 @@ export const FilmoraTimeline: React.FC<FilmoraTimelineProps> = ({
                   );
                 })}
 
-                {/* Caption segments */}
                 {track.type === "caption" &&
                   captions.map((caption) => (
                     <div

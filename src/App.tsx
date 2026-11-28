@@ -31,8 +31,11 @@ import {
 } from "./lib/timelineActions";
 import { HotkeysDialog } from "./components/HotkeysDialog";
 import { MenuBar, type MenuDefinition } from "./components/MenuBar";
+import { ReferenceBankPanel } from "./components/ReferenceBankPanel";
 import { VoiceoverPanel } from "./components/VoiceoverPanel";
 import { TranscriptPanel } from "./components/TranscriptPanel";
+import { ProjectDashboard } from "./components/ProjectDashboard";
+import { SceneBrowser } from "./components/SceneBrowser";
 import { formatCombo } from "./lib/hotkeys";
 import { useHotkeyStore } from "./store/hotkeyStore";
 import { projectService } from "./services/projectService";
@@ -57,10 +60,12 @@ import {
   Keyboard,
   AudioLines,
   Subtitles,
+  BookOpen,
 } from "lucide-react";
 
 type TopTab =
   | "media"
+  | "scenes"
   | "audio"
   | "titles"
   | "transcript"
@@ -70,13 +75,22 @@ type TopTab =
   | "stickers"
   | "templates"
   | "voiceover"
-  | "record";
+  | "record"
+  | "references";
 
 export const App: React.FC = () => {
   const [activeTopTab, setActiveTopTab] = useState<TopTab>("media");
   const [viewerMode, setViewerMode] = useState<"single" | "dual">("single");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isDashboardOpen, setIsDashboardOpen] = useState(false);
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [currentPath, setCurrentPath] = useState<string | null>(() => {
+    try {
+      return projectService.getAutosavePath();
+    } catch {
+      return null;
+    }
+  });
   const [isMixerOpen, setIsMixerOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
@@ -97,6 +111,7 @@ export const App: React.FC = () => {
           falModel: parsed.falModel ?? "fal-ai/luma-dream-machine",
           falImageModel: parsed.falImageModel ?? "fal-ai/flux/dev",
           falImageToVideoModel: parsed.falImageToVideoModel ?? "fal-ai/luma-dream-machine",
+          falUpscaleModel: parsed.falUpscaleModel ?? "fal-ai/topaz/upscale/video",
           falEnhancePrompt: parsed.falEnhancePrompt ?? true,
           falDefaultDuration: parsed.falDefaultDuration ?? 5,
           elevenLabsEnabled: parsed.elevenLabsEnabled ?? false,
@@ -106,6 +121,8 @@ export const App: React.FC = () => {
           elevenLabsSimilarity: parsed.elevenLabsSimilarity ?? 0.75,
           elevenLabsStyle: parsed.elevenLabsStyle ?? 0,
           elevenLabsUseAccountSettings: parsed.elevenLabsUseAccountSettings ?? true,
+          headlessBackendEnabled: parsed.headlessBackendEnabled ?? false,
+          headlessBackendUrl: parsed.headlessBackendUrl ?? "http://127.0.0.1:8000",
         };
       }
     } catch {
@@ -121,6 +138,7 @@ export const App: React.FC = () => {
       falModel: "fal-ai/luma-dream-machine",
       falImageModel: "fal-ai/flux/dev",
       falImageToVideoModel: "fal-ai/luma-dream-machine",
+      falUpscaleModel: "fal-ai/topaz/upscale/video",
       falEnhancePrompt: true,
       falDefaultDuration: 5,
       elevenLabsEnabled: false,
@@ -130,6 +148,8 @@ export const App: React.FC = () => {
       elevenLabsSimilarity: 0.75,
       elevenLabsStyle: 0,
       elevenLabsUseAccountSettings: true,
+      headlessBackendEnabled: false,
+      headlessBackendUrl: "http://127.0.0.1:8000",
     };
   });
 
@@ -163,6 +183,7 @@ export const App: React.FC = () => {
     playheadPosition,
     addAsset,
     mediaBin,
+    referenceBank,
     resolution,
     name,
     loadProject: loadProjectState,
@@ -204,6 +225,7 @@ export const App: React.FC = () => {
         resolution,
         timeline,
         mediaBin,
+        referenceBank,
         captions,
         transitions,
         masterVolume: 1,
@@ -215,7 +237,7 @@ export const App: React.FC = () => {
     }, 400);
 
     return () => clearTimeout(timer);
-  }, [timeline, mediaBin, captions, transitions, resolution, name]);
+  }, [timeline, mediaBin, referenceBank, captions, transitions, resolution, name]);
 
   // Generate edit proxies for heavy (4K+) sources in the background so the
   // preview stays responsive without manual "Proxy" clicks.
@@ -264,6 +286,35 @@ export const App: React.FC = () => {
     };
   }, [selectedClipId, aiSettings]);
 
+  // Offer to restore an autosave left behind by a crash or force-quit.
+  useEffect(() => {
+    let cancelled = false;
+    const checkRecovery = async () => {
+      const snapshots = await projectService.getRecoverySnapshots();
+      if (cancelled || snapshots.length === 0) return;
+
+      const latest = snapshots[0];
+      const when = new Date(latest.modifiedAt * 1000).toLocaleString();
+      const accepted = window.confirm(
+        `Clipper found an unsaved autosave from ${when}.\n\nRestore it?`,
+      );
+      if (cancelled) return;
+
+      if (accepted) {
+        const recovered = await projectService.loadRecoverySnapshot(latest);
+        if (recovered) {
+          useProjectStore.getState().loadProject(recovered);
+        }
+      } else {
+        await projectService.clearRecoverySnapshots();
+      }
+    };
+    void checkRecovery();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Autosave every 60 seconds when the project has content.
   useEffect(() => {
     const hasContent = timeline.tracks.some((t) => t.clips.length > 0) || mediaBin.length > 0;
@@ -276,6 +327,7 @@ export const App: React.FC = () => {
         resolution,
         timeline,
         mediaBin,
+        referenceBank,
         captions,
         transitions,
         masterVolume: 1,
@@ -284,7 +336,7 @@ export const App: React.FC = () => {
     }, 60000);
 
     return () => clearInterval(id);
-  }, [timeline, mediaBin, resolution, name, captions]);
+  }, [timeline, mediaBin, referenceBank, resolution, name, captions]);
 
   const handleImport = useCallback((assets: MediaAsset[]) => {
     for (const asset of assets) {
@@ -316,11 +368,15 @@ export const App: React.FC = () => {
         resolution,
         timeline,
         mediaBin,
+        referenceBank,
         captions,
         transitions,
         masterVolume: 1,
       };
-      await projectService.saveProject(state);
+      const savedPath = await projectService.saveProject(state);
+      if (savedPath) {
+        setCurrentPath(savedPath);
+      }
     } catch (e) {
       alert("Save failed: " + e);
     }
@@ -361,6 +417,7 @@ export const App: React.FC = () => {
       if (state) {
         loadProjectState(state);
         setRecentProjects(projectService.getRecentProjects());
+        setCurrentPath(projectService.getAutosavePath());
       }
     } catch (e) {
       alert("Load failed: " + e);
@@ -373,6 +430,7 @@ export const App: React.FC = () => {
       if (state) {
         loadProjectState(state);
         setRecentProjects(projectService.getRecentProjects());
+        setCurrentPath(path);
       }
     } catch (e) {
       alert("Load failed: " + e);
@@ -395,6 +453,11 @@ export const App: React.FC = () => {
               resetProject();
             }
           },
+        },
+        {
+          id: "dashboard",
+          label: "Project Dashboard…",
+          onSelect: () => setIsDashboardOpen(true),
         },
         { id: "open", label: "Open Project…", onSelect: () => void handleLoad() },
         {
@@ -541,6 +604,7 @@ export const App: React.FC = () => {
 
   const topTabs: { id: TopTab; label: string; icon: React.ElementType }[] = [
     { id: "media", label: "Media", icon: Film },
+    { id: "scenes", label: "Scenes", icon: Clapperboard },
     { id: "audio", label: "Audio", icon: Music },
     { id: "titles", label: "Titles", icon: Type },
     { id: "transcript", label: "Transcript", icon: Subtitles },
@@ -549,6 +613,7 @@ export const App: React.FC = () => {
     { id: "filters", label: "Filters", icon: Image },
     { id: "stickers", label: "Stickers", icon: Clapperboard },
     { id: "templates", label: "Templates", icon: Layers },
+    { id: "references", label: "Refs", icon: BookOpen },
     { id: "voiceover", label: "Voiceover", icon: AudioLines },
     { id: "record", label: "Record", icon: Monitor },
   ];
@@ -700,6 +765,7 @@ export const App: React.FC = () => {
               onOpenRecord={() => setActiveTopTab("record")}
             />
           )}
+          {activeTopTab === "scenes" && <SceneBrowser />}
           {activeTopTab === "audio" && <AudioLibrary selectedClipId={selectedClipId} />}
           {activeTopTab === "titles" && <TitlesLibrary />}
           {activeTopTab === "transcript" && (
@@ -720,9 +786,11 @@ export const App: React.FC = () => {
               style={aiSettings.elevenLabsStyle ?? 0}
               useAccountSettings={aiSettings.elevenLabsUseAccountSettings ?? true}
               onOpenSettings={() => setIsSettingsOpen(true)}
+              selectedClipId={selectedClipId}
             />
           )}
           {activeTopTab === "record" && <RecordingPanel />}
+          {activeTopTab === "references" && <ReferenceBankPanel />}
         </aside>
 
         <Splitter
@@ -760,6 +828,7 @@ export const App: React.FC = () => {
             onZoomOut={() => setTimelineZoom((z) => Math.max(z / 1.25, 0.25))}
             falEnabled={aiSettings.falEnabled}
             falImageToVideoModel={aiSettings.falImageToVideoModel}
+            falUpscaleModel={aiSettings.falUpscaleModel}
             falDefaultDuration={aiSettings.falDefaultDuration}
             falEnhancePrompt={aiSettings.falEnhancePrompt}
           />
@@ -839,6 +908,40 @@ export const App: React.FC = () => {
       </footer>
 
       <HotkeysDialog isOpen={isHotkeysOpen} onClose={() => setIsHotkeysOpen(false)} />
+
+      <ProjectDashboard
+        isOpen={isDashboardOpen}
+        onClose={() => setIsDashboardOpen(false)}
+        currentState={{
+          id: "project-1",
+          name,
+          resolution,
+          timeline,
+          mediaBin,
+          referenceBank,
+          captions,
+          transitions,
+          masterVolume: 1,
+        }}
+        currentPath={currentPath}
+        onOpenProject={async (path) => {
+          const state = await projectService.loadProjectAtPath(path);
+          if (state) {
+            loadProjectState(state);
+            setCurrentPath(path);
+            setIsDashboardOpen(false);
+          } else {
+            window.alert(`Could not open project:\n${path}`);
+          }
+        }}
+        onNewProject={() => {
+          if (window.confirm("Discard the current project and start a new one?")) {
+            resetProject();
+            setCurrentPath(null);
+            setIsDashboardOpen(false);
+          }
+        }}
+      />
 
       <SettingsModal
         isOpen={isSettingsOpen}

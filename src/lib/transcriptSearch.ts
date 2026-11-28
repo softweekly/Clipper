@@ -1,18 +1,7 @@
 import type { TranscriptionSegment } from "../types/project";
 
-/**
- * Transcript matching for text-based editing.
- *
- * Whisper transcripts are imperfect ("It's bad" may come back as "its bad" or
- * "it is bad"), and users type phrases without punctuation. Matching therefore
- * normalises text and, by default, tolerates a small token-level difference so a
- * phrase still lands on the right moment.
- */
-
 export interface TranscriptToken {
-  /** Normalised word used for comparison. */
   word: string;
-  /** Original spelling, for display. */
   raw: string;
   start: number;
   end: number;
@@ -22,20 +11,15 @@ export interface TranscriptMatch {
   start: number;
   end: number;
   text: string;
-  /** 1 = exact token match, lower values allow typos. */
   score: number;
 }
 
 export interface FindOptions {
-  /** Tolerate small differences (default true). */
   fuzzy?: boolean;
-  /** Minimum similarity for fuzzy matches (0..1, default 0.72). */
   minScore?: number;
-  /** Maximum matches to return (default 500). */
   limit?: number;
 }
 
-/** Lowercase, drop punctuation/apostrophes, collapse whitespace. */
 export function normalizeText(text: string): string {
   return text
     .toLowerCase()
@@ -50,12 +34,6 @@ function words(text: string): string[] {
   return normalized ? normalized.split(" ") : [];
 }
 
-/**
- * Flatten a transcript into timed tokens.
- *
- * Segment timing is distributed across its words by word length, which is
- * accurate enough for cutting and avoids needing word-level timestamps.
- */
 export function tokenizeTranscript(segments: TranscriptionSegment[]): TranscriptToken[] {
   const tokens: TranscriptToken[] = [];
 
@@ -101,14 +79,6 @@ function characterDistance(left: string, right: string): number {
   return table[left.length][right.length];
 }
 
-/**
- * Find every time a phrase is spoken.
- *
- * Comparison ignores case, punctuation, and whitespace, so Whisper's
- * "It's bad." / "Its bad" / "It is bad" all match a query of "it's bad". A
- * token window may stretch or shrink by two words, which covers split or merged
- * words, and the score reports how close the match is.
- */
 export function findTranscriptMatches(
   segments: TranscriptionSegment[],
   query: string,
@@ -162,11 +132,9 @@ export function findTranscriptMatches(
       score: Math.min(1, Math.max(0, chosen.score)),
     });
 
-    // Consume the matched words so one phrase yields one hit.
     index += chosen.size - 1;
   }
 
-  // Collapse overlapping hits, keeping the best score.
   const chosenMatches: TranscriptMatch[] = [];
   for (const candidate of candidates.sort((a, b) => a.start - b.start || b.score - a.score)) {
     const previous = chosenMatches[chosenMatches.length - 1];
@@ -183,16 +151,9 @@ export function findTranscriptMatches(
 export interface SourceWindow {
   start: number;
   end: number;
-  /** Matches that produced (or merged into) this window. */
   matchCount: number;
 }
 
-/**
- * Expand matches into source-time windows, merging overlaps.
- *
- * `before`/`after` are handles around each hit; when two windows overlap (common
- * with generous handles) the union is used so footage is never duplicated.
- */
 export function buildSourceWindows(
   matches: TranscriptMatch[],
   before: number,
@@ -221,14 +182,12 @@ export function buildSourceWindows(
   return windows;
 }
 
-/** Clamp `[start, end]` source ranges to a clip's visible span. */
 export function intersectWindows(
   windows: SourceWindow[],
   clipOffset: number,
-  clipDuration: number,
-  speed: number,
+  sourceSpan: number,
 ): { start: number; end: number }[] {
-  const sourceEnd = clipOffset + clipDuration * speed;
+  const sourceEnd = clipOffset + Math.max(0, sourceSpan);
   return windows
     .map((window) => ({
       start: Math.max(window.start, clipOffset),

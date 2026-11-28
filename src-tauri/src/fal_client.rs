@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const FAL_QUEUE_BASE: &str = "https://queue.fal.run";
+/// Topaz's video upscaler. Model ids stay free text (see `falModels.ts`), so this
+/// is only the default suggestion.
+pub const DEFAULT_UPSCALE_MODEL: &str = "fal-ai/topaz/upscale/video";
 const CREDENTIAL_SERVICE: &str = "clipper";
 const CREDENTIAL_USER: &str = "fal_api_key";
 
@@ -22,6 +25,7 @@ pub struct FalGenerationOptions {
     pub prompt: String,
     pub mode: FalMode,
     pub image_path: Option<String>,
+    pub video_path: Option<String>,
     pub duration: Option<f64>,
     pub aspect_ratio: Option<String>,
     pub seed: Option<u32>,
@@ -33,6 +37,7 @@ pub struct FalGenerationOptions {
 pub enum FalMode {
     TextToVideo,
     ImageToVideo,
+    VideoToVideo,
 }
 
 impl FalMode {
@@ -40,6 +45,7 @@ impl FalMode {
         match self {
             FalMode::TextToVideo => "text-to-video",
             FalMode::ImageToVideo => "image-to-video",
+            FalMode::VideoToVideo => "video-to-video",
         }
     }
 }
@@ -93,8 +99,6 @@ impl FalClient {
         output_path: &Path,
         progress: Option<ProgressCallback>,
     ) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
-        let url = format!("{}/{}" , FAL_QUEUE_BASE, self.model);
-
         let mut body = serde_json::Map::new();
         body.insert("prompt".to_string(), serde_json::Value::String(options.prompt.clone()));
 
@@ -114,8 +118,32 @@ impl FalClient {
                 None => return Err("image_path is required for image-to-video".into()),
             };
             body.insert("image_url".to_string(), serde_json::Value::String(image_url));
+        } else if options.mode == FalMode::VideoToVideo {
+            let video_url = match &options.video_path {
+                Some(path) => Self::video_to_data_url(Path::new(path))?,
+                None => return Err("video_path is required for video-to-video".into()),
+            };
+            body.insert("video_url".to_string(), serde_json::Value::String(video_url));
         }
 
+        self.run_queue(&self.model, &body, output_path, progress)
+            .await
+    }
+
+    /// Submit a job to fal's queue, wait for it, and download the resulting
+    /// media to `output_path`. Shared by generation and upscaling.
+    ///
+    /// `progress` is taken by value: a borrowed `&Box<dyn Fn>` is not `Sync`, so
+    /// holding one across an await would make the caller's Tauri future
+    /// non-`Send`.
+    async fn run_queue(
+        &self,
+        model: &str,
+        body: &serde_json::Map<String, serde_json::Value>,
+        output_path: &Path,
+        progress: Option<ProgressCallback>,
+    ) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+        let url = format!("{}/{}", FAL_QUEUE_BASE, model);
         let submit_response = self
             .client
             .post(&url)
@@ -210,6 +238,52 @@ impl FalClient {
         Ok(output_path.to_path_buf())
     }
 
+    /// Neural video upscale through fal (Topaz by default).
+    ///
+    /// The model id is free text, so any upscale endpoint on fal can be used —
+    /// `upscale_body` only sends the fields those models share.
+    pub async fn upscale_video(
+        &self,
+        input: &Path,
+        output_path: &Path,
+        scale_factor: f64,
+        progress: Option<ProgressCallback>,
+    ) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+        // These endpoints take `video_url`; posting a still would fail deep
+        // inside fal with an opaque error. Fail here with something actionable.
+        if crate::media_engine::is_still_image(input) {
+            return Err(
+                "neural upscaling handles video only; use the local engine for stills".into(),
+            );
+        }
+        let video_url = Self::video_to_data_url(input)?;
+        let body = Self::upscale_body(&video_url, scale_factor);
+        self.run_queue(&self.model, &body, output_path, progress)
+            .await
+    }
+
+    /// Request body for an upscale model, as a pure function so it can be tested.
+    ///
+    /// Topaz accepts 1×–8×; the value is clamped and rounded so a fractional
+    /// factor from the UI does not produce float noise in the request.
+    pub fn upscale_body(
+        video_url: &str,
+        scale_factor: f64,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let factor = if scale_factor.is_finite() {
+            ((scale_factor.clamp(1.0, 8.0) * 100.0).round()) / 100.0
+        } else {
+            2.0
+        };
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "video_url".to_string(),
+            serde_json::Value::String(video_url.to_string()),
+        );
+        body.insert("upscale_factor".to_string(), serde_json::Value::from(factor));
+        body
+    }
+
     fn image_to_data_url(path: &Path) -> Result<String, Box<dyn Error + Send + Sync>> {
         let bytes = std::fs::read(path)?;
         let mime = match path.extension().and_then(|e| e.to_str()) {
@@ -219,7 +293,18 @@ impl FalClient {
             _ => "application/octet-stream",
         };
         let encoded = BASE64_STANDARD.encode(&bytes);
-        Ok(format!("data:{};base64,{}" , mime, encoded))
+        Ok(format!("data:{};base64,{}", mime, encoded))
+    }
+
+    fn video_to_data_url(path: &Path) -> Result<String, Box<dyn Error + Send + Sync>> {
+        let bytes = std::fs::read(path)?;
+        let mime = match path.extension().and_then(|e| e.to_str()) {
+            Some("mp4") => "video/mp4",
+            Some("webm") => "video/webm",
+            _ => "video/mp4",
+        };
+        let encoded = BASE64_STANDARD.encode(&bytes);
+        Ok(format!("data:{};base64,{}", mime, encoded))
     }
 }
 
@@ -311,6 +396,7 @@ pub fn delete_ai_provider_api_key() -> Result<(), Box<dyn Error + Send + Sync>> 
 
 pub fn default_fal_models() -> Vec<(String, String)> {
     vec![
+        ("alibaba/wan-3.0/reference-to-video".to_string(), "Wan 3.0 (Ref-to-Video)".to_string()),
         ("fal-ai/luma-dream-machine".to_string(), "Luma Dream Machine".to_string()),
         ("fal-ai/kling-video/v1/standard".to_string(), "Kling Standard".to_string()),
         ("fal-ai/minimax/video-01".to_string(), "MiniMax Video-01".to_string()),
@@ -330,6 +416,57 @@ mod tests {
             assert!(!id.is_empty());
             assert!(!name.is_empty());
         }
+    }
+
+    #[test]
+    fn upscale_body_sends_the_video_and_factor() {
+        let body = FalClient::upscale_body("data:video/mp4;base64,AAAA", 2.0);
+        assert_eq!(
+            body.get("video_url").and_then(|v| v.as_str()),
+            Some("data:video/mp4;base64,AAAA")
+        );
+        assert_eq!(
+            body.get("upscale_factor").and_then(|v| v.as_f64()),
+            Some(2.0)
+        );
+    }
+
+    #[test]
+    fn upscale_body_clamps_and_rounds_the_factor() {
+        let low = FalClient::upscale_body("u", 0.2);
+        assert_eq!(low.get("upscale_factor").and_then(|v| v.as_f64()), Some(1.0));
+
+        let high = FalClient::upscale_body("u", 99.0);
+        assert_eq!(high.get("upscale_factor").and_then(|v| v.as_f64()), Some(8.0));
+
+        // Float noise from the UI must not reach the request.
+        let noisy = FalClient::upscale_body("u", 1.5000000000000002);
+        assert_eq!(noisy.get("upscale_factor").and_then(|v| v.as_f64()), Some(1.5));
+
+        let nan = FalClient::upscale_body("u", f64::NAN);
+        assert_eq!(nan.get("upscale_factor").and_then(|v| v.as_f64()), Some(2.0));
+    }
+
+    #[test]
+    fn default_upscale_model_is_a_fal_id() {
+        assert!(DEFAULT_UPSCALE_MODEL.contains('/'));
+        assert!(!DEFAULT_UPSCALE_MODEL.starts_with('/'));
+    }
+
+    #[tokio::test]
+    async fn neural_upscale_refuses_still_images_before_any_request() {
+        // A fake key is fine: the guard returns before the queue is contacted and
+        // the file is never opened, so this test works offline.
+        let client = FalClient::new(
+            "not-a-real-key".to_string(),
+            DEFAULT_UPSCALE_MODEL.to_string(),
+        );
+        let error = client
+            .upscale_video(Path::new("still.png"), Path::new("out.mp4"), 2.0, None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("video only"), "unexpected error: {error}");
     }
 
     #[test]

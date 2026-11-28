@@ -1,39 +1,75 @@
 import {
   beginHistoryTransaction,
+  currentGestureKey,
   endHistoryTransaction,
   useProjectStore,
 } from "../store/projectStore";
 import { api } from "./api";
-import { importMediaPath } from "./mediaImport";
+import { importMediaPath, createMediaAsset } from "./mediaImport";
+import {
+  isValidUpscaleFactor,
+  maxUpscaleFactor,
+  upscaleAssetKind,
+  upscaleOutputPath,
+  type UpscaleEngineName,
+} from "../lib/upscale";
 import { projectService } from "./projectService";
 import { insertImageOverlay, pickOverlayTrackId } from "../lib/timelinePlacement";
 import { applyTemplate } from "./libraryActions";
 import { TEMPLATE_CATALOG, findTemplate } from "../lib/templatesCatalog";
 import { buildAudioMixClips, buildRenderSegments } from "../lib/renderSegments";
+import { colorSampleTime } from "../lib/colorMatch";
+import {
+  clipSourceTimeAt,
+  clipTimelineTimeForSource,
+  trimClipHead,
+} from "../lib/speedCurve";
 import {
   buildSourceWindows,
   findTranscriptMatches,
   intersectWindows,
 } from "../lib/transcriptSearch";
 import {
+  EmptyPreviewError,
+  buildPreviewPlan,
+  type PreviewPlan,
+} from "../lib/preview";
+import {
+  computeIntensity,
+  downsampleCurve,
+  pacingDeviations,
+} from "../lib/pacing";
+import {
+  planBeatMatch,
+  solveBeatGrid,
+  type BeatAction,
+} from "../lib/beatMatch";
+import {
   isKnownTool,
+  findTool,
   toolNames,
   validateToolArguments,
   type ToolArgumentValue,
   type ToolArguments,
 } from "../lib/toolSchema";
+import {
+  recordEdit,
+  runWithActorAsync,
+  type EditActor,
+} from "./editTelemetry";
 import type {
   Clip,
   TranscriptionSegment,
   Effect,
   Keyframe,
+  KeyframeInterpolation,
   MediaAsset,
   ProjectState,
+  SpeedPoint,
   Track,
   Transition,
 } from "../types/project";
 
-/** Raised by handlers to produce a clean, user-facing failure. */
 class ToolFailure extends Error {}
 
 function fail(message: string): never {
@@ -54,6 +90,12 @@ export interface ToolContext {
   selectedClipId?: string | null;
   /** fal.ai configuration from Settings, when available. */
   fal?: FalToolSettings;
+  /**
+   * Who is driving the call, for edit telemetry. The Director chat and MCP
+   * clients set `director`; anything coming from a panel or a shortcut is the
+   * user's.
+   */
+  actor?: EditActor;
   /**
    * Confirmation hook for paid or destructive actions. MCP clients are explicit
    * so this defaults to allowing the call; the AI Director passes a dialog.
@@ -89,7 +131,97 @@ const bool = (args: ToolArguments, key: string): boolean | undefined => {
   return typeof value === "boolean" ? value : undefined;
 };
 
+/**
+ * Read a `speed_curve` argument into typed points.
+ *
+ * The manifest already validated shapes, bounds and the interpolation enum, so
+ * this only converts and defends against a malformed payload (the validator is
+ * shared with the MCP server, which can be driven by hand).
+ */
+function speedPointsArg(
+  value: ToolArgumentValue | undefined,
+): SpeedPoint[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const points: SpeedPoint[] = [];
+  for (const entry of value) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      fail("speed_curve entries must be objects with 'time' and 'speed'");
+    }
+    const record = entry as Record<string, ToolArgumentValue>;
+    const time = record.time;
+    const speed = record.speed;
+    if (typeof time !== "number" || !Number.isFinite(time)) {
+      fail("speed_curve entries need a numeric 'time'");
+    }
+    if (typeof speed !== "number" || !Number.isFinite(speed)) {
+      fail("speed_curve entries need a numeric 'speed'");
+    }
+    const interpolation =
+      typeof record.interpolation === "string"
+        ? (record.interpolation as KeyframeInterpolation)
+        : "linear";
+    const rawBezier = record.bezier;
+    const bezier =
+      Array.isArray(rawBezier) && rawBezier.length === 4
+        ? (rawBezier.map(Number) as [number, number, number, number])
+        : undefined;
+    points.push({ time: time as number, speed: speed as number, interpolation, bezier });
+  }
+  return points;
+}
+
 const store = () => useProjectStore.getState();
+
+/**
+ * Tools that change something but not the clips, so telemetry would only add
+ * noise (and snapshotting would be wasted work).
+ */
+const NON_EDITING_TOOLS = new Set([
+  "undo",
+  "redo",
+  "save_project",
+  "export_timeline",
+  "cancel_export",
+  "set_playhead",
+  "render_preview",
+  "generate_captions",
+]);
+
+/** JSON of every clip on the timeline, used to detect what a tool touched. */
+function snapshotClips(): Map<string, string> {
+  const snapshot = new Map<string, string>();
+  for (const track of store().timeline.tracks) {
+    for (const clip of track.clips) snapshot.set(clip.id, JSON.stringify(clip));
+  }
+  return snapshot;
+}
+
+/** Record a telemetry event when a tool actually changed clips. */
+function recordIfChanged(
+  tool: string,
+  args: ToolArguments,
+  before: Map<string, string>,
+  actor: EditActor,
+): void {
+  const after = snapshotClips();
+  const changed: string[] = [];
+  for (const [id, json] of after) {
+    if (before.get(id) !== json) changed.push(id);
+  }
+  for (const id of before.keys()) {
+    if (!after.has(id)) changed.push(id);
+  }
+  if (changed.length === 0) return;
+
+  recordEdit({
+    projectId: store().id,
+    tool,
+    args,
+    actor,
+    affectedClipIds: changed,
+    gestureId: currentGestureKey(),
+  });
+}
 
 function allClips(): { track: Track; clip: Clip }[] {
   return store().timeline.tracks.flatMap((track) =>
@@ -126,9 +258,10 @@ function assetName(assetId: string): string {
 
 function sourceDuration(clip: Clip): number {
   const asset = store().mediaBin.find((candidate) => candidate.id === clip.assetId);
-  const speed = clip.speed ?? 1;
   if (!asset || asset.duration <= 0) return Number.POSITIVE_INFINITY;
-  return Math.max(0.05, (asset.duration - clip.offset) / speed);
+  // How long the clip may run before it exhausts its source — through the rate
+  // curve, since a curved clip covers a different span than `duration × speed`.
+  return Math.max(0.05, clipTimelineTimeForSource(clip, asset.duration - clip.offset));
 }
 
 function defaultTrackId(asset: MediaAsset): string {
@@ -153,6 +286,7 @@ function currentProjectState(): ProjectState {
     resolution: state.resolution,
     timeline: state.timeline,
     mediaBin: state.mediaBin,
+    referenceBank: state.referenceBank,
     captions: state.captions,
     transitions: state.transitions,
     masterVolume: state.masterVolume,
@@ -206,6 +340,26 @@ function toJsonValue(value: unknown): ToolArgumentValue {
 
 function makeEffect(id: string, type: Effect["type"], params: Record<string, unknown>): Effect {
   return { id, type, params, enabled: true };
+}
+
+/**
+ * Build a prompt suffix from referenced assets so generation tools keep the
+ * look, character, or style consistent across scenes.
+ */
+function referenceContextFor(raw: ToolArgumentValue | undefined): string {
+  const ids = Array.isArray(raw) ? raw : undefined;
+  if (!ids || ids.length === 0) return "";
+  const state = store();
+  const descriptions: string[] = [];
+  for (const id of ids) {
+    if (typeof id !== "string") continue;
+    const ref = state.referenceBank.find((r) => r.id === id);
+    if (ref) {
+      descriptions.push(`${ref.name ?? ref.id} (${ref.kind}): ${ref.description}`);
+    }
+  }
+  if (descriptions.length === 0) return "";
+  return "\n\nKeep these references in mind:\n" + descriptions.join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -307,6 +461,25 @@ const listAssets: ToolHandler = (args) => {
       height: asset.resolution?.height ?? 0,
       has_proxy: Boolean(asset.proxyPath),
       has_transcript: Boolean(asset.transcript?.length),
+    })),
+  };
+};
+
+const listReferences: ToolHandler = (args) => {
+  const kindFilter = str(args, "kind");
+  const refs = store().referenceBank.filter((ref) => {
+    if (kindFilter && ref.kind !== kindFilter) return false;
+    return true;
+  });
+
+  return {
+    count: refs.length,
+    references: refs.map((ref) => ({
+      id: ref.id,
+      name: ref.name ?? null,
+      kind: ref.kind,
+      description: ref.description,
+      has_file: Boolean(ref.path),
     })),
   };
 };
@@ -836,6 +1009,63 @@ const getTranscript: ToolHandler = (args) => {
   };
 };
 
+interface LayoutWindow {
+  start: number;
+  end: number;
+  matchCount?: number;
+}
+
+/**
+ * Lay source windows out back-to-back on a track as new clips.
+ *
+ * Shared by the transcript tools so "build a cut from a phrase" and "reorder the
+ * spoken sentences" produce identical clip shapes. The caller decides which
+ * clips to clear, because replacing a whole track and replacing one asset's
+ * clips are both legitimate.
+ */
+function layoutSourceWindows(options: {
+  asset: MediaAsset;
+  trackId: string;
+  windows: LayoutWindow[];
+  startTime: number;
+  clearClipIds: string[];
+}): { clips: ToolArgumentValue[]; endTime: number } {
+  const { asset, trackId, windows, startTime, clearClipIds } = options;
+
+  for (const clipId of clearClipIds) {
+    store().removeClip(clipId);
+  }
+
+  const added: ToolArgumentValue[] = [];
+  let cursor = startTime;
+  for (const window of windows) {
+    const duration = window.end - window.start;
+    if (duration <= 0) continue;
+    store().addClipToTrack(trackId, {
+      assetId: asset.id,
+      startTime: cursor,
+      duration,
+      offset: window.start,
+      layer: 0,
+      effects: [],
+      opacity: 1,
+      volume: 1,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+    added.push({
+      start_time: round(cursor),
+      duration: round(duration),
+      source_start: round(window.start),
+      ...(window.matchCount === undefined ? {} : { matches: window.matchCount }),
+    });
+    cursor += duration;
+  }
+
+  return { clips: added, endTime: cursor };
+}
+
 const buildCutFromTranscript: ToolHandler = (args) => {
   const query = str(args, "query");
   if (!query) fail("missing 'query'");
@@ -878,37 +1108,17 @@ const buildCutFromTranscript: ToolHandler = (args) => {
   const startTime =
     num(args, "start_time") ?? (replaceTrack ? store().playheadPosition : afterExisting);
 
-  const added: ToolArgumentValue[] = [];
   beginHistoryTransaction("transcript:build-cut");
   try {
-    if (replaceTrack) {
-      for (const clip of [...track.clips]) store().removeClip(clip.id);
-    }
-
-    let cursor = startTime;
-    for (const window of windows) {
-      const duration = window.end - window.start;
-      store().addClipToTrack(trackId, {
-        assetId: asset.id,
-        startTime: cursor,
-        duration,
-        offset: window.start,
-        layer: 0,
-        effects: [],
-        opacity: 1,
-        volume: 1,
-        transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
-        keyframes: {},
-        speed: 1,
-      });
-      added.push({
-        start_time: round(cursor),
-        duration: round(duration),
-        source_start: round(window.start),
-        matches: window.matchCount,
-      });
-      cursor += duration;
-    }
+    const laidOut = layoutSourceWindows({
+      asset,
+      trackId,
+      windows,
+      startTime,
+      clearClipIds: replaceTrack ? track.clips.map((clip) => clip.id) : [],
+    });
+    const added = laidOut.clips;
+    const cursor = laidOut.endTime;
 
     return {
       asset_id: asset.id,
@@ -928,31 +1138,188 @@ const buildCutFromTranscript: ToolHandler = (args) => {
   }
 };
 
-const removeTranscriptSegments: ToolHandler = (args) => {
-  const query = str(args, "query");
-  if (!query) fail("missing 'query'");
-
+/**
+ * Reorder the spoken sentences of a transcript.
+ *
+ * `order` must be a permutation of every segment index: a partial list would
+ * silently drop speech, which is a delete, not a reorder. The asset's clips on
+ * the target track are rebuilt in the new order, back to back.
+ */
+const reorderTranscriptSegments: ToolHandler = (args) => {
   const asset = resolveTranscriptAsset(args);
   const transcript = requireTranscript(asset);
-  const before = num(args, "before") ?? 0;
-  const after = num(args, "after") ?? 0;
-  const ripple = bool(args, "ripple") ?? true;
 
-  const matches = findTranscriptMatches(transcript, query, transcriptSearchOptions(args));
-  if (matches.length === 0) {
+  const rawOrder = args.order;
+  if (!Array.isArray(rawOrder)) {
+    fail("'order' must be an array of segment indices");
+  }
+  const order = rawOrder.map((entry) => {
+    const value = Number(entry);
+    if (!Number.isInteger(value)) fail("'order' must contain whole numbers");
+    return value;
+  });
+
+  if (order.length !== transcript.length) {
     fail(
-      `"${query}" does not appear in the transcript of "${asset.name}". ` +
-        "Try a shorter phrase or a lower min_score.",
+      `'order' must list all ${transcript.length} segments (got ${order.length}); ` +
+        "use remove_transcript_segments to drop speech instead",
+    );
+  }
+  const seen = new Set<number>();
+  for (const index of order) {
+    if (index < 0 || index >= transcript.length) {
+      fail(`'order' contains ${index}, outside 0..${transcript.length - 1}`);
+    }
+    if (seen.has(index)) fail(`'order' repeats segment ${index}`);
+    seen.add(index);
+  }
+
+  const windows = order.map((index) => ({
+    start: transcript[index].start,
+    end: transcript[index].end,
+  }));
+
+  // Where the asset's clips already live decides where the new order lands.
+  const existing = allClips().filter(({ clip }) => clip.assetId === asset.id);
+  const trackId =
+    str(args, "track_id") ??
+    existing[0]?.track.id ??
+    store().timeline.tracks.find((track) => track.type === "video")?.id;
+  if (!trackId) fail("no video track is available");
+  const track = store().timeline.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) fail(`track '${trackId}' does not exist`);
+  if (track.locked) fail(`track '${trackId}' is locked`);
+
+  const onTrack = existing.filter(({ track: owner }) => owner.id === trackId);
+  const startTime =
+    num(args, "start_time") ??
+    (onTrack.length > 0
+      ? Math.min(...onTrack.map(({ clip }) => clip.startTime))
+      : store().playheadPosition);
+
+  beginHistoryTransaction("transcript:reorder");
+  try {
+    const laidOut = layoutSourceWindows({
+      asset,
+      trackId,
+      windows,
+      startTime,
+      clearClipIds: onTrack.map(({ clip }) => clip.id),
+    });
+    return {
+      asset_id: asset.id,
+      asset_name: asset.name,
+      track_id: trackId,
+      segments: order.length,
+      start_time: round(startTime),
+      end_time: round(laidOut.endTime),
+      order,
+      clips: laidOut.clips,
+    };
+  } finally {
+    endHistoryTransaction();
+  }
+};
+
+/**
+ * Apply a whole text edit to a transcript in one undoable change.
+ *
+ * `order` is the playback sequence of segment indices. Indices left out are
+ * dropped and repeated indices are duplicated, so a document-style edit (cut a
+ * sentence, move a paragraph, say a line twice) is one call and one undo step
+ * instead of a chain of split/delete/move operations.
+ */
+const applyTranscriptEdit: ToolHandler = (args) => {
+  const asset = resolveTranscriptAsset(args);
+  const transcript = requireTranscript(asset);
+
+  const rawOrder = args.order;
+  if (!Array.isArray(rawOrder) || rawOrder.length === 0) {
+    fail("'order' must be a non-empty array of transcript segment indices");
+  }
+  const order = rawOrder.map((entry) => {
+    const value = Number(entry);
+    if (!Number.isInteger(value)) fail("'order' must contain whole numbers");
+    if (value < 0 || value >= transcript.length) {
+      fail(`'order' contains ${value}, outside 0..${transcript.length - 1}`);
+    }
+    return value;
+  });
+
+  const unique = new Set(order);
+  const dropped = transcript.length - unique.size;
+  const duplicated = order.length - unique.size;
+  if (dropped === 0 && duplicated === 0) {
+    fail(
+      "'order' keeps every segment once, in the same order — there is nothing to change",
     );
   }
 
-  const windows = buildSourceWindows(
-    matches,
-    before,
-    after,
-    asset.duration > 0 ? asset.duration : undefined,
-  );
+  const windows = order.map((index) => ({
+    start: transcript[index].start,
+    end: transcript[index].end,
+  }));
 
+  const existing = allClips().filter(({ clip }) => clip.assetId === asset.id);
+  const trackId =
+    str(args, "track_id") ??
+    existing[0]?.track.id ??
+    store().timeline.tracks.find((track) => track.type === "video")?.id;
+  if (!trackId) fail("no video track is available");
+  const track = store().timeline.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) fail(`track '${trackId}' does not exist`);
+  if (track.locked) fail(`track '${trackId}' is locked`);
+
+  const onTrack = existing.filter(({ track: owner }) => owner.id === trackId);
+  const startTime =
+    num(args, "start_time") ??
+    (onTrack.length > 0
+      ? Math.min(...onTrack.map(({ clip }) => clip.startTime))
+      : store().playheadPosition);
+
+  beginHistoryTransaction("transcript:apply-edit");
+  try {
+    const laidOut = layoutSourceWindows({
+      asset,
+      trackId,
+      windows,
+      startTime,
+      clearClipIds: onTrack.map(({ clip }) => clip.id),
+    });
+    return {
+      asset_id: asset.id,
+      asset_name: asset.name,
+      track_id: trackId,
+      segments: order.length,
+      dropped,
+      duplicated,
+      start_time: round(startTime),
+      end_time: round(laidOut.endTime),
+      order,
+      clips: laidOut.clips,
+    };
+  } finally {
+    endHistoryTransaction();
+  }
+};
+
+interface SourceRemovalResult {
+  rangesRemoved: number;
+  clipsRemoved: number;
+  splits: number;
+  trackIds: string[];
+}
+
+/**
+ * Delete source-time windows from every unlocked timeline clip that uses
+ * `asset`, optionally rippling the gaps closed. Shared by the transcript tools.
+ */
+function removeSourceWindows(
+  asset: MediaAsset,
+  windows: Array<{ start: number; end: number; matchCount?: number }>,
+  ripple: boolean,
+  transactionKey: string,
+): SourceRemovalResult {
   const affected = allClips().filter(
     ({ track, clip }) => clip.assetId === asset.id && !track.locked,
   );
@@ -961,20 +1328,31 @@ const removeTranscriptSegments: ToolHandler = (args) => {
   }
 
   const trackIds = [...new Set(affected.map((entry) => entry.track.id))];
+  const normalizedWindows = windows.map((window) => ({
+    ...window,
+    matchCount: window.matchCount ?? 1,
+  }));
   let clipsRemoved = 0;
   let splits = 0;
   let rangesRemoved = 0;
 
-  beginHistoryTransaction("transcript:remove");
+  beginHistoryTransaction(transactionKey);
   try {
     for (const entry of affected) {
       const { clip } = entry;
-      const speed = clip.speed ?? 1;
 
-      const ranges = intersectWindows(windows, clip.offset, clip.duration, speed)
+      const ranges = intersectWindows(
+        normalizedWindows,
+        clip.offset,
+        clipSourceTimeAt(clip, clip.duration),
+      )
         .map((window) => ({
-          start: clip.startTime + (window.start - clip.offset) / speed,
-          end: clip.startTime + (window.end - clip.offset) / speed,
+          start:
+            clip.startTime +
+            clipTimelineTimeForSource(clip, window.start - clip.offset),
+          end:
+            clip.startTime +
+            clipTimelineTimeForSource(clip, window.end - clip.offset),
         }))
         .filter(
           (range) =>
@@ -1051,22 +1429,183 @@ const removeTranscriptSegments: ToolHandler = (args) => {
     endHistoryTransaction();
   }
 
+  return { rangesRemoved, clipsRemoved, splits, trackIds };
+}
+
+const removeTranscriptSegments: ToolHandler = (args) => {
+  const query = str(args, "query");
+  if (!query) fail("missing 'query'");
+
+  const asset = resolveTranscriptAsset(args);
+  const transcript = requireTranscript(asset);
+  const before = num(args, "before") ?? 0;
+  const after = num(args, "after") ?? 0;
+  const ripple = bool(args, "ripple") ?? true;
+
+  const matches = findTranscriptMatches(transcript, query, transcriptSearchOptions(args));
+  if (matches.length === 0) {
+    fail(
+      `"${query}" does not appear in the transcript of "${asset.name}". ` +
+        "Try a shorter phrase or a lower min_score.",
+    );
+  }
+
+  const windows = buildSourceWindows(
+    matches,
+    before,
+    after,
+    asset.duration > 0 ? asset.duration : undefined,
+  );
+
+  const result = removeSourceWindows(asset, windows, ripple, "transcript:remove");
+
   return {
     asset_id: asset.id,
     asset_name: asset.name,
     query,
     match_count: matches.length,
     windows: windows.length,
-    ranges_removed: rangesRemoved,
-    clips_removed: clipsRemoved,
-    splits,
-    tracks: trackIds,
+    ranges_removed: result.rangesRemoved,
+    clips_removed: result.clipsRemoved,
+    splits: result.splits,
+    tracks: result.trackIds,
     rippled: ripple,
-    ...(rangesRemoved === 0
+    ...(result.rangesRemoved === 0
       ? {
           hint: "Matches were found but none fell inside a timeline clip. Add the asset to the timeline first.",
         }
       : {}),
+  };
+};
+
+/**
+ * Delete one exact source range (for example one transcript sentence) from the
+ * timeline without searching. This is what the transcript panel's per-line
+ * Delete button calls.
+ */
+const deleteTranscriptRange: ToolHandler = (args) => {
+  const asset = resolveTranscriptAsset(args);
+  const start = num(args, "start");
+  const end = num(args, "end");
+  if (start === undefined || end === undefined) {
+    fail("missing 'start' and 'end' (source seconds)");
+  }
+  if (end <= start) fail("'end' must be greater than 'start'");
+  const ripple = bool(args, "ripple") ?? true;
+
+  const result = removeSourceWindows(
+    asset,
+    [{ start: Math.max(0, start), end }],
+    ripple,
+    "transcript:delete-range",
+  );
+
+  return {
+    asset_id: asset.id,
+    asset_name: asset.name,
+    start,
+    end,
+    ranges_removed: result.rangesRemoved,
+    clips_removed: result.clipsRemoved,
+    splits: result.splits,
+    tracks: result.trackIds,
+    rippled: ripple,
+  };
+};
+
+/**
+ * Translate the transcript, synthesize each line with ElevenLabs, and lay the
+ * dubbed audio onto a dedicated track. Optionally mutes the original clips.
+ */
+const dubTranscript: ToolHandler = async (args) => {
+  const asset = resolveTranscriptAsset(args);
+  const transcript = requireTranscript(asset);
+  const targetLanguage = str(args, "target_language");
+  if (!targetLanguage) fail("missing 'target_language'");
+  const voice = str(args, "voice");
+  const modelId = str(args, "model_id");
+  const muteOriginal = bool(args, "mute_original") ?? true;
+
+  const translated = await api.translateSegments(
+    transcript.map((segment) => ({
+      start: segment.start,
+      end: segment.end,
+      text: segment.text,
+    })),
+    targetLanguage,
+  );
+  if (!Array.isArray(translated) || translated.length === 0) {
+    fail("the translation returned no segments");
+  }
+
+  const originalClips = allClips().filter(
+    ({ track, clip }) => clip.assetId === asset.id && !track.locked,
+  );
+  if (originalClips.length === 0) {
+    fail(`add "${asset.name}" to the timeline before dubbing it.`);
+  }
+  const anchor = originalClips[0].clip;
+
+  if (muteOriginal) {
+    for (const { clip } of originalClips) {
+      store().updateClipVolume(clip.id, 0);
+    }
+  }
+
+  const before = new Set(store().timeline.tracks.map((track) => track.id));
+  store().addTrack("audio");
+  const dubTrack = store().timeline.tracks.find((track) => !before.has(track.id));
+  if (!dubTrack) fail("could not create the dub track");
+
+  const added: ToolArgumentValue[] = [];
+  for (const segment of translated) {
+    if (!segment.text.trim()) continue;
+    const result = await api.generateVoiceover({
+      text: segment.text,
+      voice,
+      modelId,
+    });
+    const dubbedAsset = await importMediaPath(result.path);
+    store().addAsset(dubbedAsset);
+
+    const startTime = Math.max(
+      0,
+      anchor.startTime +
+        clipTimelineTimeForSource(anchor, segment.start - anchor.offset),
+    );
+    const duration = dubbedAsset.duration > 0 ? dubbedAsset.duration : 3;
+    store().addClipToTrack(dubTrack.id, {
+      assetId: dubbedAsset.id,
+      startTime,
+      duration,
+      offset: 0,
+      layer: 0,
+      effects: [],
+      opacity: 1,
+      volume: 1,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+      keyframes: {},
+      speed: 1,
+    });
+    added.push({
+      start: round(segment.start),
+      end: round(segment.end),
+      text: segment.text,
+      asset_id: dubbedAsset.id,
+      track_id: dubTrack.id,
+      start_time: round(startTime),
+    });
+  }
+
+  return {
+    asset_id: asset.id,
+    asset_name: asset.name,
+    target_language: targetLanguage,
+    voice: voice ?? "account default",
+    segments: added.length,
+    muted_original: muteOriginal,
+    track_id: dubTrack.id,
+    clips: added.slice(0, 100),
   };
 };
 
@@ -1110,10 +1649,14 @@ const suggestCuts: ToolHandler = async (args) => {
   if (apply && asset) {
     const clips = allClips().filter((entry) => entry.clip.assetId === asset.id);
     for (const { clip } of clips) {
-      const speed = clip.speed ?? 1;
-      // Map source times to timeline positions inside this clip.
+      // Map source times to timeline positions inside this clip through the rate
+      // curve, so a ramped or curved clip is cut where the phrase actually is.
       const times = cuts
-        .map((cut) => clip.startTime + (cut.time - clip.offset) / speed)
+        .map(
+          (cut) =>
+            clip.startTime +
+            clipTimelineTimeForSource(clip, cut.time - clip.offset),
+        )
         .filter(
           (time) => time > clip.startTime + 0.05 && time < clip.startTime + clip.duration - 0.05,
         )
@@ -1146,6 +1689,41 @@ const analyzeColor: ToolHandler = async (args) => {
     asset_id: asset?.id ?? null,
     at,
     stats: toJsonValue(stats),
+  };
+};
+
+const detectBeats: ToolHandler = async (args) => {
+  const { path, asset } = await resolvePath(args);
+  const sensitivity = num(args, "sensitivity") ?? 0.5;
+  const minInterval = num(args, "min_interval") ?? 0.3;
+  const result = await api.detectBeats(path, sensitivity, minInterval);
+  return {
+    path,
+    asset_id: asset?.id ?? null,
+    bpm: result.bpm,
+    beat_count: result.beats.length,
+    beats: result.beats.map((beat) => ({
+      time: round(beat.time),
+      strength: round(beat.strength, 2),
+    })),
+  };
+};
+
+const analyzeScenes: ToolHandler = async (args) => {
+  const { path, asset } = await resolvePath(args);
+  const threshold = num(args, "threshold") ?? 0.35;
+  const minSceneLength = num(args, "min_scene_length") ?? 0.5;
+  const result = await api.analyzeScenes(path, threshold, minSceneLength);
+  return {
+    path,
+    asset_id: asset?.id ?? null,
+    cut_count: result.cutCount,
+    scene_count: result.scenes.length,
+    scenes: result.scenes.map((scene) => ({
+      start: round(scene.start),
+      end: round(scene.end),
+      duration: round(scene.end - scene.start),
+    })),
   };
 };
 
@@ -1214,6 +1792,119 @@ const autoColor: ToolHandler = async (args, context) => {
 
   if (results.length === 0) fail("no analyzable clips were found");
   return { updated: results.length, clips: results };
+};
+
+const matchColor: ToolHandler = async (args, context) => {
+  const clipId = str(args, "clip_id") ?? context.selectedClipId ?? undefined;
+  const { track, clip } = requireClip(clipId, "clip_id");
+
+  const asset = store().mediaBin.find((candidate) => candidate.id === clip.assetId);
+  if (!asset?.path) fail(`clip '${clip.id}' has no source file`);
+
+  // A reference can be a Reference Bank entry, another bin asset, or a bare path.
+  const directPath = str(args, "reference_path");
+  const referenceId = str(args, "reference_id");
+  const referenceAssetId = str(args, "asset_id");
+
+  let referencePath = directPath;
+  let referenceDuration = 0;
+  let referenceLabel = directPath ?? "reference";
+
+  if (!referencePath && referenceId) {
+    const reference = store().referenceBank.find((entry) => entry.id === referenceId);
+    if (!reference?.path) fail(`reference '${referenceId}' has no file on disk`);
+    referencePath = reference.path;
+    referenceLabel = reference.name?.trim() || referenceId;
+  }
+  if (!referencePath && referenceAssetId) {
+    const candidate = store().mediaBin.find((entry) => entry.id === referenceAssetId);
+    if (!candidate?.path) fail(`asset '${referenceAssetId}' has no file on disk`);
+    referencePath = candidate.path;
+    referenceDuration = candidate.duration ?? 0;
+    referenceLabel = candidate.name;
+  }
+  if (!referencePath) {
+    fail("provide 'reference_id', 'asset_id' or 'reference_path'");
+  }
+
+  // Grade the frame the clip is showing at the playhead, through its rate curve.
+  const localTime = Math.max(
+    0,
+    Math.min(clip.duration, store().playheadPosition - clip.startTime),
+  );
+  const targetAt =
+    num(args, "target_time") ?? clip.offset + clipSourceTimeAt(clip, localTime);
+  const referenceAt = num(args, "reference_time") ?? colorSampleTime(referenceDuration);
+
+  const match = await api.matchColorToReference(
+    asset.path,
+    Math.max(0, targetAt),
+    referencePath,
+    referenceAt,
+  );
+
+  const effects = buildColorEffects(match);
+  for (const effect of effects) {
+    store().updateClipEffects(clip.id, effect);
+  }
+
+  return {
+    clip_id: clip.id,
+    track_id: track.id,
+    asset_name: asset.name,
+    reference: referenceLabel,
+    target_time: round(targetAt),
+    reference_time: round(referenceAt),
+    difference: round(match.difference),
+    diagnosis: match.diagnosis,
+    applied: effects.map((effect) => ({
+      id: effect.id,
+      value: effect.params.value as number,
+    })),
+  };
+};
+
+const upscaleAsset: ToolHandler = async (args) => {
+  const asset = requireAsset(str(args, "asset_id"));
+  if (!asset.path) fail(`asset '${asset.id}' has no file on disk`);
+
+  const engineArg = str(args, "engine") ?? "local";
+  if (engineArg !== "local" && engineArg !== "neural") {
+    fail("engine must be 'local' or 'neural'");
+  }
+  const engine = engineArg as UpscaleEngineName;
+
+  const factor = num(args, "factor") ?? 2;
+  // The manifest allows up to 8×; the local encoder stops at 4×.
+  if (!isValidUpscaleFactor(engine, factor)) {
+    fail(
+      `factor must be between 1.05 and ${maxUpscaleFactor(engine)} for the ${engine} engine`,
+    );
+  }
+
+  const outputPath = upscaleOutputPath(asset.path, engine);
+  const used = await api.upscaleMedia(asset.path, outputPath, factor, {
+    engine,
+    model: str(args, "model"),
+  });
+
+  // Import the result so the Director can immediately use it as a source.
+  const metadata = (await api.fetchMediaMetadata(outputPath)) as {
+    format?: { duration?: number };
+    streams?: { width?: number; height?: number }[];
+  };
+  const newAsset = createMediaAsset(outputPath, metadata ?? {}, {
+    type: upscaleAssetKind(asset),
+  });
+  store().addAsset(newAsset);
+
+  return {
+    asset_id: asset.id,
+    new_asset_id: newAsset.id,
+    engine: used,
+    factor: round(factor),
+    path: outputPath,
+  };
 };
 
 const smartBroll: ToolHandler = (args) => {
@@ -1501,7 +2192,6 @@ const trimClip: ToolHandler = (args) => {
   const seconds = num(args, "seconds");
   if (seconds === undefined) fail("missing 'seconds'");
   const edge = (str(args, "edge") ?? "end") as "start" | "end";
-  const speed = clip.speed ?? 1;
   const maxSource = sourceDuration(clip);
   const MIN = 0.1;
 
@@ -1524,11 +2214,20 @@ const trimClip: ToolHandler = (args) => {
   const shift = Math.min(seconds, clip.duration - MIN);
   const newStart = Math.max(0, clip.startTime + shift);
   const actualShift = newStart - clip.startTime;
-  const newOffset = Math.max(0, clip.offset + actualShift * speed);
+  // A head trim moves the in-point through the rate curve and re-anchors the
+  // automation, so the remaining frames keep their motion.
+  const head = trimClipHead(clip, actualShift);
+  const newOffset = Math.max(0, head.offset);
   const newDuration = Math.max(MIN, clip.duration - actualShift);
 
   store().moveClip(clip.id, newStart);
-  store().updateClip(clip.id, { offset: newOffset, duration: newDuration });
+  store().updateClip(clip.id, {
+    offset: newOffset,
+    duration: newDuration,
+    speed: head.speed,
+    speedRamp: head.speedRamp,
+    speedCurve: head.speedCurve,
+  });
   return {
     clip_id: clip.id,
     start_time: round(newStart),
@@ -1616,6 +2315,22 @@ const setClipProperties: ToolHandler = (args) => {
     applied.push("speed");
   }
 
+  // Freeform speed curve: an array of {time, speed, interpolation} points.
+  // It overrides `speed`/`speedRamp` in the renderer, so clearing is explicit.
+  const clearCurve = bool(args, "clear_speed_curve") ?? false;
+  const curvePoints = speedPointsArg(args.speed_curve);
+  if (clearCurve) {
+    store().setClipSpeedCurve(clip.id, null);
+    store().setClipSpeedRamp(clip.id, null);
+    applied.push("speed_curve:cleared");
+  } else if (curvePoints) {
+    if (curvePoints.length < 2) {
+      fail("speed_curve needs at least two points");
+    }
+    store().setClipSpeedCurve(clip.id, { points: curvePoints });
+    applied.push("speed_curve");
+  }
+
   const blendMode = str(args, "blend_mode");
   if (blendMode) {
     store().updateClipEffects(
@@ -1650,6 +2365,7 @@ const setClipProperties: ToolHandler = (args) => {
       volume: round(updated.volume),
       opacity: round(updated.opacity),
       speed: updated.speed ?? 1,
+      speed_curve_points: updated.speedCurve?.points.length ?? 0,
       transform: { ...updated.transform },
     },
   };
@@ -1913,6 +2629,677 @@ const exportTimeline: ToolHandler = async (args) => {
   };
 };
 
+/** `0:03.5` — short stamp used in frame captions. */
+function stamp(seconds: number): string {
+  const total = Math.max(0, seconds);
+  const minutes = Math.floor(total / 60);
+  return `${minutes}:${(total % 60).toFixed(1).padStart(4, "0")}`;
+}
+
+/**
+ * Map the timeline into blocks the chat can draw.
+ *
+ * The chat renders this as a clickable band chart, so blocks carry the clip id
+ * the Director (and the user) can act on rather than just a label.
+ */
+const getTimelineMap: ToolHandler = (args) => {
+  const includeTransitions = bool(args, "include_transitions") ?? true;
+  const includeIntensity = bool(args, "include_intensity") ?? true;
+  const maxBlocks = num(args, "max_blocks") ?? 200;
+  const state = store();
+  // Measured from the cut itself; the plan (when one exists) is intent only.
+  const intensity = includeIntensity
+    ? computeIntensity(state.timeline, state.transitions)
+    : [];
+  const plannedIntensity = includeIntensity ? (state.pacingPlan?.curve ?? []) : [];
+
+  const blocks: ToolArguments[] = [];
+  const rows: ToolArguments[] = [];
+  const populated = state.timeline.tracks.filter((track) => track.clips.length > 0);
+
+  populated.forEach((track, index) => {
+    const kind =
+      track.type === "audio"
+        ? "audio"
+        : track.type === "caption"
+          ? "caption"
+          : index > 0
+            ? "overlay"
+            : "video";
+    const clips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+    let emitted = 0;
+    for (const clip of clips) {
+      if (blocks.length >= maxBlocks) break;
+      blocks.push({
+        id: clip.id,
+        track: track.id,
+        kind,
+        label: assetName(clip.assetId),
+        start: round(clip.startTime),
+        duration: round(clip.duration),
+      });
+      emitted += 1;
+    }
+    rows.push({
+      id: track.id,
+      type: track.type,
+      kind,
+      clip_count: clips.length,
+      blocks_shown: emitted,
+      muted: track.muted === true,
+      locked: track.locked === true,
+    });
+  });
+
+  return {
+    duration_sec: round(state.timeline.duration),
+    track_count: populated.length,
+    clip_count: blocks.length,
+    truncated: blocks.length >= maxBlocks,
+    tracks: rows,
+    transitions: includeTransitions
+      ? state.transitions.map((transition) => ({
+          from_clip_id: transition.fromClipId,
+          to_clip_id: transition.toClipId,
+          type: transition.type,
+          duration: round(transition.duration),
+        }))
+      : [],
+    pacing_plan_arc: state.pacingPlan?.arc ?? null,
+    artifacts: [
+      {
+        kind: "timeline-map",
+        durationSec: Math.max(
+          state.timeline.duration,
+          ...blocks.map((block) => Number(block.start) + Number(block.duration)),
+          1,
+        ),
+        blocks,
+        // Spread into fresh literals: the artifact payload is plain JSON.
+        ...(intensity.length > 0
+          ? { intensity: intensity.map(({ t, v }) => ({ t, v })) }
+          : {}),
+        ...(plannedIntensity.length > 0
+          ? { plannedIntensity: plannedIntensity.map(({ t, v }) => ({ t, v })) }
+          : {}),
+        caption: `${populated.length} track(s) · ${blocks.length} clip(s)${blocks.length >= maxBlocks ? " · truncated" : ""}${state.pacingPlan ? ` · arc: ${state.pacingPlan.arc}` : ""}`,
+      },
+    ],
+  };
+};
+
+/** Capture one still and hand it to the chat (and the model, when it can see). */
+const captureFrameTool: ToolHandler = async (args) => {
+  const { path, asset } = await resolvePath(args);
+  const at = num(args, "at") ?? 0;
+  const width = num(args, "width") ?? 640;
+  const frame = await api.captureFrame(path, at, width);
+  const name = asset?.name ?? path.split(/[\\/]/).pop() ?? path;
+  return {
+    path: frame.path,
+    source: name,
+    time: round(frame.time),
+    width: frame.width,
+    height: frame.height,
+    artifacts: [
+      {
+        kind: "image",
+        path: frame.path,
+        caption: `${name} @ ${stamp(frame.time)}`,
+        width: frame.width,
+        height: frame.height,
+      },
+    ],
+  };
+};
+
+/** Sample a source range into one numbered grid. */
+const contactSheetTool: ToolHandler = async (args) => {
+  const { path, asset } = await resolvePath(args);
+  const start = num(args, "start") ?? 0;
+  const end = num(args, "end") ?? (asset && asset.duration > 0 ? asset.duration : undefined);
+  const count = num(args, "count") ?? 9;
+  const cols = num(args, "cols") ?? 3;
+  const width = num(args, "width") ?? 480;
+
+  const sheet = await api.contactSheet(path, { start, end, count, cols, width });
+  const name = asset?.name ?? path.split(/[\\/]/).pop() ?? path;
+  return {
+    path: sheet.path,
+    source: name,
+    start: round(sheet.start),
+    end: round(sheet.end),
+    cols: sheet.cols,
+    rows: sheet.rows,
+    cell_width: sheet.cellWidth,
+    cell_height: sheet.cellHeight,
+    frames: sheet.frames.map((frame) => ({
+      index: frame.index,
+      time: round(frame.time),
+      col: frame.col,
+      row: frame.row,
+    })),
+    artifacts: [
+      {
+        kind: "image",
+        path: sheet.path,
+        caption: `${name} · ${sheet.frames.length} frames from ${stamp(sheet.start)} to ${stamp(sheet.end)} (cells left-to-right, top-to-bottom)`,
+      },
+    ],
+  };
+};
+
+/** Contact sheet over a clip's trimmed source range, honouring offset/speed. */
+const probeClipFrames: ToolHandler = async (args) => {
+  let clipEntry = findClip(str(args, "clip_id"));
+  if (!clipEntry && !str(args, "clip_id")) {
+    const playhead = store().playheadPosition;
+    clipEntry = allClips().find(
+      ({ clip }) =>
+        playhead >= clip.startTime && playhead <= clip.startTime + clip.duration,
+    );
+  }
+  const found = clipEntry ?? (str(args, "clip_id") ? requireClip(str(args, "clip_id")) : undefined);
+  if (!found) fail("no clip under the playhead; pass 'clip_id' to choose one");
+
+  const asset = requireAsset(found.clip.assetId);
+  if (!asset.path) fail(`asset '${asset.name}' has no file on disk`);
+
+  const sourceStart = found.clip.offset;
+  // Where the clip ends in the source, through its rate curve.
+  const sourceEnd = sourceStart + clipSourceTimeAt(found.clip, found.clip.duration);
+  const count = num(args, "count") ?? 9;
+  const cols = num(args, "cols") ?? 3;
+  const width = num(args, "width") ?? 480;
+
+  const sheet = await api.contactSheet(asset.path, {
+    start: sourceStart,
+    end: sourceEnd,
+    count,
+    cols,
+    width,
+  });
+
+  return {
+    clip_id: found.clip.id,
+    track_id: found.track.id,
+    path: sheet.path,
+    source: asset.name,
+    source_start: round(sourceStart),
+    source_end: round(sourceEnd),
+    cols: sheet.cols,
+    rows: sheet.rows,
+    frames: sheet.frames.map((frame) => ({
+      index: frame.index,
+      time: round(frame.time),
+      col: frame.col,
+      row: frame.row,
+    })),
+    artifacts: [
+      {
+        kind: "image",
+        path: sheet.path,
+        caption: `${asset.name} · clip ${found.clip.id} (${stamp(sourceStart)}–${stamp(sourceEnd)}), cells left-to-right, top-to-bottom`,
+      },
+    ],
+  };
+};
+
+/**
+ * Plan the emotional arc and store it on the project.
+ *
+ * The plan is intent only; the measured curve always comes from
+ * `computeIntensity`, so the two can be compared without another model call.
+ */
+const generatePacingPlanTool: ToolHandler = async (args) => {
+  const brief = str(args, "brief");
+  if (!brief) fail("missing 'brief'");
+
+  const state = store();
+  const duration =
+    num(args, "duration") ?? (state.timeline.duration > 0 ? state.timeline.duration : undefined);
+
+  const plan = await api.generatePacingPlan({
+    brief,
+    projectContext: buildCritiqueContext(),
+    model: str(args, "model"),
+    duration,
+  });
+
+  store().setPacingPlan(plan);
+
+  return {
+    arc: plan.arc,
+    points: plan.curve.length,
+    scenes: plan.scenes.length,
+    artifacts: [
+      {
+        kind: "table",
+        caption: `Planned arc: ${plan.arc}`,
+        columns: ["Scene", "Intent", "Target intensity", "Target length"],
+        rows: plan.scenes.map((scene, index) => [
+          String(scene.index ?? index),
+          scene.intent,
+          scene.targetIntensity.toFixed(2),
+          `${scene.targetDurationSec.toFixed(1)}s`,
+        ]),
+      },
+    ],
+  };
+};
+
+/** Compact, model-readable snapshot of the cut for a self-review. */
+function buildCritiqueContext(): string {
+  const state = store();
+  const round2 = (value: number): number => Math.round(value * 100) / 100;
+  const sorted = (clips: Clip[]) => [...clips].sort((a, b) => a.startTime - b.startTime);
+  // Measured pacing, and the mismatches worth a finding — computed once.
+  const measuredPacing = state.pacingPlan
+    ? computeIntensity(state.timeline, state.transitions)
+    : [];
+
+  return JSON.stringify({
+    name: state.name,
+    duration: round2(state.timeline.duration),
+    resolution: state.resolution,
+    master_volume: state.masterVolume,
+    playhead: round2(state.playheadPosition),
+    tracks: state.timeline.tracks.map((track) => ({
+      id: track.id,
+      type: track.type,
+      muted: track.muted === true,
+      solo: track.solo === true,
+      volume: track.volume,
+      clips: sorted(track.clips).map((clip) => ({
+        id: clip.id,
+        asset: assetName(clip.assetId),
+        start: round2(clip.startTime),
+        duration: round2(clip.duration),
+        offset: round2(clip.offset),
+        volume: clip.volume,
+        opacity: clip.opacity,
+        speed: clip.speed ?? 1,
+        effects: clip.effects.map((effect) => effect.id),
+      })),
+    })),
+    transitions: state.transitions.map((transition) => ({
+      from: transition.fromClipId,
+      to: transition.toClipId,
+      type: transition.type,
+      duration: round2(transition.duration),
+    })),
+    captions: {
+      count: state.captions.length,
+      first: state.captions.length ? round2(Math.min(...state.captions.map((c) => c.startTime))) : null,
+      last: state.captions.length ? round2(Math.max(...state.captions.map((c) => c.endTime))) : null,
+      longest_sec: state.captions.length
+        ? round2(Math.max(...state.captions.map((c) => c.endTime - c.startTime)))
+        : null,
+    },
+    assets: state.mediaBin.map((asset) => ({
+      id: asset.id,
+      name: asset.name,
+      type: asset.type,
+      duration: round2(asset.duration),
+      has_transcript: Boolean(asset.transcript?.length),
+    })),
+    // The planned arc, so a review can say whether the cut landed it.
+    pacing_plan: state.pacingPlan
+      ? {
+          arc: state.pacingPlan.arc,
+          curve: state.pacingPlan.curve.map(({ t, v }) => ({ t, v })),
+          scenes: state.pacingPlan.scenes,
+        }
+      : null,
+    // The curve actually measured, sampled so the payload stays small.
+    pacing_measured:
+      measuredPacing.length > 0
+        ? downsampleCurve(measuredPacing).map(({ t, v }) => ({ t, v }))
+        : null,
+    // The handful of planned-vs-measured mismatches that deserve a finding.
+    pacing_deviation: state.pacingPlan
+      ? pacingDeviations(state.pacingPlan, measuredPacing).map(({ t, planned, actual, delta }) => ({
+          t,
+          planned,
+          actual,
+          delta,
+        }))
+      : null,
+  });
+}
+
+/** One row of the beat-match proposal table. */
+function beatRow(action: BeatAction, clips: Clip[]): string[] {
+  const clip = clips.find((candidate) => candidate.id === action.clipId);
+  const cutAt = clip ? clip.startTime + clip.duration : 0;
+  return [
+    action.clipId,
+    stamp(cutAt),
+    stamp(action.targetStart + action.targetDuration),
+    `${action.shift >= 0 ? "+" : ""}${action.shift.toFixed(3)}s`,
+    action.reason ? `${action.kind} — ${action.reason}` : action.kind,
+  ];
+}
+
+/**
+ * Align a track's cuts to a music track's beat grid.
+ *
+ * Proposal by default; `apply` performs the trims as one undoable change. The
+ * plan is computed for the whole track first, so applying it never fights the
+ * cursor (each action carries its final start and duration).
+ */
+const beatMatchTool: ToolHandler = async (args) => {
+  const { path } = await resolvePath(args);
+  const state = store();
+  const trackId =
+    str(args, "track_id") ??
+    state.timeline.tracks.find((track) => track.type === "video" && track.clips.length > 0)?.id;
+  if (!trackId) fail("no video track has clips to align");
+  const track = state.timeline.tracks.find((candidate) => candidate.id === trackId);
+  if (!track) fail(`track '${trackId}' does not exist`);
+  if (track.locked) fail(`track '${trackId}' is locked`);
+
+  const clips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+  if (clips.length < 2) fail("beat matching needs at least two clips on the track");
+
+  const maxShift = num(args, "max_shift") ?? 0.35;
+  const alignedSeconds = num(args, "aligned_seconds") ?? 1 / 30;
+  const applyChanges = bool(args, "apply") ?? false;
+
+  const detected = await api.detectBeats(
+    path,
+    num(args, "sensitivity") ?? 0.5,
+    num(args, "min_interval") ?? 0.3,
+  );
+  if (detected.beats.length === 0) {
+    fail("no beats were detected; try a different file or raise sensitivity");
+  }
+
+  const boundaries = clips.map((clip) => ({
+    time: clip.startTime + clip.duration,
+    // A short clip may only move a little; a long one gets the full budget.
+    tolerance: Math.min(maxShift, Math.max(0.05, clip.duration * 0.2)),
+  }));
+
+  const solution = solveBeatGrid(boundaries, detected.beats);
+  const plan = planBeatMatch(clips, solution, {
+    alignedSeconds,
+    sourceDuration: (assetId) =>
+      state.mediaBin.find((asset) => asset.id === assetId)?.duration,
+  });
+
+  const artifacts = [
+    {
+      kind: "table",
+      caption: `Beat match · ${detected.bpm ? `${Math.round(detected.bpm)} BPM` : "no BPM"} · ${detected.beats.length} beats · ${plan.aligned} aligned, ${plan.trimmable} movable, ${plan.blocked} blocked`,
+      columns: ["Clip", "Cut at", "Lands at", "Shift", "Action"],
+      rows: plan.actions.map((action) => beatRow(action, clips)),
+    },
+  ];
+
+  const summary = {
+    bpm: detected.bpm ? round(detected.bpm) : null,
+    beats: detected.beats.length,
+    aligned: plan.aligned,
+    movable: plan.trimmable,
+    blocked: plan.blocked,
+    average_shift: solution.averageShift,
+    max_shift: solution.maxShift,
+    unmatched: solution.unmatched.map((entry) => ({
+      cut: round(entry.time),
+      reason: entry.reason,
+    })),
+  };
+
+  if (!applyChanges) {
+    return { applied: false, ...summary, artifacts };
+  }
+
+  beginHistoryTransaction("beat:match");
+  let applied = 0;
+  const failures: string[] = [];
+  try {
+    for (const action of plan.actions) {
+      if (action.kind === "manual") continue;
+      try {
+        if (action.trimSeconds !== 0) {
+          await Promise.resolve(
+            trimClip(
+              { clip_id: action.clipId, edge: "end", seconds: action.trimSeconds },
+              {} as ToolContext,
+            ),
+          );
+        }
+        const current = allClips().find(({ clip }) => clip.id === action.clipId);
+        if (current && Math.abs(current.clip.startTime - action.targetStart) > 0.001) {
+          store().moveClip(action.clipId, action.targetStart);
+        }
+        applied += 1;
+      } catch (error) {
+        failures.push(
+          `${action.clipId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  } finally {
+    endHistoryTransaction();
+  }
+
+  return {
+    applied: true,
+    ...summary,
+    moved: applied,
+    failures,
+    artifacts,
+  };
+};
+
+/**
+ * Contact sheets for a few clips spread across the cut.
+ *
+ * Used when a review asks for frames without naming any: three sheets (head,
+ * middle, tail) is enough to judge exposure, framing and continuity, and it
+ * costs one image each instead of a frame per tool call. Unreadable media is
+ * skipped rather than failing the review.
+ */
+async function captureReviewFrames(): Promise<string[]> {
+  const state = store();
+  const clips = state.timeline.tracks
+    .filter((track) => track.type === "video" && track.visible !== false)
+    .flatMap((track) => track.clips)
+    .sort((a, b) => a.startTime - b.startTime);
+  if (clips.length === 0) return [];
+
+  const picks =
+    clips.length <= 3
+      ? clips
+      : [clips[0], clips[Math.floor(clips.length / 2)], clips[clips.length - 1]];
+
+  const paths: string[] = [];
+  for (const clip of picks) {
+    const asset = state.mediaBin.find((candidate) => candidate.id === clip.assetId);
+    if (!asset?.path) continue;
+    try {
+      const end = clip.offset + clipSourceTimeAt(clip, clip.duration);
+      const sheet = await api.contactSheet(asset.path, {
+        start: clip.offset,
+        end,
+        count: 4,
+        cols: 2,
+        width: 320,
+      });
+      paths.push(sheet.path);
+    } catch {
+      // A missing or undecodable source should not fail the review.
+    }
+  }
+  return paths;
+}
+
+/**
+ * Review the cut against the brief.
+ *
+ * Findings come back with executable steps, so the chat's Apply button is a
+ * plain tool call rather than another model round-trip.
+ */
+const critiqueCut: ToolHandler = async (args) => {
+  const brief = str(args, "brief");
+  if (!brief) fail("missing 'brief'");
+
+  const includeFrames = bool(args, "include_frames") ?? false;
+  let imagePaths = Array.isArray(args.image_paths)
+    ? (args.image_paths.filter((path) => typeof path === "string") as string[])
+    : [];
+
+  // A review that asks for frames without naming any captures its own.
+  if (includeFrames && imagePaths.length === 0) {
+    imagePaths = await captureReviewFrames();
+  }
+
+  const report = await api.critiqueCut({
+    brief,
+    projectContext: buildCritiqueContext(),
+    model: str(args, "model"),
+    includeFrames,
+    imagePaths: imagePaths.length > 0 ? imagePaths : undefined,
+  });
+
+  return {
+    score: report.score,
+    summary: report.summary,
+    finding_count: report.findings.length,
+    findings: report.findings.map((finding) => ({
+      id: finding.id,
+      area: finding.area,
+      severity: finding.severity,
+      evidence: finding.evidence,
+      clip_ids: finding.clipIds,
+      at: finding.at ? { start: finding.at.start, end: finding.at.end } : null,
+      suggested_tool_calls: finding.suggestedToolCalls.map((step) => ({
+        tool: step.tool,
+        args: step.args as ToolArguments,
+      })),
+    })),
+    artifacts: [
+      {
+        kind: "review",
+        score: report.score,
+        summary: report.summary,
+        findings: report.findings.map((finding) => ({
+          id: finding.id,
+          area: finding.area,
+          severity: finding.severity,
+          evidence: finding.evidence,
+          clipIds: finding.clipIds,
+          ...(finding.at ? { at: { start: finding.at.start, end: finding.at.end } } : {}),
+          suggestedToolCalls: finding.suggestedToolCalls.map((step) => ({
+            tool: step.tool,
+            args: step.args as ToolArguments,
+          })),
+        })),
+      },
+      // Show the stills the reviewer actually looked at.
+      ...imagePaths.map((path, index) => ({
+        kind: "image",
+        path,
+        caption: `Review frame ${index + 1} of ${imagePaths.length}`,
+      })),
+    ],
+  };
+};
+
+/** Draft previews already rendered this session, keyed by render signature. */
+const previewCache = new Map<
+  string,
+  { path: string; duration: number; timelineSignature: string }
+>();
+
+/**
+ * Render a fast, low-resolution draft for review.
+ *
+ * The plan comes from the same segmentation helpers the real export uses, so a
+ * preview never disagrees with the export about speed, keyframes, or levels. An
+ * unchanged cut is served from the in-session cache instead of re-rendering.
+ */
+const renderPreview: ToolHandler = async (args) => {
+  const project = currentProjectState();
+  const quality = (str(args, "quality") ?? "draft") as "draft" | "high";
+  const maxWidth = num(args, "max_width") ?? 640;
+  const start = num(args, "start");
+  const end = num(args, "end");
+  if (start !== undefined && end !== undefined && end <= start) {
+    fail("'end' must be greater than 'start'");
+  }
+
+  let plan: PreviewPlan;
+  try {
+    plan = buildPreviewPlan(project, {
+      start,
+      end,
+      maxWidth,
+      quality,
+      includeAudio: bool(args, "include_audio") ?? true,
+    });
+  } catch (error) {
+    if (error instanceof EmptyPreviewError) fail(error.message);
+    throw error;
+  }
+
+  const cachedPath = previewCache.get(plan.signature)?.path;
+  const cachedDuration = previewCache.get(plan.signature)?.duration;
+  const began = Date.now();
+  let outputPath = cachedPath;
+  let duration = cachedDuration;
+
+  if (!outputPath || duration === undefined) {
+    const dirs = await api.getAppDirs();
+    outputPath = `${dirs.previews}/preview-${plan.signature}.mp4`;
+    await api.exportTimeline(plan.segments, {
+      outputPath,
+      resolution: { width: plan.width, height: plan.height, fps: plan.fps },
+      codec: "h264",
+      bitrate: quality === "draft" ? "2M" : "6M",
+      captions: plan.captions,
+      audioClips: plan.audioClips,
+    });
+    duration = plan.duration;
+    previewCache.set(plan.signature, {
+      path: outputPath,
+      duration,
+      timelineSignature: plan.timelineSignature,
+    });
+  }
+
+  // A single return shape keeps the result inside the manifest's JSON value
+  // union (an optional number would widen to `undefined`).
+  return {
+    output_path: outputPath,
+    cached: cachedPath !== undefined,
+    duration_sec: round(duration),
+    wall_clock_sec: round((Date.now() - began) / 1000),
+    width: plan.width,
+    height: plan.height,
+    range: { start: round(plan.range.start), end: round(plan.range.end) },
+    segments: plan.segments.length,
+    artifacts: [
+      {
+        kind: "video",
+        path: outputPath,
+        caption: previewCaption(plan),
+        durationSec: round(duration),
+        startSec: round(plan.range.start),
+        signature: plan.timelineSignature,
+      },
+    ],
+  };
+};
+
+function previewCaption(plan: PreviewPlan): string {
+  const from = plan.range.start > 0 ? ` from ${plan.range.start.toFixed(1)}s` : "";
+  const size = `${plan.width}×${plan.height}`;
+  return `Draft preview${from} · ${plan.duration.toFixed(1)}s · ${size}`;
+}
+
 const undo: ToolHandler = () => {
   if (!store().canUndo) fail("nothing to undo");
   store().undo();
@@ -1936,6 +3323,7 @@ const generateVideoWithFal: ToolHandler = async (args, context) => {
   if (!fal?.enabled) fail("fal.ai generation is disabled. Enable it in Settings.");
   const prompt = str(args, "prompt");
   if (!prompt) fail("missing 'prompt'");
+  const enhancedPrompt = prompt + referenceContextFor(args.reference_asset_ids);
 
   const mode = (str(args, "mode") ?? "text_to_video") as "text_to_video" | "image_to_video";
   let imagePath = str(args, "image_path");
@@ -1954,7 +3342,7 @@ const generateVideoWithFal: ToolHandler = async (args, context) => {
   );
 
   const outputPath = await api.generateFalVideo({
-    prompt,
+    prompt: enhancedPrompt,
     mode,
     duration,
     aspectRatio: str(args, "aspect_ratio"),
@@ -1999,11 +3387,12 @@ const generateImageWithFal: ToolHandler = async (args, context) => {
   if (!fal?.enabled) fail("fal.ai generation is disabled. Enable it in Settings.");
   const prompt = str(args, "prompt");
   if (!prompt) fail("missing 'prompt'");
+  const enhancedPrompt = prompt + referenceContextFor(args.reference_asset_ids);
 
   await confirmPaidAction(context, "Generate an image with fal.ai? This consumes fal.ai credits.");
 
   const outputPath = await api.generateFalImage({
-    prompt,
+    prompt: enhancedPrompt,
     aspectRatio: str(args, "aspect_ratio"),
     enhancePrompt: bool(args, "enhance_prompt") ?? fal.enhancePrompt,
     model: str(args, "model") ?? fal.imageModel,
@@ -2015,6 +3404,304 @@ const generateImageWithFal: ToolHandler = async (args, context) => {
 };
 
 // ---------------------------------------------------------------------------
+// Voice cloning + replacement, captions, mix, references, tracks, grouping
+// ---------------------------------------------------------------------------
+
+const cloneVoice: ToolHandler = async (args) => {
+  const name = str(args, "name");
+  if (!name) fail("missing 'name'");
+  const raw = args.sample_paths;
+  const samplePaths = Array.isArray(raw)
+    ? raw.filter((value): value is string => typeof value === "string" && value.length > 0)
+    : [];
+  if (samplePaths.length === 0) {
+    fail("provide at least one audio sample path in 'sample_paths'");
+  }
+
+  const voice = await api.cloneElevenLabsVoice({
+    name,
+    description: str(args, "description"),
+    samplePaths,
+  });
+  return {
+    voice_id: voice.voiceId,
+    name: voice.name,
+    category: voice.category ?? "cloned",
+    hint: "Use this voice with generate_voiceover or replace_clip_voice.",
+  };
+};
+
+const deleteVoice: ToolHandler = async (args) => {
+  const voiceId = str(args, "voice_id");
+  if (!voiceId) fail("missing 'voice_id'");
+  await api.deleteElevenLabsVoice(voiceId);
+  return { deleted_voice_id: voiceId };
+};
+
+const replaceClipVoice: ToolHandler = async (args) => {
+  const { clip, track } = requireClip(str(args, "clip_id"));
+  const asset = requireAsset(clip.assetId);
+  if (!asset.path) fail(`asset '${asset.name}' has no file on disk`);
+  if (asset.type === "image" || asset.type === "text") {
+    fail(`clip '${clip.id}' has no audio to replace`);
+  }
+
+  const result = await api.replaceClipVoice({
+    sourcePath: asset.path,
+    offset: clip.offset,
+    duration: clip.duration,
+    voice: str(args, "voice"),
+    modelId: str(args, "model_id"),
+    stability: num(args, "stability"),
+    similarityBoost: num(args, "similarity_boost"),
+    style: num(args, "style"),
+    useVoiceSettings: bool(args, "use_voice_settings") ?? true,
+    removeBackgroundNoise: bool(args, "remove_background_noise") ?? true,
+  });
+
+  const replacementAsset = await importMediaPath(result.path);
+  store().addAsset(replacementAsset);
+  store().replaceClipVoice(clip.id, {
+    assetId: replacementAsset.id,
+    voiceId: result.voiceId,
+    voiceName: result.voiceName,
+    duration: result.duration,
+  });
+
+  const updated = findClip(clip.id)?.clip;
+  return {
+    source_clip_id: clip.id,
+    source_track_id: track.id,
+    replacement_asset_id: replacementAsset.id,
+    replacement_audio_clip_id: updated?.voiceReplacement?.audioClipId ?? null,
+    voice_id: result.voiceId,
+    voice_name: result.voiceName,
+    path: result.path,
+    duration: round(result.duration),
+    note: "The original clip audio is muted and the replacement is grouped with it.",
+  };
+};
+
+const setMasterVolume: ToolHandler = (args) => {
+  const volume = num(args, "volume");
+  if (volume === undefined) fail("missing 'volume'");
+  store().updateMasterVolume(volume);
+  return { master_volume: volume };
+};
+
+const setCaptions: ToolHandler = (args) => {
+  const raw = args.captions;
+  if (!Array.isArray(raw)) fail("'captions' must be an array");
+
+  const captions = raw
+    .filter(
+      (entry): entry is Record<string, ToolArgumentValue> =>
+        typeof entry === "object" && entry !== null && !Array.isArray(entry),
+    )
+    .map((entry) => {
+      const start = typeof entry.start_time === "number" ? entry.start_time : undefined;
+      const end = typeof entry.end_time === "number" ? entry.end_time : undefined;
+      const text = typeof entry.text === "string" ? entry.text.trim() : undefined;
+      if (start === undefined || end === undefined || !text) {
+        fail("each caption needs numeric start_time and end_time and non-empty text");
+      }
+      if (end <= start) fail("caption end_time must be greater than start_time");
+      const style =
+        typeof entry.style === "object" && entry.style !== null && !Array.isArray(entry.style)
+          ? (entry.style as Record<string, unknown>)
+          : undefined;
+      return { start, end, text, style };
+    });
+
+  const mode = str(args, "mode") ?? "replace";
+  if (mode === "replace") {
+    store().clearCaptions();
+    if (captions.length > 0) store().addCaptions(captions);
+  } else if (mode === "append") {
+    store().addCaptions(captions);
+  } else {
+    fail("mode must be 'replace' or 'append'");
+  }
+
+  return {
+    mode,
+    count: captions.length,
+    total_captions: store().captions.length,
+  };
+};
+
+const removeBackground: ToolHandler = async (args) => {
+  const clipId = str(args, "clip_id");
+  const assetId = str(args, "asset_id");
+  let asset: MediaAsset;
+  let clip: Clip | undefined;
+  if (clipId) {
+    const found = requireClip(clipId);
+    clip = found.clip;
+    asset = requireAsset(found.clip.assetId);
+  } else {
+    asset = requireAsset(assetId);
+  }
+  if (asset.type !== "video") fail(`asset '${asset.name}' is not a video`);
+  if (!asset.path) fail(`asset '${asset.name}' has no file on disk`);
+
+  const outputPath =
+    str(args, "output_path") ?? `${asset.path.replace(/\.[^.]+$/, "")}_nogreen.webm`;
+  const method = await api.removeBackground(asset.path, outputPath);
+  const newAsset = await importMediaPath(outputPath);
+  store().addAsset(newAsset);
+
+  const replaceClip = bool(args, "replace_clip") ?? true;
+  if (clip && replaceClip) {
+    store().updateClip(clip.id, { assetId: newAsset.id });
+  }
+
+  return {
+    path: outputPath,
+    asset_id: newAsset.id,
+    method,
+    replaced_clip_id: clip && replaceClip ? clip.id : null,
+  };
+};
+
+const addReference: ToolHandler = async (args) => {
+  const description = str(args, "description");
+  if (!description) fail("missing 'description'");
+  const kind = (str(args, "kind") ?? "style") as "style" | "image" | "video";
+  const reference = await api.addReferenceAsset({
+    name: str(args, "name"),
+    description,
+    kind,
+    sourcePath: str(args, "path"),
+  });
+  store().addReference(reference);
+  return {
+    reference_id: reference.id,
+    name: reference.name ?? null,
+    kind: reference.kind,
+    description: reference.description,
+    path: reference.path ?? null,
+  };
+};
+
+const removeReference: ToolHandler = async (args) => {
+  const id = str(args, "id");
+  if (!id) fail("missing 'id'");
+  try {
+    await api.removeReferenceAsset(id);
+  } catch {
+    // The entry may only live in project state; remove it there anyway.
+  }
+  store().removeReference(id);
+  return { removed_reference_id: id };
+};
+
+const updateReference: ToolHandler = (args) => {
+  const id = str(args, "id");
+  if (!id) fail("missing 'id'");
+  const patch: Partial<{
+    name: string;
+    kind: "style" | "image" | "video";
+    description: string;
+  }> = {};
+  const name = str(args, "name");
+  if (name !== undefined) patch.name = name;
+  const kind = str(args, "kind");
+  if (kind === "style" || kind === "image" || kind === "video") patch.kind = kind;
+  const description = str(args, "description");
+  if (description !== undefined) patch.description = description;
+  if (Object.keys(patch).length === 0) {
+    fail("provide at least one of: name, kind, description");
+  }
+  store().updateReference(id, patch);
+  return { reference_id: id, updated: Object.keys(patch) };
+};
+
+const listFalModels: ToolHandler = async () => {
+  const models = await api.listFalModels();
+  const list = Array.isArray(models) ? models : [];
+  return {
+    count: list.length,
+    models: list.map((model) => ({ id: model.id, name: model.name })),
+  };
+};
+
+const addTrack: ToolHandler = (args) => {
+  const type = str(args, "type");
+  if (type !== "video" && type !== "audio") fail("type must be 'video' or 'audio'");
+  const before = new Set(store().timeline.tracks.map((track) => track.id));
+  store().addTrack(type);
+  const added = store().timeline.tracks.find((track) => !before.has(track.id));
+  return { track_id: added?.id ?? null, type };
+};
+
+const removeTrack: ToolHandler = (args) => {
+  const trackId = str(args, "track_id");
+  if (!trackId) fail("missing 'track_id'");
+  if (!store().timeline.tracks.some((track) => track.id === trackId)) {
+    fail(`track '${trackId}' does not exist`);
+  }
+  store().removeTrack(trackId);
+  return { removed_track_id: trackId };
+};
+
+const groupClips: ToolHandler = (args) => {
+  const raw = args.clip_ids;
+  const clipIds = Array.isArray(raw)
+    ? raw.filter((value): value is string => typeof value === "string")
+    : [];
+  if (clipIds.length < 2) fail("provide at least two clip ids in 'clip_ids'");
+  for (const id of clipIds) {
+    if (!findClip(id)) fail(`clip '${id}' was not found on the timeline`);
+  }
+  store().clearSelection();
+  for (const id of clipIds) store().selectClip(id, true);
+  store().groupSelected();
+  const groupId = findClip(clipIds[0])?.clip.groupId ?? null;
+  return { group_id: groupId, clip_ids: clipIds };
+};
+
+const ungroupClips: ToolHandler = (args) => {
+  const groupId = str(args, "group_id");
+  if (!groupId) fail("missing 'group_id'");
+  store().ungroup(groupId);
+  return { ungrouped: groupId };
+};
+
+const applyAudioPreset: ToolHandler = (args) => {
+  const { clip } = requireClip(str(args, "clip_id"));
+  const preset = str(args, "preset");
+  const presets = {
+    fade_in: "fadeIn",
+    fade_out: "fadeOut",
+    normalize: "normalize",
+  } as const;
+  const mapped = preset ? presets[preset as keyof typeof presets] : undefined;
+  if (!mapped) fail("preset must be one of: fade_in, fade_out, normalize");
+  store().applyClipAudioPreset(clip.id, mapped);
+  return { clip_id: clip.id, preset: mapped };
+};
+
+const cancelExport: ToolHandler = async () => {
+  await api.cancelExport();
+  return { cancelled: true };
+};
+
+const importSticker: ToolHandler = async (args) => {
+  const path = str(args, "path");
+  if (!path) fail("missing 'path'");
+  const managedPath = await api.importStickerFile(path);
+  return { path: managedPath };
+};
+
+const deleteSticker: ToolHandler = async (args) => {
+  const path = str(args, "path");
+  if (!path) fail("missing 'path'");
+  await api.deleteStickerFile(path);
+  return { deleted: path };
+};
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
@@ -2022,6 +3709,7 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_project_state: getProjectState,
   get_timeline_summary: getTimelineSummary,
   list_assets: listAssets,
+  list_references: listReferences,
   get_app_dirs: getAppDirs,
   list_media_pool: listMediaPool,
   get_media_metadata: getMediaMetadata,
@@ -2038,9 +3726,16 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_transcript: getTranscript,
   build_cut_from_transcript: buildCutFromTranscript,
   remove_transcript_segments: removeTranscriptSegments,
+  delete_transcript_range: deleteTranscriptRange,
+  reorder_transcript_segments: reorderTranscriptSegments,
+  dub_transcript: dubTranscript,
   suggest_cuts: suggestCuts,
   analyze_color: analyzeColor,
+  detect_beats: detectBeats,
+  analyze_scenes: analyzeScenes,
   auto_color: autoColor,
+  match_color: matchColor,
+  upscale_asset: upscaleAsset,
   smart_broll: smartBroll,
   add_asset: addAsset,
   add_clip: addClip,
@@ -2062,11 +3757,38 @@ export const TOOL_HANDLERS: Record<string, ToolHandler> = {
   set_project_settings: setProjectSettings,
   save_project: saveProject,
   export_timeline: exportTimeline,
+  render_preview: renderPreview,
+  critique_cut: critiqueCut,
+  generate_pacing_plan: generatePacingPlanTool,
+  beat_match: beatMatchTool,
+  get_timeline_map: getTimelineMap,
+  capture_frame: captureFrameTool,
+  contact_sheet: contactSheetTool,
+  probe_clip_frames: probeClipFrames,
+  apply_transcript_edit: applyTranscriptEdit,
   undo,
   redo,
   generate_video_with_fal: generateVideoWithFal,
   generate_image_with_fal: generateImageWithFal,
   generate_voiceover: generateVoiceover,
+  clone_voice: cloneVoice,
+  delete_voice: deleteVoice,
+  replace_clip_voice: replaceClipVoice,
+  set_master_volume: setMasterVolume,
+  set_captions: setCaptions,
+  remove_background: removeBackground,
+  add_reference: addReference,
+  remove_reference: removeReference,
+  update_reference: updateReference,
+  list_fal_models: listFalModels,
+  add_track: addTrack,
+  remove_track: removeTrack,
+  group_clips: groupClips,
+  ungroup_clips: ungroupClips,
+  apply_audio_preset: applyAudioPreset,
+  cancel_export: cancelExport,
+  import_sticker: importSticker,
+  delete_sticker: deleteSticker,
 };
 
 /**
@@ -2095,10 +3817,22 @@ export async function executeTool(
     return { ok: false, error: `tool '${name}' is declared but has no handler in this build` };
   }
 
+  const actor: EditActor = context.actor ?? "user";
+  // Snapshotting is only worth it for tools that can touch clips.
+  const tracksEdits =
+    !(findTool(name)?.readOnly ?? true) && !NON_EDITING_TOOLS.has(name);
+  const before = tracksEdits ? snapshotClips() : null;
+
   try {
-    const result = await handler(validation.args, context);
+    // `runWithActorAsync` is what lets the store attribute an undo triggered by
+    // a Director turn to the Director instead of the user.
+    const result = await runWithActorAsync(actor, () => Promise.resolve(handler(validation.args, context)));
+    if (before) recordIfChanged(name, validation.args, before, actor);
     return { ok: true, result: (result ?? { ok: true }) as ToolArgumentValue };
   } catch (error) {
+    // A failed tool can still have changed the timeline (a partial batch edit),
+    // so the diff is recorded either way.
+    if (before) recordIfChanged(name, validation.args, before, actor);
     if (error instanceof ToolFailure) {
       return { ok: false, error: error.message };
     }

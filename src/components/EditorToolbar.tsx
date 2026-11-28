@@ -3,6 +3,10 @@ import { useState } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { api } from "../services/api";
 import { createMediaAsset } from "../services/mediaImport";
+import { applyReframe, trackSubject } from "../services/autoReframe";
+import { REFRAME_ASPECTS } from "../lib/reframe";
+import type { MediaAsset } from "../types/project";
+import { UpscaleDialog } from "./UpscaleDialog";
 import {
   deleteSelectionOrClipAtPlayhead,
   splitAtPlayhead,
@@ -11,6 +15,7 @@ import {
   Scissors,
   Trash2,
   Crop,
+  Crosshair,
   Gauge,
   Mic,
   Magnet,
@@ -27,6 +32,7 @@ import {
   Subtitles,
   Zap,
   User,
+  Maximize,
   Film,
 } from "lucide-react";
 
@@ -41,6 +47,8 @@ interface EditorToolbarProps {
   onZoomOut?: () => void;
   falEnabled?: boolean;
   falImageToVideoModel?: string;
+  /** fal model id used by the neural upscale path (blank = Topaz default). */
+  falUpscaleModel?: string;
   falDefaultDuration?: number;
   falEnhancePrompt?: boolean;
 }
@@ -56,6 +64,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   onZoomOut,
   falEnabled,
   falImageToVideoModel,
+  falUpscaleModel,
   falDefaultDuration,
   falEnhancePrompt,
 }) => {
@@ -76,6 +85,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   } = useProjectStore();
 
   const [processingFor, setProcessingFor] = useState<string | null>(null);
+  const [tracking, setTracking] = useState(false);
 
   const selectedAsset = selectedAssetId
     ? mediaBin.find((a) => a.id === selectedAssetId) ?? null
@@ -122,6 +132,21 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
     if (selectedGroupId) ungroup(selectedGroupId);
   };
 
+  const handleTrackSubject = async () => {
+    const clipId = selectedClipIds[0];
+    if (!clipId) return;
+    setTracking(true);
+    try {
+      const count = await trackSubject(clipId);
+      alert(`Subject tracked: ${count} keyframe(s) added.`);
+    } catch (e) {
+      console.error("Subject tracking failed", e);
+      alert(`Subject tracking failed: ${e}`);
+    } finally {
+      setTracking(false);
+    }
+  };
+
   const handleGenerateCaptions = async () => {
     if (!selectedAsset?.path || selectedAsset.type !== "video") return;
     setProcessingFor(selectedAsset.id);
@@ -149,6 +174,39 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
       alert("Proxy generation failed.");
     } finally {
       setProcessingFor(null);
+    }
+  };
+
+  const [upscaleTarget, setUpscaleTarget] = useState<MediaAsset | null>(null);
+
+  const handleUpscale = () => {
+    if (!selectedAsset?.path) return;
+    setUpscaleTarget(selectedAsset);
+  };
+
+  /** Import a finished upscale as a new asset so it can be edited immediately. */
+  const handleUpscaled = async (outputPath: string, engine: "local" | "neural") => {
+    // Read the source kind before the dialog target is cleared; the media-bin
+    // selection may have moved on by the time the file lands.
+    const sourceType = upscaleTarget?.type === "image" ? "image" : "video";
+    setUpscaleTarget(null);
+    try {
+      const metadata = (await api.fetchMediaMetadata(outputPath)) as {
+        format?: { duration?: number };
+        streams?: { width?: number; height?: number }[];
+      };
+      const newAsset = createMediaAsset(outputPath, metadata ?? {}, {
+        type: sourceType,
+      });
+      addAsset(newAsset);
+      alert(
+        engine === "neural"
+          ? `Neural upscale complete: ${newAsset.name}`
+          : `Upscaled: ${newAsset.name}`,
+      );
+    } catch (e) {
+      console.error("Upscale produced a file but import failed", e);
+      alert(`Upscaled to ${outputPath}, but importing it failed: ${e}`);
     }
   };
 
@@ -254,6 +312,31 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
 
       {renderToolButton(Crop, "Crop", () => onActiveTabChange("effects"))}
       {renderToolButton(Gauge, "Speed", () => onActiveTabChange("effects"))}
+      <select
+        value=""
+        onChange={(event) => {
+          const aspect = event.target.value;
+          if (!aspect) return;
+          const result = applyReframe(REFRAME_ASPECTS[aspect]);
+          if (result.applied === 0) {
+            alert("Add a video clip to the timeline first.");
+          }
+        }}
+        className="bg-[#1a1a1a] border border-[#333] rounded px-1.5 py-1 text-[10px] text-[#bbb] focus:outline-none"
+        title="Auto reframe"
+      >
+        <option value="">Reframe…</option>
+        <option value="9:16">9:16 vertical</option>
+        <option value="1:1">1:1 square</option>
+        <option value="4:5">4:5 portrait</option>
+        <option value="16:9">16:9 landscape</option>
+      </select>
+      {renderToolButton(
+        Crosshair,
+        tracking ? "Tracking…" : "Track",
+        handleTrackSubject,
+        !selectedClipIds[0] || tracking,
+      )}
       {renderToolButton(Mic, "Voiceover", () => onActiveTabChange("record"))}
       {renderToolButton(Type, "Text", () => onActiveTabChange("titles"))}
       {renderToolButton(Music, "Audio", () => onActiveTabChange("audio"))}
@@ -268,11 +351,25 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
           {renderToolButton(User, "Remove BG", handleRemoveBackground, processingFor === selectedAsset.id)}
         </>
       )}
+      {(selectedAsset?.type === "video" || selectedAsset?.type === "image") && (
+        <>
+          {renderToolButton(Maximize, "Upscale", handleUpscale, processingFor === selectedAsset.id)}
+        </>
+      )}
       {selectedAsset?.type === "image" && falEnabled && (
         <>
           {renderToolButton(Film, "Img2Vid", handleGenerateVideoFromImage, processingFor === selectedAsset.id)}
         </>
       )}
+
+      <UpscaleDialog
+        isOpen={upscaleTarget !== null}
+        asset={upscaleTarget}
+        falEnabled={Boolean(falEnabled)}
+        upscaleModel={falUpscaleModel}
+        onClose={() => setUpscaleTarget(null)}
+        onUpscaled={(outputPath, engine) => void handleUpscaled(outputPath, engine)}
+      />
     </div>
   );
 };

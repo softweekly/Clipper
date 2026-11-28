@@ -76,6 +76,7 @@ fn export_two_clips_with_dissolve_transition() -> Result<(), BoxError> {
         None,
         None,
         None,
+        None,
     )?;
 
     let meta = std::fs::metadata(&output)?;
@@ -159,6 +160,7 @@ fn export_multi_track_layers() -> Result<(), BoxError> {
         None,
         None,
         None,
+        None,
     )?;
 
     let meta = std::fs::metadata(&output)?;
@@ -191,11 +193,13 @@ fn export_opacity_keyframes() -> Result<(), BoxError> {
                     time: 0.0,
                     value: 1.0,
                     interpolation: "linear".to_string(),
+                    bezier: None,
                 },
                 Keyframe {
                     time: 2.0,
                     value: 0.0,
                     interpolation: "linear".to_string(),
+                    bezier: None,
                 },
             ]),
             volume: None,
@@ -225,6 +229,7 @@ fn export_opacity_keyframes() -> Result<(), BoxError> {
         &[] as &[CaptionSegment],
         &[] as &[AudioMixClip],
         Some("h264"),
+        None,
         None,
         None,
         None,
@@ -292,6 +297,7 @@ fn export_animates_scale_keyframes() -> Result<(), BoxError> {
         time,
         value,
         interpolation: "linear".to_string(),
+        bezier: None,
     };
 
     let segment = RenderSegment {
@@ -332,6 +338,7 @@ fn export_animates_scale_keyframes() -> Result<(), BoxError> {
         &[] as &[CaptionSegment],
         &[] as &[AudioMixClip],
         Some("h264"),
+        None,
         None,
         None,
         None,
@@ -576,6 +583,7 @@ fn export_single_still_image_segment() -> Result<(), BoxError> {
         None,
         None,
         None,
+        None,
     )?;
 
     assert!(
@@ -658,6 +666,7 @@ fn export_video_with_transparent_png_sticker_overlay() -> Result<(), BoxError> {
         None,
         None,
         None,
+        None,
     )?;
 
     let (width, height, frame) = read_frame_rgb(&output, 1.0)?;
@@ -722,6 +731,7 @@ fn export_still_image_with_transition_to_video() -> Result<(), BoxError> {
         &[] as &[CaptionSegment],
         &[] as &[AudioMixClip],
         Some("h264"),
+        None,
         None,
         None,
         None,
@@ -848,6 +858,7 @@ fn export_mixes_audio_track_clips_into_the_final_file() -> Result<(), BoxError> 
         None,
         None,
         None,
+        None,
     )?;
 
     // The music must be audible in the result ...
@@ -914,6 +925,7 @@ fn export_mixes_audio_track_clips_into_the_final_file() -> Result<(), BoxError> 
         &[] as &[CaptionSegment],
         &[] as &[AudioMixClip],
         Some("h264"),
+        None,
         None,
         None,
         None,

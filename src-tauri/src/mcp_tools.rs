@@ -224,7 +224,7 @@ fn normalize(value: &Value, schema: &Value, name: &str) -> Result<Value, String>
                     type_name(value)
                 )
             })?;
-            Ok(Value::Object(normalize_object(object, schema)?))
+            Ok(Value::Object(normalize_object(object, schema, Some(name))?))
         }
         Some("array") => {
             let array = value.as_array().ok_or_else(|| {
@@ -254,9 +254,14 @@ fn normalize(value: &Value, schema: &Value, name: &str) -> Result<Value, String>
     }
 }
 
+/// Validate one object against `schema`.
+///
+/// `path` is the dotted path used in error messages, so a nested failure names
+/// `speed_curve[1].speed` instead of just `speed`.
 fn normalize_object(
     args: &Map<String, Value>,
     schema: &Value,
+    path: Option<&str>,
 ) -> Result<Map<String, Value>, String> {
     let properties = schema.get("properties").and_then(|p| p.as_object());
 
@@ -264,7 +269,12 @@ fn normalize_object(
         for key in required.iter().filter_map(|value| value.as_str()) {
             match args.get(key) {
                 Some(Value::Null) | None => {
-                    return Err(format!("missing required argument '{}'", key))
+                    return Err(match path {
+                        Some(prefix) => {
+                            format!("missing required argument '{}.{}'", prefix, key)
+                        }
+                        None => format!("missing required argument '{}'", key),
+                    })
                 }
                 Some(_) => {}
             }
@@ -288,7 +298,11 @@ fn normalize_object(
                         }
                     }
                     Some(value) => {
-                        normalized.insert(key.clone(), normalize(value, property_schema, key)?);
+                        let nested = match path {
+                            Some(prefix) => format!("{}.{}", prefix, key),
+                            None => key.clone(),
+                        };
+                        normalized.insert(key.clone(), normalize(value, property_schema, &nested)?);
                     }
                 }
             }
@@ -330,7 +344,11 @@ pub fn validate_arguments(name: &str, args: &Value) -> Result<Value, String> {
         }
     };
 
-    Ok(Value::Object(normalize_object(object, &tool.input_schema)?))
+    Ok(Value::Object(normalize_object(
+        object,
+        &tool.input_schema,
+        None,
+    )?))
 }
 
 // ---------------------------------------------------------------------------
@@ -453,6 +471,8 @@ pub fn is_local_tool(name: &str) -> bool {
             | "generate_captions"
             | "suggest_cuts"
             | "analyze_color"
+            | "detect_beats"
+            | "analyze_scenes"
             | "list_stickers"
             | "add_asset"
             | "add_clip"
@@ -538,6 +558,46 @@ mod tests {
             validate_arguments("add_transition", &json!({ "type": "warp" })).expect_err("enum");
         assert!(enum_error.contains("must be one of"), "{}", enum_error);
         assert!(enum_error.contains("dissolve"), "{}", enum_error);
+    }
+
+    #[test]
+    fn nested_schema_errors_name_the_full_path() {
+        // An array of objects: the failure must point at the offending point,
+        // not merely at a property called "speed".
+        let error = validate_arguments(
+            "set_clip_properties",
+            &json!({
+                "clip_id": "clip-1",
+                "speed_curve": [
+                    { "time": 0, "speed": 1 },
+                    { "time": 2, "speed": 50 }
+                ]
+            }),
+        )
+        .expect_err("nested bound");
+        assert!(error.contains("speed_curve[1].speed"), "{}", error);
+    }
+
+    #[test]
+    fn nested_defaults_are_applied_to_array_items() {
+        let args = validate_arguments(
+            "set_clip_properties",
+            &json!({ "clip_id": "clip-1", "speed_curve": [{ "time": 0, "speed": 1 }] }),
+        )
+        .expect("valid");
+        let points = args["speed_curve"].as_array().expect("array");
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0]["interpolation"], json!("linear"));
+    }
+
+    #[test]
+    fn nested_required_fields_are_enforced() {
+        let error = validate_arguments(
+            "set_clip_properties",
+            &json!({ "clip_id": "clip-1", "speed_curve": [{ "time": 0 }] }),
+        )
+        .expect_err("nested required");
+        assert!(error.contains("speed_curve[0].speed"), "{}", error);
     }
 
     #[test]

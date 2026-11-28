@@ -1,9 +1,5 @@
 //! Bridge that exposes the live Tauri app (project state + credentials + media
 //! engine) to a local MCP client over TCP.
-//!
-//! Tool discovery, argument validation, and error reporting all come from the
-//! shared manifest in [`crate::mcp_tools`], which is also compiled into the
-//! standalone `mcp_server` binary.
 
 use crate::mcp_tools;
 use serde_json::{json, Value};
@@ -16,20 +12,17 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Mutex};
 
-/// How long to wait for the frontend to finish a tool call.
-///
-/// Rendering and generation are legitimately slow, so they get generous budgets
-/// instead of the flat 30 s timeout that used to abort long exports.
 fn tool_timeout(name: &str) -> Duration {
     match name {
-        "export_timeline" => Duration::from_secs(60 * 60),
+        "export_timeline" => Duration::from_secs(3600),
+        "render_preview" => Duration::from_secs(1800),
         "generate_video_with_fal"
         | "generate_image_with_fal"
         | "generate_captions"
         | "suggest_cuts"
         | "auto_color"
         | "analyze_color"
-        | "add_asset" => Duration::from_secs(20 * 60),
+        | "add_asset" => Duration::from_secs(1200),
         _ => Duration::from_secs(120),
     }
 }

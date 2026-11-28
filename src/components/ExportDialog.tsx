@@ -54,6 +54,18 @@ const BITRATES: Record<BitrateKey, { label: string }> = {
   "80M": { label: "80 Mbps" },
 };
 
+type LoudnessKey = "none" | "youtube" | "podcast" | "broadcast";
+
+const LOUDNESS_TARGETS: Record<
+  LoudnessKey,
+  { label: string; value: number | null }
+> = {
+  none: { label: "No normalization", value: null },
+  youtube: { label: "YouTube / social (-14 LUFS)", value: -14 },
+  podcast: { label: "Podcast (-16 LUFS)", value: -16 },
+  broadcast: { label: "Broadcast (-23 LUFS)", value: -23 },
+};
+
 function keepAspectResolution(
   source: { width: number; height: number },
   targetWidth: number,
@@ -104,6 +116,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const [resolutionPreset, setResolutionPreset] = useState<ResolutionPreset>("source");
   const [codec, setCodec] = useState<CodecKey>("auto");
   const [bitrate, setBitrate] = useState<BitrateKey>("auto");
+  const [loudness, setLoudness] = useState<LoudnessKey>("none");
   const [queuedJobId, setQueuedJobId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState<string>("");
   const [showSavePreset, setShowSavePreset] = useState(false);
@@ -128,6 +141,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       setResolutionPreset("source");
       setCodec("auto");
       setBitrate("auto");
+      setLoudness("none");
       setQueuedJobId(null);
       setPresetName("");
       setShowSavePreset(false);
@@ -170,6 +184,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       resolution: effectiveResolution,
       codec: CODECS[codec].ffmpeg || undefined,
       bitrate: bitrate === "auto" ? undefined : bitrate,
+      loudnessTarget: LOUDNESS_TARGETS[loudness].value ?? undefined,
     });
     setQueuedJobId(id);
   };
@@ -356,6 +371,21 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[#aaa]">Audio loudness</label>
+                <select
+                  value={loudness}
+                  onChange={(e) => setLoudness(e.target.value as LoudnessKey)}
+                  className="w-full bg-[#0f0f0f] border border-[#2a2a2a] rounded px-2 py-1.5 text-xs text-white focus:outline-none"
+                >
+                  {Object.entries(LOUDNESS_TARGETS).map(([key, target]) => (
+                    <option key={key} value={key}>
+                      {target.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex items-center gap-2 text-[10px] text-[#666]">

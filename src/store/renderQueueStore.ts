@@ -13,6 +13,8 @@ export interface RenderJob {
   resolution: { width: number; height: number; fps: number };
   codec?: string;
   bitrate?: string;
+  /** Target integrated loudness in LUFS. */
+  loudnessTarget?: number;
   status: RenderJobStatus;
   progress: { current: number; total: number } | null;
   error: string | null;
@@ -104,6 +106,7 @@ export const useRenderQueueStore = create<RenderQueueState>((set, get) => ({
         bitrate: next.bitrate,
         captions: next.captions,
         audioClips: next.audioClips,
+        loudnessTarget: next.loudnessTarget,
       });
 
       const still = get().jobs.find((j) => j.id === next.id);

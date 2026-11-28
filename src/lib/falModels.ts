@@ -28,6 +28,7 @@ export const FAL_MODELS_URL = "https://fal.ai/models";
  * endpoints without notice, so treat this as a shortlist, never a catalogue.
  */
 export const FAL_TEXT_TO_VIDEO_EXAMPLES: FalModelOption[] = [
+  { id: "alibaba/wan-3.0/reference-to-video", name: "Wan 3.0 (Ref-to-Video)" },
   { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
   { id: "fal-ai/minimax/video-01", name: "MiniMax Video-01" },
   { id: "fal-ai/kling-video/v2.5-turbo/pro/text-to-video", name: "Kling 2.5 Turbo Pro" },
@@ -41,9 +42,24 @@ export const FAL_TEXT_TO_IMAGE_EXAMPLES: FalModelOption[] = [
 ];
 
 export const FAL_IMAGE_TO_VIDEO_EXAMPLES: FalModelOption[] = [
+  { id: "alibaba/wan-3.0/reference-to-video", name: "Wan 3.0 (Ref-to-Video)" },
   { id: "fal-ai/luma-dream-machine", name: "Luma Dream Machine" },
   { id: "fal-ai/minimax/hailuo-2.3/standard/image-to-video", name: "Hailuo 2.3 Standard" },
   { id: "fal-ai/kling-video/v2.5-turbo/pro/image-to-video", name: "Kling 2.5 Turbo Pro" },
+];
+
+/**
+ * Upscale endpoints.
+ *
+ * The first entry is the app's default when the field is left blank. Like every
+ * other id here it is a shortcut, not a promise that the endpoint still exists —
+ * check `https://fal.ai/models` before you rely on it.
+ *
+ * These are video endpoints: the neural path posts `video_url`, so stills use the
+ * local Lanczos path instead.
+ */
+export const FAL_UPSCALE_EXAMPLES: FalModelOption[] = [
+  { id: "fal-ai/topaz/upscale/video", name: "Topaz Video Upscale (default)" },
 ];
 
 /**

@@ -125,15 +125,24 @@ describe("intersectWindows", () => {
     const visible = intersectWindows(
       [{ start: 0, end: 10, matchCount: 1 }, { start: 20, end: 30, matchCount: 1 }],
       5,
+      // A 10s clip at 1x consumes 10s of source.
       10,
-      1,
     );
     expect(visible).toEqual([{ start: 5, end: 10 }]);
   });
 
-  it("accounts for clip speed when converting to source time", () => {
+  it("honours a source span larger than the clip duration", () => {
     // A 2x clip showing 5s covers 10s of source.
-    const visible = intersectWindows([{ start: 8, end: 9, matchCount: 1 }], 4, 5, 2);
+    const visible = intersectWindows([{ start: 8, end: 9, matchCount: 1 }], 4, 10);
     expect(visible).toEqual([{ start: 8, end: 9 }]);
+  });
+
+  it("drops windows past the end of the visible source", () => {
+    const visible = intersectWindows(
+      [{ start: 10, end: 14, matchCount: 1 }, { start: 14, end: 20, matchCount: 1 }],
+      0,
+      14,
+    );
+    expect(visible).toEqual([{ start: 10, end: 14 }]);
   });
 });

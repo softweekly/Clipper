@@ -7,6 +7,7 @@ export interface LibraryItem {
   label: string;
   description: string;
   icon?: React.ReactNode;
+  thumbnail?: string;
   disabled?: boolean;
   params?: Record<string, unknown>;
   enabled?: boolean;
@@ -96,8 +97,6 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                 {category.label}
                 <span className="text-[10px] text-[#666]">{expanded[category.id] ? "−" : "+"}</span>
               </button>
-              {/* Categories that arrive after mount (e.g. async templates) default
-                  to expanded, so their items are not silently hidden. */}
               {expanded[category.id] !== false && (
                 <div className="grid grid-cols-2 gap-2">
                   {category.items.map((item) => (
@@ -115,6 +114,15 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                           : "bg-[#1a1a1a] border-[#2a2a2a] hover:border-blue-500 hover:bg-[#252525] text-[#ccc]"
                       }`}
                     >
+                      {item.thumbnail && (
+                        <img
+                          src={item.thumbnail}
+                          alt=""
+                          loading="lazy"
+                          data-testid="library-item-thumbnail"
+                          className="mb-1.5 w-full h-16 object-cover rounded-sm border border-[#2a2a2a] bg-black"
+                        />
+                      )}
                       <div className="flex items-center gap-1.5 mb-1">
                         {item.icon && <span className="text-[#888]">{item.icon}</span>}
                         <span className="text-[11px] font-medium truncate">{item.label}</span>

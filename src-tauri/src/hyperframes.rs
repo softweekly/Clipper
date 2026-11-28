@@ -4,21 +4,17 @@
 //! which makes it a good fit for short, motion-driven assets: lower thirds, title
 //! cards and stat hits. Clipper keeps owning the edit; this module only produces
 //! assets for the timeline.
-//!
-//! The CLI is invoked through `npx`, so the feature is opt-in and reports its
-//! availability instead of failing silently. See `docs/hyperframes-integration.md`.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Pinned CLI version. Renders stay reproducible and the pin is visible here.
 pub const HYPERFRAMES_VERSION: &str = "0.8.214";
-/// GSAP version referenced by the generated compositions (same pin the CLI scaffold uses).
-/// GSAP is vendored (`src-tauri/vendor/gsap.min.js`) and inlined into every
-/// composition, so rendering does not depend on a CDN.
 const GSAP_SOURCE: &str = include_str!("../vendor/gsap.min.js");
-/// Marks a runtime this crate inlined, so it is never injected twice.
+
+pub(crate) fn gsap_source() -> &'static str {
+    GSAP_SOURCE
+}
 const GSAP_MARKER: &str = "data-clipper-gsap";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +37,9 @@ pub struct MotionGraphicTemplate {
     /// `motion` (a title-like graphic) or `overlay` (a full-frame texture).
     pub category: String,
     pub default_duration: f64,
+    /// Optional preview thumbnail URL (imported Resolve templates carry one).
+    #[serde(default)]
+    pub preview: Option<String>,
     /// Backdrop the template is rendered on, and how it should be composited.
     pub default_background: String,
     pub blend_mode: String,
@@ -88,6 +87,44 @@ fn variable(name: &str, label: &str, default_value: &str, kind: &str) -> Templat
 /// The curated catalog. Deliberately small: each template is a maintained HTML
 /// generator here rather than a registry block fetched at runtime.
 pub fn templates() -> Vec<MotionGraphicTemplate> {
+    let mut list = builtin_templates();
+    list.extend(catalog_templates());
+    list
+}
+
+/// Templates imported from the DaVinci Resolve pack (`resolve:<catalog id>`).
+///
+/// Kept separate from the hand-authored five so the built-in contract cannot
+/// shift when the pack is re-ingested.
+fn catalog_templates() -> Vec<MotionGraphicTemplate> {
+    crate::resolve_catalog::catalog()
+        .iter()
+        .map(|entry| MotionGraphicTemplate {
+            id: format!("resolve:{}", entry.id),
+            // The Resolve category folder doubles as the picker's group label.
+            category: entry.category.clone(),
+            default_background: "#00ff00".to_string(),
+            blend_mode: "normal".to_string(),
+            label: entry.label.clone(),
+            description: format!("{} · {} · {}", entry.category, entry.animation, entry.font),
+            default_duration: 4.0,
+            preview: Some(format!("/resolve-previews/{}.png", entry.id)),
+            variables: vec![
+                variable("text", "Text", &entry.copy, "text"),
+                variable("accent", "Accent colour", "#ffffff", "color"),
+                variable("text_color", "Text colour", "#ffffff", "color"),
+                variable(
+                    "background",
+                    "Accent bar",
+                    if entry.features.background { "1" } else { "0" },
+                    "number",
+                ),
+            ],
+        })
+        .collect()
+}
+
+fn builtin_templates() -> Vec<MotionGraphicTemplate> {
     vec![
         MotionGraphicTemplate {
             id: "lower-third".to_string(),
@@ -96,11 +133,12 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
             blend_mode: "normal".to_string(),
             label: "Lower Third".to_string(),
             description: "Name and role slide in on an accent bar.".to_string(),
+            preview: None,
             default_duration: 4.0,
             variables: vec![
                 variable("name", "Name", "Jordan Smith", "text"),
                 variable("role", "Role", "Director of Photography", "text"),
-                variable("accent", "Accent colour", "#22c55e", "color"),
+                variable("accent", "Accent colour", "#ffffff", "color"),
                 variable("text_color", "Text colour", "#ffffff", "color"),
             ],
         },
@@ -111,11 +149,12 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
             blend_mode: "normal".to_string(),
             label: "Title Card".to_string(),
             description: "Centred title with a subtitle that fades in after it.".to_string(),
+            preview: None,
             default_duration: 4.0,
             variables: vec![
                 variable("title", "Title", "Episode 01", "text"),
                 variable("subtitle", "Subtitle", "The new camera", "text"),
-                variable("accent", "Accent colour", "#22c55e", "color"),
+                variable("accent", "Accent colour", "#ffffff", "color"),
                 variable("text_color", "Text colour", "#ffffff", "color"),
             ],
         },
@@ -126,12 +165,13 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
             blend_mode: "normal".to_string(),
             label: "Stat Count-Up".to_string(),
             description: "A number counts up to the value with a supporting label.".to_string(),
+            preview: None,
             default_duration: 3.5,
             variables: vec![
                 variable("value", "Value", "45", "number"),
                 variable("suffix", "Suffix", "%", "text"),
                 variable("label", "Label", "faster exports", "text"),
-                variable("accent", "Accent colour", "#22c55e", "color"),
+                variable("accent", "Accent colour", "#ffffff", "color"),
                 variable("text_color", "Text colour", "#ffffff", "color"),
             ],
         },
@@ -142,6 +182,7 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
             blend_mode: "screen".to_string(),
             label: "Film Grain".to_string(),
             description: "Animated grain texture to lay over footage (screen blend).".to_string(),
+            preview: None,
             default_duration: 8.0,
             variables: vec![variable("opacity", "Opacity", "0.35", "number")],
         },
@@ -152,6 +193,7 @@ pub fn templates() -> Vec<MotionGraphicTemplate> {
             blend_mode: "multiply".to_string(),
             label: "Vignette".to_string(),
             description: "Soft darkened edges to focus the frame (multiply blend).".to_string(),
+            preview: None,
             default_duration: 8.0,
             variables: vec![variable("strength", "Strength", "0.55", "number")],
         },
@@ -231,6 +273,26 @@ pub fn build_composition(
     height: u32,
     background: &str,
 ) -> Result<String, String> {
+    // Resolve-imported templates are generated from the catalog instead of a
+    // hand-written body.
+    if let Some(catalog_id) = template_id.strip_prefix("resolve:") {
+        let with_background = variables
+            .get("background")
+            .map(|value| !(value == "0" || value.eq_ignore_ascii_case("false")));
+        let built = crate::resolve_catalog::build(
+            catalog_id,
+            variables.get("text").map(String::as_str),
+            variables.get("accent").map(String::as_str),
+            variables.get("text_color").map(String::as_str),
+            with_background,
+            duration,
+            width,
+            height,
+            background,
+        )?;
+        return Ok(built.html);
+    }
+
     let template = find_template(template_id)
         .ok_or_else(|| format!("unknown motion graphic template '{}'", template_id))?;
 
@@ -520,6 +582,12 @@ pub fn render(
     background: Option<&str>,
     quality: &str,
 ) -> Result<RenderedGraphic, String> {
+    if let Some(catalog_id) = template_id.strip_prefix("resolve:") {
+        return render_catalog(
+            catalog_id, variables, duration, width, height, background, quality,
+        );
+    }
+
     let template = find_template(template_id)
         .ok_or_else(|| format!("unknown motion graphic template '{}'", template_id))?;
 
@@ -556,6 +624,66 @@ pub fn render(
         template.blend_mode,
         quality,
         &[],
+        &[],
+    )
+}
+
+/// Render one Resolve-imported template, placing its embedded font next to the
+/// composition so the CLI can serve it.
+#[allow(clippy::too_many_arguments)]
+fn render_catalog(
+    id: &str,
+    variables: std::collections::HashMap<String, String>,
+    duration: f64,
+    width: u32,
+    height: u32,
+    background: Option<&str>,
+    quality: &str,
+) -> Result<RenderedGraphic, String> {
+    let background = background
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("#00ff00")
+        .to_string();
+    let with_background = variables
+        .get("background")
+        .map(|value| !(value == "0" || value.eq_ignore_ascii_case("false")));
+
+    let built = crate::resolve_catalog::build(
+        id,
+        variables.get("text").map(String::as_str),
+        variables.get("accent").map(String::as_str),
+        variables.get("text_color").map(String::as_str),
+        with_background,
+        duration,
+        width,
+        height,
+        &background,
+    )?;
+
+    let effective_duration = if duration.is_finite() && duration >= 0.5 {
+        duration.min(30.0)
+    } else {
+        4.0
+    };
+
+    let extra_files: Vec<(String, Vec<u8>)> = built
+        .font
+        .map(|(name, bytes)| vec![(format!("assets/{}", name), bytes)])
+        .unwrap_or_default();
+
+    render_html(
+        built.html,
+        id,
+        "graphic.mp4",
+        effective_duration,
+        width,
+        height,
+        background,
+        "normal".to_string(),
+        quality,
+        &[],
+        &extra_files,
     )
 }
 
@@ -574,9 +702,21 @@ fn render_html(
     blend_mode: String,
     quality: &str,
     assets: &[String],
+    extra_files: &[(String, Vec<u8>)],
 ) -> Result<RenderedGraphic, String> {
     let project = project_dir()?;
     let copied_assets = copy_assets(&project, assets)?;
+
+    // In-memory assets (embedded fonts) written at their project-relative path.
+    for (relative, bytes) in extra_files {
+        let target = project.join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("could not create {}: {}", parent.display(), e))?;
+        }
+        std::fs::write(&target, bytes)
+            .map_err(|e| format!("could not write {}: {}", relative, e))?;
+    }
 
     std::fs::write(project.join("index.html"), html)
         .map_err(|e| format!("could not write the composition: {}", e))?;
@@ -812,6 +952,7 @@ pub fn render_composition(
         "normal".to_string(),
         quality,
         assets,
+        &[],
     )
 }
 
@@ -1036,6 +1177,7 @@ pub fn render_captions(
         blend_mode,
         quality,
         &[],
+        &[],
     )
 }
 
@@ -1097,8 +1239,9 @@ mod tests {
             build_composition("lower-third", &vars, 4.0, 1920, 1080, "#00ff00").expect("html");
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
-        // Invalid colours fall back to the template default.
-        assert!(html.contains("#22c55e"));
+        // Invalid colours fall back to a keyable default (white, never green on
+        // a green backdrop) — assert the bar background, not the text colour.
+        assert!(html.contains("background: #ffffff"));
         assert!(!html.contains("javascript:evil"));
     }
 
@@ -1381,6 +1524,70 @@ mod tests {
         let html =
             build_composition("stat-count-up", &vars, 3.0, 1920, 1080, "#00ff00").expect("html");
         assert!(html.contains("const target = 0;"));
+    }
+
+    /// Opt-in end-to-end render of a template imported from the Resolve pack.
+    /// Validates the catalog path, the embedded font asset and the CLI handoff.
+    ///
+    /// Run with:
+    /// `cargo test --lib renders_an_imported_resolve_template -- --ignored --nocapture`
+    #[test]
+    #[ignore = "renders through the HyperFrames CLI (Node.js + network)"]
+    fn renders_an_imported_resolve_template() {
+        let mut vars = HashMap::new();
+        vars.insert("text".to_string(), "Ada Lovelace".to_string());
+        vars.insert("accent".to_string(), "#ffffff".to_string());
+
+        let graphic = render(
+            "resolve:04-lower-third-01",
+            vars,
+            2.0,
+            1280,
+            720,
+            Some("#00ff00"),
+            "draft",
+        )
+        .expect("imported template should render");
+
+        let path = Path::new(&graphic.path);
+        assert!(path.exists(), "output should exist at {}", graphic.path);
+        let size = std::fs::metadata(path).expect("metadata").len();
+        assert!(
+            size > 5_000,
+            "output should not be empty (was {} bytes)",
+            size
+        );
+    }
+
+    /// Renders a template whose Fusion spline became a custom GSAP ease, so the
+    /// injected `__makeEase` JS is executed by a real browser.
+    ///
+    /// Run with:
+    /// `cargo test --lib renders_a_curve_eased_template -- --ignored --nocapture`
+    #[test]
+    #[ignore = "renders through the HyperFrames CLI (Node.js + network)"]
+    fn renders_a_curve_eased_template() {
+        let mut vars = HashMap::new();
+        vars.insert("text".to_string(), "Ada Lovelace".to_string());
+
+        let graphic = render(
+            "resolve:09-fadeindown",
+            vars,
+            2.0,
+            1280,
+            720,
+            Some("#00ff00"),
+            "draft",
+        )
+        .expect("curve-eased template should render");
+
+        let path = Path::new(&graphic.path);
+        assert!(path.exists(), "output should exist at {}", graphic.path);
+        let size = std::fs::metadata(path).expect("metadata").len();
+        assert!(
+            size > 5_000,
+            "a JS error would leave this empty ({size} bytes)"
+        );
     }
 
     /// Opt-in end-to-end render: needs Node.js and network access for `npx`.

@@ -12,6 +12,39 @@ const STILL_IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif", "apng",
 ];
 
+/// Which backend performs an upscale.
+///
+/// `Local` runs FFmpeg's Lanczos + unsharp: offline, free, and bounded by the
+/// source's real detail. `Neural` sends the clip to fal.ai (Topaz by default),
+/// which can recover detail that was never in the pixels but costs credits and
+/// requires an API key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpscaleEngine {
+    Local,
+    Neural,
+}
+
+impl UpscaleEngine {
+    /// Parse the value the frontend sends. Missing/empty means `Local`.
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("local") => Ok(Self::Local),
+            Some("neural") | Some("fal") | Some("topaz") => Ok(Self::Neural),
+            Some(other) => Err(format!(
+                "unknown upscale engine '{other}': use 'local' or 'neural'"
+            )),
+        }
+    }
+
+    /// Stable label, echoed back to the UI so it can say which path ran.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Neural => "neural",
+        }
+    }
+}
+
 /// Cache of "does this input have an audio stream?" probes, keyed by path.
 fn audio_probe_cache() -> &'static Mutex<HashMap<String, bool>> {
     static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
@@ -27,16 +60,14 @@ pub fn is_still_image(path: &Path) -> bool {
 }
 
 /// True when FFmpeg would find an audio stream in this input.
-///
-/// Results are cached because a single export probes the same source many times.
 pub fn input_has_audio(path: &Path) -> bool {
     if is_still_image(path) {
         return false;
     }
     let key = path.to_string_lossy().to_string();
     if let Ok(cache) = audio_probe_cache().lock() {
-        if let Some(cached) = cache.get(&key) {
-            return *cached;
+        if let Some(&cached) = cache.get(&key) {
+            return cached;
         }
     }
 
@@ -336,7 +367,41 @@ impl MediaEngine {
         }
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        serde_json::from_str(&stdout).map_err(|e| format!("JSON parse error: {}", e))
+        let mut metadata: Value =
+            serde_json::from_str(&stdout).map_err(|e| format!("JSON parse error: {}", e))?;
+
+        // Detect VFR: if avg_frame_rate and r_frame_rate differ significantly,
+        // the file is variable frame rate (common in phone recordings).
+        let is_vfr = metadata
+            .get("streams")
+            .and_then(|s| s.as_array())
+            .and_then(|streams| {
+                streams.iter().find_map(|stream| {
+                    let avg = stream.get("avg_frame_rate")?.as_str()?;
+                    let r = stream.get("r_frame_rate")?.as_str()?;
+                    let parse_rate = |rate: &str| -> Option<f64> {
+                        let mut parts = rate.split('/');
+                        let num = parts.next()?.parse::<f64>().ok()?;
+                        let den = parts.next()?.parse::<f64>().ok()?;
+                        if den == 0.0 {
+                            None
+                        } else {
+                            Some(num / den)
+                        }
+                    };
+                    let avg_rate = parse_rate(avg)?;
+                    let r_rate = parse_rate(r)?;
+                    // If the difference is more than 1%, consider it VFR.
+                    Some((avg_rate - r_rate).abs() > (r_rate * 0.01))
+                })
+            })
+            .unwrap_or(false);
+
+        if let Some(obj) = metadata.as_object_mut() {
+            obj.insert("is_vfr".to_string(), Value::Bool(is_vfr));
+        }
+
+        Ok(metadata)
     }
 
     pub fn trim_clip(input: &Path, output: &Path, start: f64, duration: f64) -> Result<(), String> {
@@ -376,6 +441,7 @@ impl MediaEngine {
         audio_clips: &[AudioMixClip],
         codec: Option<&str>,
         bitrate: Option<&str>,
+        loudness_target: Option<f64>,
         cancel: Option<Arc<AtomicBool>>,
         progress: Option<Box<dyn Fn(usize, usize) + Send>>,
     ) -> Result<(), String> {
@@ -385,6 +451,9 @@ impl MediaEngine {
 
         let encoder = Self::choose_encoder(codec);
         let quality_args = Self::quality_args(&encoder, bitrate);
+        // Single-pass loudnorm is accurate enough for delivery and avoids the
+        // two-pass analysis FFmpeg would otherwise need.
+        let loudnorm_filter = build_loudnorm_filter(loudness_target);
 
         let temp_dir = std::env::temp_dir().join(format!("clipper-render-{}", uuid()));
         std::fs::create_dir_all(&temp_dir).map_err(|e| format!("temp dir: {}", e))?;
@@ -543,10 +612,15 @@ impl MediaEngine {
                 graph.push(format!("[{}:a]{}[mix{}]", input, chain.join(","), index));
                 mix_labels.push(format!("[mix{}]", index));
             }
+            let loudness_tail = loudnorm_filter
+                .as_ref()
+                .map(|filter| format!(",{}", filter))
+                .unwrap_or_default();
             graph.push(format!(
-                "{}amix=inputs={}:normalize=0:dropout_transition=0,apad[aout]",
+                "{}amix=inputs={}:normalize=0:dropout_transition=0,apad{}[aout]",
                 mix_labels.join(""),
-                mix_labels.len()
+                mix_labels.len(),
+                loudness_tail
             ));
 
             final_args.extend([
@@ -563,9 +637,15 @@ impl MediaEngine {
                 "-t".to_string(),
                 format!("{:.3}", total_duration),
             ]);
-        } else if has_captions {
-            final_args.push("-vf".to_string());
-            final_args.push(format!("subtitles={}", subtitle_path));
+        } else {
+            if has_captions {
+                final_args.push("-vf".to_string());
+                final_args.push(format!("subtitles={}", subtitle_path));
+            }
+            if let Some(filter) = loudnorm_filter.as_ref() {
+                final_args.push("-af".to_string());
+                final_args.push(filter.clone());
+            }
         }
 
         final_args.extend([
@@ -1416,8 +1496,8 @@ impl MediaEngine {
             "".to_string()
         };
         let scale_pad = format!(
-            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black{setpts}",
-            resolution.0, resolution.1, resolution.0, resolution.1, setpts = setpts
+            "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black{setpts},fps={fps}",
+            resolution.0, resolution.1, resolution.0, resolution.1, setpts = setpts, fps = fps
         );
 
         let mut filter_parts = vec![scale_pad];
@@ -1523,10 +1603,12 @@ impl MediaEngine {
                 .partial_cmp(&b.time)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        let mut expr = format!(
-            "{:.4}",
-            (sorted.last().unwrap().value as f64 * base).clamp(0.0, 1.0)
-        );
+        let last_value = if let Some(last) = sorted.last() {
+            (last.value as f64 * base).clamp(0.0, 1.0)
+        } else {
+            base
+        };
+        let mut expr = format!("{:.4}", last_value);
         for i in (0..sorted.len() - 1).rev() {
             let left = &sorted[i];
             let right = &sorted[i + 1];
@@ -1535,14 +1617,10 @@ impl MediaEngine {
             let segment_expr = if left.interpolation == "hold" || right.interpolation == "hold" {
                 format!("{:.4}", left_v)
             } else {
-                format!(
-                    "{:.4}+({:.4}-{:.4})*(t-{:.6})/{:.6}",
-                    left_v,
-                    right_v,
-                    left_v,
-                    left.time,
-                    right.time - left.time
-                )
+                let span = (right.time - left.time).max(1e-6);
+                let u = format!("((t-{:.6})/{:.6})", left.time, span);
+                let eased = eased_progress_expr(&u, &left.interpolation, left.bezier.as_ref());
+                format!("{:.4}+({:.4}-{:.4})*({})", left_v, right_v, left_v, eased)
             };
             expr = format!(
                 "if(between(t,{:.6},{:.6}),{},{})",
@@ -1680,19 +1758,21 @@ impl MediaEngine {
             } else if is_still_image(Path::new(&layer.path)) {
                 // Still images keep their alpha so stickers composite cleanly.
                 format!(
-                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,                     pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0{setpts}",
+                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,                     pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0{setpts},fps={fps}",
                     from = from_idx,
                     w = w,
                     h = h,
-                    setpts = setpts
+                    setpts = setpts,
+                    fps = fps
                 )
             } else {
                 format!(
-                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,                     pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black{setpts}",
+                    "[{from}]scale={w}:{h}:force_original_aspect_ratio=decrease,                     pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black{setpts},fps={fps}",
                     from = from_idx,
                     w = w,
                     h = h,
-                    setpts = setpts
+                    setpts = setpts,
+                    fps = fps
                 )
             };
 
@@ -2138,6 +2218,62 @@ impl MediaEngine {
         }
     }
 
+    /// High-quality local upscale (Lanczos + light unsharp).
+    ///
+    /// Works offline and keeps the result in the source container. Use
+    /// [`UpscaleEngine::Neural`] when real detail recovery is needed.
+    pub fn upscale_media(input: &Path, output: &Path, scale_factor: f64) -> Result<(), String> {
+        if !(1.05..=4.0).contains(&scale_factor) {
+            return Err("scale factor must be between 1.05 and 4".to_string());
+        }
+
+        let mut args: Vec<String> = vec![
+            "-y".to_string(),
+            "-i".to_string(),
+            input.to_str().ok_or("Invalid input path")?.to_string(),
+            "-vf".to_string(),
+            Self::upscale_filter(scale_factor),
+        ];
+
+        if is_still_image(input) {
+            args.extend(["-frames:v".to_string(), "1".to_string()]);
+        } else {
+            args.extend([
+                "-c:v".to_string(),
+                "libx264".to_string(),
+                "-preset".to_string(),
+                "slow".to_string(),
+                "-crf".to_string(),
+                "16".to_string(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+                "-c:a".to_string(),
+                "copy".to_string(),
+            ]);
+        }
+        args.push(output.to_str().ok_or("Invalid output path")?.to_string());
+
+        let output_status = Command::new("ffmpeg")
+            .args(&args)
+            .output()
+            .map_err(|e| format!("ffmpeg upscale failed: {}", e))?;
+
+        if output_status.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output_status.stderr).to_string())
+        }
+    }
+
+    /// FFmpeg filter for the local upscale.
+    fn upscale_filter(scale_factor: f64) -> String {
+        let factor = scale_factor.clamp(1.05, 4.0);
+        format!(
+            "scale=trunc(iw*{factor:.4}/2)*2:trunc(ih*{factor:.4}/2)*2:flags=lanczos,unsharp=5:5:0.8:3:3:0.4",
+            factor = factor
+        )
+    }
+
     /// Choose an encoder based on the requested codec name. Falls back to hardware/software auto-detection when unspecified.
     fn choose_encoder(codec: Option<&str>) -> String {
         match codec {
@@ -2239,6 +2375,19 @@ impl MediaEngine {
     }
 }
 
+/// Build a single-pass `loudnorm` filter for the requested integrated loudness.
+///
+/// Single-pass mode is accurate enough for delivery and avoids the two-pass
+/// analysis FFmpeg would otherwise need. Returns `None` when no target is set.
+fn build_loudnorm_filter(target: Option<f64>) -> Option<String> {
+    target.filter(|value| value.is_finite()).map(|value| {
+        format!(
+            "loudnorm=I={}:TP=-1.5:LRA=11",
+            format!("{:.1}", value).trim_end_matches(".0")
+        )
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// A single FFmpeg input for one layer of a segment.
 pub struct SegmentInput {
@@ -2256,6 +2405,8 @@ pub struct AppDirs {
     pub media_pool: String,
     /// Default destination for exports.
     pub exports: String,
+    /// Draft previews rendered for review (regenerable, safe to delete).
+    pub previews: String,
 }
 
 /// A file found in the media pool.
@@ -2290,10 +2441,11 @@ pub fn app_dirs_under(base: &Path) -> AppDirs {
     AppDirs {
         media_pool: root.join("Media").to_string_lossy().to_string(),
         exports: root.join("Exports").to_string_lossy().to_string(),
+        previews: root.join("Previews").to_string_lossy().to_string(),
     }
 }
 
-/// Create (if needed) and return the media-pool and exports folders.
+/// Create (if needed) and return the media-pool, exports and previews folders.
 pub fn ensure_app_dirs() -> Result<AppDirs, String> {
     let base = dirs::video_dir()
         .or_else(dirs::document_dir)
@@ -2301,7 +2453,7 @@ pub fn ensure_app_dirs() -> Result<AppDirs, String> {
         .ok_or("could not resolve a home folder for Clipper")?;
     let dirs = app_dirs_under(&base);
 
-    for path in [&dirs.media_pool, &dirs.exports] {
+    for path in [&dirs.media_pool, &dirs.exports, &dirs.previews] {
         std::fs::create_dir_all(path).map_err(|e| format!("could not create {}: {}", path, e))?;
     }
     Ok(dirs)
@@ -2404,6 +2556,9 @@ pub struct Keyframe {
     pub time: f64,
     pub value: f32,
     pub interpolation: String,
+    /// Cubic-bezier control points `[x1, y1, x2, y2]` for `"bezier"`.
+    #[serde(default)]
+    pub bezier: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2436,6 +2591,8 @@ pub struct VolumeKeyframe {
     pub time: f64,
     pub value: f32,
     pub interpolation: String,
+    #[serde(default)]
+    pub bezier: Option<[f64; 4]>,
 }
 
 fn keyframe_intervals(keyframes: &[Keyframe], duration: f64) -> Vec<(f64, f64)> {
@@ -2445,7 +2602,7 @@ fn keyframe_intervals(keyframes: &[Keyframe], duration: f64) -> Vec<(f64, f64)> 
     let mut times: Vec<f64> = keyframes.iter().map(|k| k.time).collect();
     times.push(0.0);
     times.push(duration);
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     times.dedup_by(|a, b| (*a - *b).abs() < 0.001);
     times
         .windows(2)
@@ -2454,12 +2611,55 @@ fn keyframe_intervals(keyframes: &[Keyframe], duration: f64) -> Vec<(f64, f64)> 
         .collect()
 }
 
+/// Map normalized segment progress (0..1) to eased progress.
+///
+/// Mirrors `applyKeyframeEasing` in `src/utils/keyframes.ts` so the preview and
+/// the exported video agree.
+fn bezier_component(t: f64, p1: f64, p2: f64) -> f64 {
+    let mt = 1.0 - t;
+    3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t
+}
+
+/// Solve `Bx(t) = x` and return `By(t)` for a cubic bezier.
+fn bezier_y_at(x: f64, points: &[f64; 4]) -> f64 {
+    let [x1, y1, x2, y2] = *points;
+    let mut lo = 0.0;
+    let mut hi = 1.0;
+    for _ in 0..20 {
+        let mid = (lo + hi) / 2.0;
+        if bezier_component(mid, x1, x2) < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    bezier_component((lo + hi) / 2.0, y1, y2)
+}
+
+fn apply_keyframe_easing(t: f32, interpolation: &str, bezier: Option<&[f64; 4]>) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match interpolation {
+        "hold" => 0.0,
+        "ease-in" => t * t,
+        "ease-out" => 1.0 - (1.0 - t) * (1.0 - t),
+        "ease" => t * t * (3.0 - 2.0 * t),
+        "bezier" => bezier
+            .map(|points| bezier_y_at(t as f64, points) as f32)
+            .unwrap_or_else(|| t * t * (3.0 - 2.0 * t)),
+        _ => t,
+    }
+}
+
 fn evaluate_keyframes(keyframes: &[Keyframe], time: f64) -> f32 {
     if keyframes.is_empty() {
         return 0.0;
     }
     let mut sorted: Vec<&Keyframe> = keyframes.iter().collect();
-    sorted.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+    sorted.sort_by(|a, b| {
+        a.time
+            .partial_cmp(&b.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     if time <= sorted[0].time {
         return sorted[0].value;
     }
@@ -2474,7 +2674,8 @@ fn evaluate_keyframes(keyframes: &[Keyframe], time: f64) -> f32 {
                 return left.value;
             }
             let t = ((time - left.time) / (right.time - left.time)) as f32;
-            return left.value + (right.value - left.value) * t;
+            let eased = apply_keyframe_easing(t, &left.interpolation, left.bezier.as_ref());
+            return left.value + (right.value - left.value) * eased;
         }
     }
     sorted[sorted.len() - 1].value
@@ -2528,8 +2729,48 @@ fn effect_keyframe_filters(effect_id: &str, keyframes: &[Keyframe], duration: f6
     parts
 }
 
-/// Build a piecewise-linear expression over `tvar` that reproduces the
-/// keyframe curve, clamping outside the first/last keyframe. Commas are escaped
+/// Piecewise-linear approximation of a cubic bezier over normalized time `u`.
+fn bezier_progress_expr(u: &str, points: &[f64; 4]) -> String {
+    const SAMPLES: usize = 6;
+    let samples: Vec<(f64, f64)> = (0..=SAMPLES)
+        .map(|i| {
+            let x = i as f64 / SAMPLES as f64;
+            (x, bezier_y_at(x, points))
+        })
+        .collect();
+    let mut expr = format!("{:.6}", samples.last().map(|(_, y)| *y).unwrap_or(1.0));
+    for i in (0..SAMPLES).rev() {
+        let (x0, y0) = samples[i];
+        let (x1, y1) = samples[i + 1];
+        let segment = format!(
+            "{:.6}+({:.6}-{:.6})*(({u})-{:.6})/{:.6}",
+            y0,
+            y1,
+            y0,
+            x0,
+            (x1 - x0).max(1e-6),
+            u = u
+        );
+        expr = format!("if(lt({u},{:.6}),{}, {})", x1, segment, expr, u = u);
+    }
+    expr
+}
+
+/// FFmpeg expression for eased progress `u` (already normalized to 0..1).
+fn eased_progress_expr(u: &str, interpolation: &str, bezier: Option<&[f64; 4]>) -> String {
+    match interpolation {
+        "hold" => "0".to_string(),
+        "ease-in" => format!("({u})*({u})", u = u),
+        "ease-out" => format!("1-(1-({u}))*(1-({u}))", u = u),
+        "ease" => format!("({u})*({u})*(3-2*({u}))", u = u),
+        "bezier" => bezier
+            .map(|points| bezier_progress_expr(u, points))
+            .unwrap_or_else(|| format!("({u})*({u})*(3-2*({u}))", u = u)),
+        _ => u.to_string(),
+    }
+}
+
+/// Build a piecewise expression over `tvar` that reproduces the keyframe curve, clamping outside the first/last keyframe. Commas are escaped
 /// for FFmpeg filter argument parsing.
 fn piecewise_keyframe_expr(keyframes: &[Keyframe], tvar: &str) -> String {
     let mut sorted: Vec<&Keyframe> = keyframes.iter().collect();
@@ -2555,15 +2796,11 @@ fn piecewise_keyframe_expr(keyframes: &[Keyframe], tvar: &str) -> String {
         let segment = if a.interpolation == "hold" || b.interpolation == "hold" {
             format!("{:.6}", a.value)
         } else {
-            format!(
-                "{:.6}+({:.6}-{:.6})*({tv}-{:.6})/{:.6}",
-                a.value,
-                b.value,
-                a.value,
-                a.time,
-                (b.time - a.time).max(1e-6),
-                tv = tvar
-            )
+            let span = (b.time - a.time).max(1e-6);
+            let u = format!("(({tv}-{:.6})/{:.6})", a.time, span, tv = tvar);
+            let eased =
+                eased_progress_expr(&u, &a.interpolation, a.bezier.as_ref()).replace(',', "\\,");
+            format!("{:.6}+({:.6}-{:.6})*({})", a.value, b.value, a.value, eased)
         };
         expr = format!(
             "if(between({tv}\\,{:.6}\\,{:.6})\\,{}\\,{})",
@@ -3182,5 +3419,176 @@ mod app_dirs_tests {
         assert_eq!(pool_kind("png"), "image");
         assert_eq!(pool_kind("mp4"), "video");
         assert_eq!(pool_kind("weird"), "video");
+    }
+}
+
+#[cfg(test)]
+mod loudness_tests {
+    use super::build_loudnorm_filter;
+
+    #[test]
+    fn formats_integrated_loudness_targets() {
+        assert_eq!(
+            build_loudnorm_filter(Some(-14.0)).as_deref(),
+            Some("loudnorm=I=-14:TP=-1.5:LRA=11")
+        );
+        assert_eq!(
+            build_loudnorm_filter(Some(-23.0)).as_deref(),
+            Some("loudnorm=I=-23:TP=-1.5:LRA=11")
+        );
+        assert_eq!(
+            build_loudnorm_filter(Some(-16.5)).as_deref(),
+            Some("loudnorm=I=-16.5:TP=-1.5:LRA=11")
+        );
+    }
+
+    #[test]
+    fn skips_missing_and_non_finite_targets() {
+        assert_eq!(build_loudnorm_filter(None), None);
+        assert_eq!(build_loudnorm_filter(Some(f64::NAN)), None);
+        assert_eq!(build_loudnorm_filter(Some(f64::INFINITY)), None);
+    }
+}
+
+#[cfg(test)]
+mod keyframe_easing_tests {
+    use super::{apply_keyframe_easing, eased_progress_expr, evaluate_keyframes, Keyframe};
+
+    fn keyframe(time: f64, value: f32, interpolation: &str) -> Keyframe {
+        Keyframe {
+            time,
+            value,
+            interpolation: interpolation.to_string(),
+            bezier: None,
+        }
+    }
+
+    #[test]
+    fn easing_curves_hit_expected_midpoints() {
+        assert!((apply_keyframe_easing(0.5, "linear", None) - 0.5).abs() < 1e-6);
+        assert!((apply_keyframe_easing(0.5, "ease-in", None) - 0.25).abs() < 1e-6);
+        assert!((apply_keyframe_easing(0.5, "ease-out", None) - 0.75).abs() < 1e-6);
+        assert!((apply_keyframe_easing(0.5, "ease", None) - 0.5).abs() < 1e-6);
+        assert!((apply_keyframe_easing(0.5, "hold", None)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn evaluate_keyframes_applies_outgoing_easing() {
+        let ease_in = vec![
+            keyframe(0.0, 0.0, "ease-in"),
+            keyframe(2.0, 100.0, "linear"),
+        ];
+        assert!((evaluate_keyframes(&ease_in, 1.0) - 25.0).abs() < 1e-4);
+
+        let ease_out = vec![
+            keyframe(0.0, 0.0, "ease-out"),
+            keyframe(2.0, 100.0, "linear"),
+        ];
+        assert!((evaluate_keyframes(&ease_out, 1.0) - 75.0).abs() < 1e-4);
+
+        let smooth = vec![keyframe(0.0, 0.0, "ease"), keyframe(2.0, 100.0, "linear")];
+        assert!((evaluate_keyframes(&smooth, 1.0) - 50.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bezier_curves_use_their_control_points() {
+        // Identity bezier: control points on the diagonal.
+        let identity = [1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+        assert!((apply_keyframe_easing(0.5, "bezier", Some(&identity)) - 0.5).abs() < 1e-4);
+        // Standard ease-in-out is symmetric at the midpoint.
+        let ease = [0.42, 0.0, 0.58, 1.0];
+        assert!((apply_keyframe_easing(0.5, "bezier", Some(&ease)) - 0.5).abs() < 1e-4);
+
+        let keyframes = vec![
+            Keyframe {
+                time: 0.0,
+                value: 0.0,
+                interpolation: "bezier".to_string(),
+                bezier: Some(ease),
+            },
+            keyframe(2.0, 100.0, "linear"),
+        ];
+        let midpoint = evaluate_keyframes(&keyframes, 1.0);
+        assert!((midpoint - 50.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn progress_expression_matches_interpolation() {
+        assert_eq!(eased_progress_expr("u", "linear", None), "u");
+        assert_eq!(eased_progress_expr("u", "ease-in", None), "(u)*(u)");
+        assert_eq!(
+            eased_progress_expr("u", "ease-out", None),
+            "1-(1-(u))*(1-(u))"
+        );
+        assert_eq!(eased_progress_expr("u", "ease", None), "(u)*(u)*(3-2*(u))");
+        assert_eq!(eased_progress_expr("u", "hold", None), "0");
+    }
+
+    #[test]
+    fn bezier_expression_is_piecewise() {
+        let expr = eased_progress_expr("u", "bezier", Some(&[0.42, 0.0, 0.58, 1.0]));
+        assert!(expr.contains("if(lt(u,"));
+        assert!(expr.contains('u'));
+    }
+}
+
+#[cfg(test)]
+mod upscale_tests {
+    use super::{MediaEngine, UpscaleEngine};
+
+    #[test]
+    fn filter_uses_lanczos_and_even_dimensions() {
+        let filter = MediaEngine::upscale_filter(2.0);
+        assert!(filter.contains("flags=lanczos"));
+        assert!(filter.contains("trunc(iw*2.0000/2)*2"));
+        assert!(filter.contains("trunc(ih*2.0000/2)*2"));
+        assert!(filter.contains("unsharp="));
+    }
+
+    #[test]
+    fn filter_clamps_the_factor() {
+        let high = MediaEngine::upscale_filter(10.0);
+        assert!(high.contains("4.0000"));
+        let low = MediaEngine::upscale_filter(0.1);
+        assert!(low.contains("1.0500"));
+    }
+
+    #[test]
+    fn engine_defaults_to_local() {
+        assert_eq!(UpscaleEngine::parse(None).unwrap(), UpscaleEngine::Local);
+        assert_eq!(
+            UpscaleEngine::parse(Some("")).unwrap(),
+            UpscaleEngine::Local
+        );
+        assert_eq!(
+            UpscaleEngine::parse(Some("local")).unwrap(),
+            UpscaleEngine::Local
+        );
+    }
+
+    #[test]
+    fn engine_accepts_neural_aliases_case_insensitively() {
+        for value in ["neural", "Neural", "fal", "topaz", " NEURAL "] {
+            assert_eq!(
+                UpscaleEngine::parse(Some(value)).unwrap(),
+                UpscaleEngine::Neural,
+                "failed for {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn engine_rejects_unknown_values_with_a_helpful_message() {
+        let error = UpscaleEngine::parse(Some("magic")).unwrap_err();
+        assert!(error.contains("magic"));
+        assert!(error.contains("local"));
+        assert!(error.contains("neural"));
+    }
+
+    #[test]
+    fn engine_round_trips_through_its_label() {
+        for engine in [UpscaleEngine::Local, UpscaleEngine::Neural] {
+            assert_eq!(UpscaleEngine::parse(Some(engine.as_str())).unwrap(), engine);
+        }
     }
 }

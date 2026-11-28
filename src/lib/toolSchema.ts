@@ -126,7 +126,7 @@ function normalizeValue(
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
         return fail(`argument '${name}' must be an object (got ${typeOf(value)})`);
       }
-      return normalizeObject(value as ToolArguments, schema);
+      return normalizeObject(value as ToolArguments, schema, name);
     }
     case "array": {
       if (!Array.isArray(value)) {
@@ -142,10 +142,16 @@ function normalizeValue(
   }
 }
 
-function normalizeObject(args: ToolArguments, schema: ToolSchema): ToolArguments {
+function normalizeObject(
+  args: ToolArguments,
+  schema: ToolSchema,
+  path?: string,
+): ToolArguments {
   for (const key of schema.required ?? []) {
     if (args[key] === undefined || args[key] === null) {
-      return fail(`missing required argument '${key}'`);
+      return fail(
+        path ? `missing required argument '${path}.${key}'` : `missing required argument '${key}'`,
+      );
     }
   }
 
@@ -168,7 +174,7 @@ function normalizeObject(args: ToolArguments, schema: ToolSchema): ToolArguments
       }
       continue;
     }
-    normalized[key] = normalizeValue(value, propertySchema, key);
+    normalized[key] = normalizeValue(value, propertySchema, path ? `${path}.${key}` : key);
   }
 
   return normalized;

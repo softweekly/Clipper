@@ -677,11 +677,13 @@ mod tests {
     }
 
     #[test]
-    fn sticker_has_transparent_corners_and_opaque_centre() {
+    fn sticker_has_transparent_corners_and_opaque_centre() -> Result<(), Box<dyn std::error::Error>>
+    {
         let bytes = render_png(&spec("circle")).expect("render");
-        let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        let image = image::load_from_memory(&bytes)?.to_rgba8();
         assert_eq!(image.get_pixel(0, 0)[3], 0, "corner must be transparent");
         assert_eq!(image.get_pixel(32, 32)[3], 255, "centre must be opaque");
+        Ok(())
     }
 
     #[test]

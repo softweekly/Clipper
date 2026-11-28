@@ -1,10 +1,6 @@
 import type { Clip, MediaAsset, Track } from "../types/project";
 
-/**
- * Video tracks render bottom-to-top in the order they appear in the timeline, so
- * the last video track is the correct place for overlay content such as titles,
- * stickers, and template layers.
- */
+/** Picks the top-most video track for overlays. */
 export function pickOverlayTrackId(tracks: Track[]): string | undefined {
   const videoTracks = tracks.filter((track) => track.type === "video");
   if (videoTracks.length === 0) return undefined;
@@ -14,13 +10,7 @@ export function pickOverlayTrackId(tracks: Track[]): string | undefined {
 /** Default clip duration for still-image assets (stickers, images, templates). */
 export const DEFAULT_IMAGE_DURATION = 5;
 
-/**
- * Where a new clip should start so it lands *after* everything already on the
- * track.
- *
- * Recordings used to be dropped at the playhead, so every take covered the one
- * before it. Appending keeps each take visible and in order.
- */
+/** Calculates the start time for appending a clip to a track. */
 export function appendStartForTrack(
   clips: { startTime: number; duration: number }[],
 ): number {
@@ -53,13 +43,7 @@ export interface OverlayInsertOptions {
   trackId?: string;
 }
 
-/**
- * Add an image file (sticker, badge, imported overlay) to the media bin and place
- * it on an overlay track above the current video.
- *
- * Returns the created asset and clip ids, or an error string when there is no
- * video track available.
- */
+/** Inserts an image overlay into the project. */
 export function insertImageOverlay(
   context: OverlayInsertContext,
   options: OverlayInsertOptions,

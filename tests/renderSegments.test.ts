@@ -238,11 +238,32 @@ describe("effectsToFfmpegFilter", () => {
     expect(filter).toBe("chromakey=color=0x00ff00:similarity=0.20:blend=0.05");
   });
 
-  it("escapes quotes in LUT paths", () => {
+  it("escapes quotes and drive colons in LUT paths", () => {
     const filter = effectsToFfmpegFilter([
       { id: "lut", type: "lut", params: { value: "C:/it's a lut.cube" }, enabled: true },
     ]);
-    expect(filter).toContain("lut3d=file='C:/it'\\''s a lut.cube'");
+    expect(filter).toContain("lut3d=file='C\\:/it\\'s a lut.cube'");
+  });
+
+  it("blends the LUT with the original at partial strength", () => {
+    const filter = effectsToFfmpegFilter([
+      {
+        id: "lut",
+        type: "lut",
+        params: { value: "C:/looks/film.cube", strength: 0.5 },
+        enabled: true,
+      },
+    ]);
+    expect(filter).toContain("lut3d=file='C\\:/looks/film.cube'");
+    expect(filter).toContain("blend=all_mode=normal:all_opacity=0.500");
+    expect(filter).toContain("split=2");
+  });
+
+  it("normalises Windows backslashes in LUT paths", () => {
+    const filter = effectsToFfmpegFilter([
+      { id: "lut", type: "lut", params: { value: "C:\\looks\\film.cube" }, enabled: true },
+    ]);
+    expect(filter).toContain("lut3d=file='C\\:/looks/film.cube'");
   });
 });
 

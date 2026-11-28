@@ -54,6 +54,56 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
           variables: [{ name: "title", label: "Title", defaultValue: "Episode 01", kind: "text" }],
         },
       ] as T);
+    case "list_stock_overlays":
+      // Mirrors `stock_effects::catalog()`.
+      return Promise.resolve([
+        {
+          id: "lightning_core",
+          label: "Lightning Strike",
+          category: "Energy",
+          description: "A branching vertical bolt flashes four times.",
+          blendMode: "screen",
+          duration: 1.2,
+        },
+        {
+          id: "light_leak",
+          label: "Light Leak",
+          category: "Light",
+          description: "A soft warm wash sweeps across the frame.",
+          blendMode: "screen",
+          duration: 1.5,
+        },
+        {
+          id: "dust_motes",
+          label: "Dust Motes",
+          category: "Particles",
+          description: "Small glowing particles drift upward.",
+          blendMode: "screen",
+          duration: 1.5,
+        },
+        {
+          id: "lens_flare",
+          label: "Lens Flare",
+          category: "Optics",
+          description: "Hot core, ghost discs and an anamorphic streak.",
+          blendMode: "screen",
+          duration: 1.2,
+        },
+        {
+          id: "film_burn",
+          label: "Film Burn",
+          category: "Film",
+          description: "A white-hot core blooms out through warm layers.",
+          blendMode: "screen",
+          duration: 1.2,
+        },
+      ] as T);
+    case "ensure_stock_overlay": {
+      const id = (_args as { id?: string })?.id ?? "lightning_core";
+      return Promise.resolve(
+        `C:/Users/mock/AppData/Local/clipper/stock-overlays/${id}.webm` as T,
+      );
+    }
     case "render_composition":
       return Promise.resolve({
         path: "C:/mock/hyperframes/composition.mp4",
@@ -89,10 +139,32 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
         blendMode: templateId === "vignette" ? "multiply" : overlay ? "screen" : "normal",
       } as T);
     }
+    case "match_color_to_reference":
+      (window as Window & { __lastColorMatch?: unknown }).__lastColorMatch = _args;
+      return Promise.resolve({
+        brightnessEffect: 118,
+        contrastEffect: 92,
+        saturationEffect: 134,
+        difference: 0.18,
+        diagnosis: "reference is brighter, reference is more saturated",
+      } as T);
+    case "upscale_media":
+      // Mirror the real command: echo which engine ran so the UI can report it.
+      (window as Window & { __lastUpscale?: unknown }).__lastUpscale = _args;
+      return Promise.resolve(((_args as { engine?: string })?.engine ?? "local") as T);
+    case "list_builtin_luts":
+      // Mirrors the four looks bundled by `lut_engine.rs`.
+      return Promise.resolve([
+        { name: "warm-gold", path: "C:/Users/mock/AppData/Clipper/luts/warm-gold.cube" },
+        { name: "cool-teal", path: "C:/Users/mock/AppData/Clipper/luts/cool-teal.cube" },
+        { name: "mono", path: "C:/Users/mock/AppData/Clipper/luts/mono.cube" },
+        { name: "faded", path: "C:/Users/mock/AppData/Clipper/luts/faded.cube" },
+      ] as T);
     case "get_app_dirs":
       return Promise.resolve({
         mediaPool: "C:/Users/mock/Videos/Clipper/Media",
         exports: "C:/Users/mock/Videos/Clipper/Exports",
+        previews: "C:/Users/mock/Videos/Clipper/Previews",
       } as T);
     case "list_media_pool":
       return Promise.resolve([
@@ -102,6 +174,39 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
     case "export_timeline":
       (window as Window & { __lastExport?: unknown }).__lastExport = _args;
       return Promise.resolve(undefined as T);
+    case "capture_frame":
+      return Promise.resolve({
+        path: "C:/Users/mock/cache/frames/frame.jpg",
+        time: (_args as { at?: number })?.at ?? 0,
+        width: (_args as { width?: number })?.width ?? 640,
+        height: 360,
+      } as T);
+    case "contact_sheet": {
+      const count = (_args as { count?: number })?.count ?? 9;
+      const cols = (_args as { cols?: number })?.cols ?? 3;
+      return Promise.resolve({
+        path: "C:/Users/mock/cache/frames/sheet.jpg",
+        width: 1440,
+        height: 810,
+        cellWidth: 480,
+        cellHeight: 270,
+        cols,
+        rows: Math.ceil(count / cols),
+        start: 0,
+        end: 9,
+        frames: Array.from({ length: count }, (_, index) => ({
+          index: index + 1,
+          time: (9 * index) / Math.max(1, count - 1),
+          col: index % cols,
+          row: Math.floor(index / cols),
+        })),
+      } as T);
+    }
+    case "model_capabilities":
+      return Promise.resolve({
+        model: (_args as { model?: string })?.model ?? "",
+        vision: false,
+      } as T);
     case "list_recording_devices":
       return Promise.resolve({
         video: ["Integrated Camera", "OBS Virtual Camera"],
@@ -201,11 +306,45 @@ export function invoke<T = unknown>(cmd: string, _args?: Record<string, string |
       return Promise.resolve(["libx264"] as T);
     case "check_whisper_status":
       return Promise.resolve({ available: false, missing: ["whisper-cli"] } as T);
-    case "chat_with_ai":
+    case "chat_with_ai": {
       // The real command returns the model's reply as a JSON string.
+      // "preview the cut" exercises the draft-render artifact path;
+      // "look at the cut" exercises captured frames.
+      const prompt = String((_args as { prompt?: string })?.prompt ?? "").toLowerCase();
+      if (prompt.includes("preview the cut")) {
+        return Promise.resolve(
+          JSON.stringify({
+            thought: "preview",
+            response: "Here is the draft.",
+            tool_calls: [{ tool: "render_preview", args: { max_width: 320 } }],
+          }) as T,
+        );
+      }
+      if (prompt.includes("look at the cut")) {
+        return Promise.resolve(
+          JSON.stringify({
+            thought: "frames",
+            response: "Looking at the frames.",
+            tool_calls: [
+              { tool: "capture_frame", args: { path: "C:/media/mock.mp4", at: 2 } },
+              { tool: "contact_sheet", args: { path: "C:/media/mock.mp4", count: 4, cols: 2 } },
+            ],
+          }) as T,
+        );
+      }
+      if (prompt.includes("map the timeline")) {
+        return Promise.resolve(
+          JSON.stringify({
+            thought: "map",
+            response: "Here is the map.",
+            tool_calls: [{ tool: "get_timeline_map", args: {} }],
+          }) as T,
+        );
+      }
       return Promise.resolve(
         JSON.stringify({ thought: "test", response: "Hello", tool_calls: [] }) as T,
       );
+    }
     case "save_project":
       return Promise.resolve(undefined as T);
     case "mcp_invoke_tool":

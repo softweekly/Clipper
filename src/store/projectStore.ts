@@ -1,24 +1,28 @@
 import { create } from "zustand";
-import type { ProjectState, Clip, Keyframe, MediaAsset, Effect, Transition, Transform } from "../types/project";
+import type { ProjectState, Clip, Keyframe, MediaAsset, Effect, Transition, Transform, ReferenceAsset, SpeedRamp, FreeformSpeedCurve, SpeedPoint } from "../types/project";
+import { noteRedo, noteUndo, resetTelemetry } from "../services/editTelemetry";
+import type { PacingPlan } from "../types/pacing";
+import {
+  clipSourceTimeAt,
+  normalizeSpeedCurve,
+  removeSpeedPoint,
+  sliceClipSpeed,
+  trimClipHead,
+  upsertSpeedPoint,
+} from "../lib/speedCurve";
 
 interface HistoryEntry {
   name: string;
   timeline: ProjectState["timeline"];
   mediaBin: ProjectState["mediaBin"];
+  referenceBank: ProjectState["referenceBank"];
   captions: ProjectState["captions"];
   transitions: ProjectState["transitions"];
-  /**
-   * Identifies the gesture that produced this entry (e.g. `move:clip-1`).
-   * Consecutive entries with the same key inside the coalescing window collapse,
-   * so dragging a clip or sliding a fader is a single undo step.
-   */
   key?: string;
-  /** Timestamp of the last update, used for the coalescing window. */
   at?: number;
 }
 
-interface ProjectStore extends ProjectState {
-  // Actions
+export interface ProjectStore extends ProjectState {
   setProjectName: (name: string) => void;
   addAsset: (asset: MediaAsset) => void;
   updateAsset: (assetId: string, patch: Partial<MediaAsset>) => void;
@@ -28,7 +32,21 @@ interface ProjectStore extends ProjectState {
   updateClipDuration: (clipId: string, newDuration: number) => void;
   updateClip: (clipId: string, patch: Partial<Omit<Clip, "id">>) => void;
   splitClip: (clipId: string, splitTime: number) => void;
+  rippleTrimClip: (clipId: string, edge: "start" | "end", newDuration: number) => void;
+  rollTrimClips: (leftClipId: string, rightClipId: string, delta: number) => void;
+  slipClip: (clipId: string, deltaOffset: number) => void;
+  slideClip: (clipId: string, newStartTime: number) => void;
   removeClip: (clipId: string) => void;
+  replaceClipVoice: (
+    clipId: string,
+    replacement: {
+      assetId: string;
+      voiceId: string;
+      voiceName: string;
+      duration: number;
+    },
+  ) => void;
+  restoreClipVoice: (clipId: string) => void;
   setPlayheadPosition: (time: number | ((prev: number) => number)) => void;
   loadProject: (state: ProjectState) => void;
   updateClipEffects: (clipId: string, effect: Effect) => void;
@@ -36,19 +54,33 @@ interface ProjectStore extends ProjectState {
   updateClipTransform: (clipId: string, transform: Partial<Transform>) => void;
   updateClipVolume: (clipId: string, volume: number) => void;
   updateClipSpeed: (clipId: string, speed: number) => void;
+  setClipSpeedRamp: (clipId: string, ramp: SpeedRamp | null) => void;
+  setClipSpeedCurve: (clipId: string, curve: FreeformSpeedCurve | null) => void;
+  upsertClipSpeedPoint: (clipId: string, point: SpeedPoint) => void;
+  removeClipSpeedPoint: (clipId: string, time: number) => void;
   updateTrackVolume: (trackId: string, volume: number) => void;
   updateMasterVolume: (volume: number) => void;
   setClipKeyframe: (clipId: string, property: string, keyframe: Keyframe) => void;
+  updateClipKeyframe: (
+    clipId: string,
+    property: string,
+    fromTime: number,
+    patch: Partial<Pick<Keyframe, "time" | "value" | "interpolation" | "bezier">>,
+  ) => void;
   removeClipKeyframe: (clipId: string, property: string, time: number) => void;
   applyClipAudioPreset: (clipId: string, preset: "fadeIn" | "fadeOut" | "normalize") => void;
-  addCaptions: (segments: { start: number; end: number; text: string }[]) => void;
+  addCaptions: (segments: { start: number; end: number; text: string; style?: Record<string, unknown> }[]) => void;
   clearCaptions: () => void;
 
   addTransition: (transition: Omit<Transition, "id">) => void;
   updateTransition: (id: string, patch: Partial<Omit<Transition, "id">>) => void;
   removeTransition: (id: string) => void;
+  addReference: (reference: ReferenceAsset) => void;
+  removeReference: (id: string) => void;
+  updateReference: (id: string, patch: Partial<ReferenceAsset>) => void;
   setProjectSettings: (patch: { name?: string; width?: number; height?: number; fps?: number }) => void;
   resetProject: () => void;
+  setPacingPlan: (plan: PacingPlan | null) => void;
   selectClip: (clipId: string, additive?: boolean, rangeAnchor?: string | null) => void;
   clearSelection: () => void;
   groupSelected: () => void;
@@ -65,7 +97,6 @@ interface ProjectStore extends ProjectState {
   canRedo: boolean;
   playheadPosition: number;
   selectedClipIds: string[];
-  // Internal history state
   _history: HistoryEntry[];
   _historyIndex: number;
 }
@@ -89,6 +120,7 @@ const cloneHistoryEntry = (state: ProjectState): HistoryEntry => ({
   name: state.name,
   timeline: safeClone(state.timeline),
   mediaBin: safeClone(state.mediaBin),
+  referenceBank: safeClone(state.referenceBank),
   captions: safeClone(state.captions),
   transitions: safeClone(state.transitions),
 });
@@ -108,40 +140,34 @@ const initialProjectState: ProjectState = {
     duration: 0,
   },
   mediaBin: [],
+  referenceBank: [],
   captions: [],
   transitions: [],
   masterVolume: 1,
 };
 
-/**
- * Window in which repeated updates sharing a history key collapse into one
- * entry: long enough to cover a slider drag, short enough that two deliberate
- * adjustments remain separate undo steps.
- */
 const COALESCE_WINDOW_MS = 600;
 
-/**
- * Continuous gestures (timeline drags) open a transaction so every update inside
- * it collapses into one undo step however long the gesture lasts.
- */
 let transactionDepth = 0;
 let activeTransactionKey: string | null = null;
 let transactionNeedsFreshEntry = false;
 
-/** Start grouping history updates into a single undo step. */
 export function beginHistoryTransaction(key: string): void {
   transactionDepth += 1;
   activeTransactionKey = key;
   transactionNeedsFreshEntry = true;
 }
 
-/** Close the gesture opened by {@link beginHistoryTransaction}. */
 export function endHistoryTransaction(): void {
   transactionDepth = Math.max(0, transactionDepth - 1);
   if (transactionDepth === 0) {
     activeTransactionKey = null;
     transactionNeedsFreshEntry = false;
   }
+}
+
+export function currentGestureKey(): string | null {
+  return transactionDepth > 0 ? activeTransactionKey : null;
 }
 
 function pushHistory(
@@ -198,7 +224,7 @@ function pushHistory(
   };
 }
 
-export const useProjectStore = create<ProjectStore>((set) => ({
+export const useProjectStore = create<ProjectStore>((set, get) => ({
   ...initialProjectState,
   playheadPosition: 0,
   selectedClipIds: [],
@@ -213,8 +239,11 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     return { ...next, ...pushHistory(state, next, "project:name") };
   }),
 
+  setPacingPlan: (plan) => set((state) => ({ ...state, pacingPlan: plan })),
+
   resetProject: () =>
     set((state) => {
+      resetTelemetry();
       const next = { ...initialProjectState, id: Math.random().toString(36).slice(2, 9) };
       return { ...next, ...pushHistory(state, next) };
     }),
@@ -232,6 +261,27 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         mediaBin: state.mediaBin.map((a) => (a.id === assetId ? { ...a, ...patch } : a)),
       };
       return { ...next, ...pushHistory(state, next, `asset:${assetId}`) };
+    }),
+
+  addReference: (reference) =>
+    set((state) => {
+      const next = { ...state, referenceBank: [...state.referenceBank, reference] };
+      return { ...next, ...pushHistory(state, next, `reference:${reference.id}`) };
+    }),
+
+  removeReference: (id) =>
+    set((state) => {
+      const next = { ...state, referenceBank: state.referenceBank.filter((r) => r.id !== id) };
+      return { ...next, ...pushHistory(state, next, `reference:${id}`) };
+    }),
+
+  updateReference: (id, patch) =>
+    set((state) => {
+      const next = {
+        ...state,
+        referenceBank: state.referenceBank.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      };
+      return { ...next, ...pushHistory(state, next, `reference:${id}`) };
     }),
 
   addClipToTrack: (trackId, clipData) =>
@@ -269,7 +319,6 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       const groupId = movedClip?.groupId;
       const delta = Math.max(0, newStartTime) - (movedClip?.startTime ?? 0);
 
-      // A click that does not actually move the clip should not touch history.
       if (Math.abs(delta) < 1e-6) return state;
 
       const newTracks = state.timeline.tracks.map((track) => ({
@@ -389,6 +438,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
 
   splitClip: (clipId, splitTime) =>
     set((state) => {
+      let replacementAudioClipId: string | undefined;
       const newTracks = state.timeline.tracks.map((track) => {
         const clipIndex = track.clips.findIndex((c) => c.id === clipId);
         if (clipIndex === -1) return track;
@@ -397,23 +447,92 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         const localSplit = splitTime - clip.startTime;
         if (localSplit <= 0 || localSplit >= clip.duration) return track;
 
+        replacementAudioClipId = clip.voiceReplacement?.audioClipId;
+        const originalVolume = clip.voiceReplacement?.originalVolume ?? clip.volume;
+
+        const { head, tail } = sliceClipSpeed(clip, localSplit);
+
         const left: Clip = {
           ...clip,
+          ...head,
           duration: localSplit,
           groupId: undefined,
+          volume: originalVolume,
+          voiceReplacement: undefined,
         };
         const right: Clip = {
           ...clip,
+          ...tail,
           id: Math.random().toString(36).slice(2, 11),
           startTime: clip.startTime + localSplit,
           duration: clip.duration - localSplit,
-          offset: clip.offset + localSplit * (clip.speed ?? 1),
+          offset: clip.offset + clipSourceTimeAt(clip, localSplit),
           groupId: undefined,
+          volume: originalVolume,
+          voiceReplacement: undefined,
         };
 
         const clips = [...track.clips];
         clips.splice(clipIndex, 1, left, right);
         return { ...track, clips };
+      });
+
+      const cleanedTracks = newTracks
+        .map((track) => ({
+          ...track,
+          clips: replacementAudioClipId
+            ? track.clips.filter((clip) => clip.id !== replacementAudioClipId)
+            : track.clips,
+        }))
+        .filter(
+          (track) => !(track.id === "voice-replacements" && track.clips.length === 0),
+        );
+
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks: cleanedTracks,
+          duration: computeDuration(cleanedTracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next) };
+    }),
+
+  rippleTrimClip: (clipId, edge, newDuration) =>
+    set((state) => {
+      const target = Math.max(0.1, newDuration);
+      const track = state.timeline.tracks.find((t) =>
+        t.clips.some((c) => c.id === clipId),
+      );
+      const clip = track?.clips.find((c) => c.id === clipId);
+      if (!track || !clip) return state;
+
+      const delta = target - clip.duration;
+      if (Math.abs(delta) < 1e-6) return state;
+
+      const oldEnd = clip.startTime + clip.duration;
+      const newTracks = state.timeline.tracks.map((t) => {
+        if (t.id !== track.id) return t;
+        const clips = t.clips.map((c) => {
+          if (c.id === clipId) {
+            if (edge === "start") {
+              const { offset, ...speed } = trimClipHead(clip, clip.duration - target);
+              return {
+                ...c,
+                ...speed,
+                offset: Math.max(0, offset),
+                duration: target,
+              };
+            }
+            return { ...c, duration: target };
+          }
+          if (c.startTime >= oldEnd - 1e-6) {
+            return { ...c, startTime: Math.max(0, c.startTime + delta) };
+          }
+          return c;
+        });
+        return { ...t, clips };
       });
 
       const next = {
@@ -424,15 +543,47 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           duration: computeDuration(newTracks),
         },
       };
-      return { ...next, ...pushHistory(state, next) };
+      return { ...next, ...pushHistory(state, next, `ripple:${clipId}`) };
     }),
 
-  removeClip: (clipId) =>
+  rollTrimClips: (leftClipId, rightClipId, delta) =>
     set((state) => {
-      const newTracks = state.timeline.tracks.map((track) => ({
-        ...track,
-        clips: track.clips.filter((c) => c.id !== clipId),
-      }));
+      const track = state.timeline.tracks.find(
+        (t) =>
+          t.clips.some((c) => c.id === leftClipId) &&
+          t.clips.some((c) => c.id === rightClipId),
+      );
+      if (!track) return state;
+      const left = track.clips.find((c) => c.id === leftClipId);
+      const right = track.clips.find((c) => c.id === rightClipId);
+      if (!left || !right) return state;
+
+      const leftTarget = Math.max(0.1, left.duration + delta);
+      const rightTarget = Math.max(0.1, right.duration - delta);
+      if (Math.abs(leftTarget - left.duration) < 1e-6) return state;
+
+      const boundary = left.startTime + leftTarget;
+      const rightOffsetDelta = boundary - right.startTime;
+
+      const newTracks = state.timeline.tracks.map((t) => {
+        if (t.id !== track.id) return t;
+        const clips = t.clips.map((c) => {
+          if (c.id === leftClipId) return { ...c, duration: leftTarget };
+          if (c.id === rightClipId) {
+            const { offset, ...speed } = trimClipHead(right, rightOffsetDelta);
+            return {
+              ...c,
+              ...speed,
+              startTime: boundary,
+              offset: Math.max(0, offset),
+              duration: rightTarget,
+            };
+          }
+          return c;
+        });
+        return { ...t, clips };
+      });
+
       const next = {
         ...state,
         timeline: {
@@ -441,7 +592,246 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           duration: computeDuration(newTracks),
         },
       };
+      return { ...next, ...pushHistory(state, next, `roll:${leftClipId}`) };
+    }),
+
+  slipClip: (clipId, deltaOffset) =>
+    set((state) => {
+      const track = state.timeline.tracks.find((t) =>
+        t.clips.some((c) => c.id === clipId),
+      );
+      const clip = track?.clips.find((c) => c.id === clipId);
+      if (!track || !clip) return state;
+
+      const asset = state.mediaBin.find((a) => a.id === clip.assetId);
+      const maxOffset = Math.max(
+        0,
+        (asset?.duration ?? clip.offset + clip.duration) - clip.duration,
+      );
+      const nextOffset = Math.max(0, Math.min(maxOffset, clip.offset + deltaOffset));
+      if (Math.abs(nextOffset - clip.offset) < 1e-6) return state;
+
+      const newTracks = state.timeline.tracks.map((t) => {
+        if (t.id !== track.id) return t;
+        return {
+          ...t,
+          clips: t.clips.map((c) =>
+            c.id === clipId ? { ...c, offset: nextOffset } : c,
+          ),
+        };
+      });
+
+      const next = {
+        ...state,
+        timeline: { ...state.timeline, tracks: newTracks },
+      };
+      return { ...next, ...pushHistory(state, next, `slip:${clipId}`) };
+    }),
+
+  slideClip: (clipId, newStartTime) =>
+    set((state) => {
+      const track = state.timeline.tracks.find((t) =>
+        t.clips.some((c) => c.id === clipId),
+      );
+      const clip = track?.clips.find((c) => c.id === clipId);
+      if (!track || !clip) return state;
+
+      const target = Math.max(0, newStartTime);
+      const delta = target - clip.startTime;
+      if (Math.abs(delta) < 1e-6) return state;
+
+      const oldEnd = clip.startTime + clip.duration;
+      const sorted = [...track.clips].sort((a, b) => a.startTime - b.startTime);
+      const index = sorted.findIndex((c) => c.id === clipId);
+      const prev = index > 0 ? sorted[index - 1] : null;
+      const nextClip = index < sorted.length - 1 ? sorted[index + 1] : null;
+
+      const newTracks = state.timeline.tracks.map((t) => {
+        if (t.id !== track.id) return t;
+        const clips = t.clips.map((c) => {
+          if (c.id === clipId) return { ...c, startTime: target };
+          if (prev && c.id === prev.id) {
+            return { ...c, duration: Math.max(0.1, c.duration + delta) };
+          }
+          if (nextClip && c.id === nextClip.id) {
+            const nextOffsetDelta = target + clip.duration - oldEnd;
+            const { offset, ...speed } = trimClipHead(nextClip, nextOffsetDelta);
+            return {
+              ...c,
+              ...speed,
+              startTime: Math.max(0, c.startTime + delta),
+              offset: Math.max(0, offset),
+              duration: Math.max(0.1, c.duration - delta),
+            };
+          }
+          return c;
+        });
+        return { ...t, clips };
+      });
+
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks: newTracks,
+          duration: computeDuration(newTracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next, `slide:${clipId}`) };
+    }),
+
+  removeClip: (clipId) =>
+    set((state) => {
+      const removed = state.timeline.tracks
+        .flatMap((track) => track.clips)
+        .find((clip) => clip.id === clipId);
+      const replacementId = removed?.voiceReplacement?.audioClipId;
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.filter((c) => c.id !== clipId && c.id !== replacementId),
+      }));
+      const tracks = newTracks.filter(
+        (track) => !(track.id === "voice-replacements" && track.clips.length === 0),
+      );
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks,
+          duration: computeDuration(tracks),
+        },
+      };
       return { ...next, ...pushHistory(state, next) };
+    }),
+
+  replaceClipVoice: (clipId, replacement) =>
+    set((state) => {
+      const sourceTrack = state.timeline.tracks.find((track) =>
+        track.clips.some((clip) => clip.id === clipId),
+      );
+      const sourceClip = sourceTrack?.clips.find((clip) => clip.id === clipId);
+      if (!sourceTrack || !sourceClip) return state;
+
+      const previousAudioClipId = sourceClip.voiceReplacement?.audioClipId;
+      const originalVolume =
+        sourceClip.voiceReplacement?.originalVolume ?? sourceClip.volume;
+      const originalGroupId =
+        sourceClip.voiceReplacement?.originalGroupId ?? sourceClip.groupId;
+      const groupId = Math.random().toString(36).slice(2, 11);
+      const audioClipId = `voice-${Math.random().toString(36).slice(2, 11)}`;
+      const voiceTrackId = "voice-replacements";
+      const audioClip: Clip = {
+        id: audioClipId,
+        assetId: replacement.assetId,
+        startTime: sourceClip.startTime,
+        duration: sourceClip.duration,
+        offset: 0,
+        layer: 0,
+        effects: [],
+        opacity: 1,
+        volume: originalVolume,
+        transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+        keyframes: {},
+        speed: sourceClip.speed ?? 1,
+        groupId,
+      };
+
+      let tracks: ProjectState["timeline"]["tracks"] = state.timeline.tracks.map(
+        (track) => ({
+          ...track,
+          clips: track.clips
+            .filter((clip) => clip.id !== previousAudioClipId)
+            .map((clip) =>
+              clip.id === clipId
+                ? {
+                    ...clip,
+                    volume: 0,
+                    groupId,
+                    voiceReplacement: {
+                      assetId: replacement.assetId,
+                      voiceId: replacement.voiceId,
+                      voiceName: replacement.voiceName,
+                      audioClipId,
+                      originalVolume,
+                      originalGroupId,
+                    },
+                  }
+                : clip,
+            ),
+        }),
+      );
+
+      if (tracks.some((track) => track.id === voiceTrackId)) {
+        tracks = tracks.map((track) =>
+          track.id === voiceTrackId
+            ? { ...track, clips: [...track.clips, audioClip] }
+            : track,
+        );
+      } else {
+        tracks = [
+          ...tracks,
+          {
+            id: voiceTrackId,
+            type: "audio",
+            clips: [audioClip],
+            volume: 1,
+            visible: true,
+            muted: false,
+            locked: false,
+          },
+        ];
+      }
+
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks,
+          duration: computeDuration(tracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next, `voice:${clipId}`) };
+    }),
+
+  restoreClipVoice: (clipId) =>
+    set((state) => {
+      const sourceTrack = state.timeline.tracks.find((track) =>
+        track.clips.some((clip) => clip.id === clipId),
+      );
+      const sourceClip = sourceTrack?.clips.find((clip) => clip.id === clipId);
+      if (!sourceClip?.voiceReplacement) return state;
+
+      const { audioClipId, originalVolume, originalGroupId } =
+        sourceClip.voiceReplacement;
+      const tracks = state.timeline.tracks
+        .map((track) => ({
+          ...track,
+          clips: track.clips
+            .filter((clip) => clip.id !== audioClipId)
+            .map((clip) =>
+              clip.id === clipId
+                ? {
+                    ...clip,
+                    volume: originalVolume,
+                    groupId: originalGroupId,
+                    voiceReplacement: undefined,
+                  }
+                : clip,
+            ),
+        }))
+        .filter(
+          (track) => !(track.id === "voice-replacements" && track.clips.length === 0),
+        );
+
+      const next = {
+        ...state,
+        timeline: {
+          ...state.timeline,
+          tracks,
+          duration: computeDuration(tracks),
+        },
+      };
+      return { ...next, ...pushHistory(state, next, `voice:${clipId}`) };
     }),
 
   setPlayheadPosition: (time) =>
@@ -452,6 +842,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
 
   loadProject: (state) =>
     set((prev) => {
+      resetTelemetry();
       const tracks = state.timeline.tracks.map((track) => ({
         visible: true,
         locked: false,
@@ -470,7 +861,11 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           duration: computeDuration(tracks),
         },
         mediaBin: state.mediaBin,
+        referenceBank: state.referenceBank || [],
         captions: state.captions || [],
+        transitions: state.transitions || [],
+        masterVolume: state.masterVolume ?? 1,
+        pacingPlan: state.pacingPlan ?? null,
         playheadPosition: 0,
       };
       return { ...next, ...pushHistory(prev, next) };
@@ -559,6 +954,80 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       return { ...next, ...pushHistory(state, next, `speed:${clipId}`) };
     }),
 
+  setClipSpeedRamp: (clipId, ramp) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) =>
+          clip.id === clipId ? { ...clip, speedRamp: ramp ?? undefined } : clip,
+        ),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next, `speed-ramp:${clipId}`) };
+    }),
+
+  setClipSpeedCurve: (clipId, curve) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          if (!curve) return { ...clip, speedCurve: undefined };
+          return {
+            ...clip,
+            speedCurve: {
+              points: normalizeSpeedCurve(curve.points, clip.duration),
+            },
+          };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next, `speed-curve:${clipId}`) };
+    }),
+
+  upsertClipSpeedPoint: (clipId, point) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const current = clip.speedCurve?.points ?? [
+            { time: 0, speed: clip.speed ?? 1, interpolation: "linear" as const },
+            { time: clip.duration, speed: clip.speed ?? 1, interpolation: "linear" as const },
+          ];
+          return {
+            ...clip,
+            speedCurve: {
+              points: normalizeSpeedCurve(upsertSpeedPoint(current, point), clip.duration),
+            },
+          };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next, `speed-point:${clipId}`) };
+    }),
+
+  removeClipSpeedPoint: (clipId, time) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId || !clip.speedCurve) return clip;
+          return {
+            ...clip,
+            speedCurve: {
+              points: normalizeSpeedCurve(
+                removeSpeedPoint(clip.speedCurve.points, time),
+                clip.duration,
+              ),
+            },
+          };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next, `speed-point:${clipId}`) };
+    }),
+
   updateTrackVolume: (trackId, volume) =>
     set((state) => {
       const newTracks = state.timeline.tracks.map((track) =>
@@ -587,6 +1056,24 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       }));
       const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
       return { ...next, ...pushHistory(state, next) };
+    }),
+
+  updateClipKeyframe: (clipId, property, fromTime, patch) =>
+    set((state) => {
+      const newTracks = state.timeline.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const list = (clip.keyframes[property] ?? [])
+            .map((k) =>
+              Math.abs(k.time - fromTime) < 1e-6 ? { ...k, ...patch } : k,
+            )
+            .sort((a, b) => a.time - b.time);
+          return { ...clip, keyframes: { ...clip.keyframes, [property]: list } };
+        }),
+      }));
+      const next = { ...state, timeline: { ...state.timeline, tracks: newTracks } };
+      return { ...next, ...pushHistory(state, next, `keyframe:${clipId}:${property}`) };
     }),
 
   removeClipKeyframe: (clipId, property, time) =>
@@ -645,7 +1132,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         startTime: seg.start,
         endTime: seg.end,
         text: seg.text,
-        style: {},
+        style: seg.style ?? {},
       }));
       const next = { ...state, captions: [...state.captions, ...newCaptions] };
       return { ...next, ...pushHistory(state, next) };
@@ -800,10 +1287,6 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   removeTrack: (trackId) =>
     set((state) => {
       const track = state.timeline.tracks.find((entry) => entry.id === trackId);
-      // The clips go with the track. That is undoable (the history snapshot keeps
-      // the whole timeline), so there is no reason to make the user clear a track
-      // by hand first. Only the last remaining track is protected, because a
-      // timeline with no tracks has nowhere to drop media.
       if (!track || state.timeline.tracks.length <= 1) {
         return state;
       }
@@ -814,7 +1297,6 @@ export const useProjectStore = create<ProjectStore>((set) => ({
           ...state.timeline,
           tracks,
         },
-        // Transitions referencing the removed track would dangle.
         transitions: state.transitions.filter((entry) => entry.trackId !== trackId),
       };
       return { ...next, ...pushHistory(state, next) };
@@ -838,7 +1320,10 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       return { ...next, ...pushHistory(state, next, `track:${trackId}:solo`) };
     }),
 
-  undo: () =>
+  undo: () => {
+    const current = get();
+    if (current._historyIndex <= 0) return;
+    noteUndo(current.id);
     set((state) => {
       if (state._historyIndex <= 0) return state;
       const entry = state._history[state._historyIndex - 1];
@@ -847,15 +1332,20 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         name: entry.name,
         timeline: { ...entry.timeline, duration: computeDuration(entry.timeline.tracks) },
         mediaBin: entry.mediaBin,
+        referenceBank: entry.referenceBank,
         captions: entry.captions,
         transitions: entry.transitions,
         _historyIndex: state._historyIndex - 1,
         canUndo: state._historyIndex - 1 > 0,
         canRedo: true,
       };
-    }),
+    });
+  },
 
-  redo: () =>
+  redo: () => {
+    const current = get();
+    if (current._historyIndex >= current._history.length - 1) return;
+    noteRedo(current.id);
     set((state) => {
       if (state._historyIndex >= state._history.length - 1) return state;
       const entry = state._history[state._historyIndex + 1];
@@ -864,11 +1354,13 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         name: entry.name,
         timeline: { ...entry.timeline, duration: computeDuration(entry.timeline.tracks) },
         mediaBin: entry.mediaBin,
+        referenceBank: entry.referenceBank,
         captions: entry.captions,
         transitions: entry.transitions,
         _historyIndex: state._historyIndex + 1,
         canUndo: true,
         canRedo: state._historyIndex + 1 < state._history.length - 1,
       };
-    }),
+    });
+  },
 }));

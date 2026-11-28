@@ -115,6 +115,13 @@ async function createSegmenter(model: Uint8Array): Promise<ImageSegmenter> {
   }
 }
 
+/** Create a MediaPipe image segmenter from TFLite model bytes. */
+export async function createImageSegmenter(
+  model: Uint8Array,
+): Promise<ImageSegmenter> {
+  return createSegmenter(model);
+}
+
 /**
  * Start the matte loop.
  *

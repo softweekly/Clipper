@@ -29,7 +29,7 @@ describe("ProjectStore", () => {
         { id: "v2", type: "video", clips: [], volume: 1 },
         { id: "a1", type: "audio", clips: [], volume: 1 },
         { id: "c1", type: "caption", clips: [], volume: 1 },
-      ], duration: 0 }, mediaBin: [], captions: [], transitions: [] }],
+      ], duration: 0 }, mediaBin: [], referenceBank: [], captions: [], transitions: [] }],
       _historyIndex: 0,
       canUndo: false,
       canRedo: false,
@@ -131,6 +131,7 @@ describe("ProjectStore", () => {
         duration: 0,
       },
       mediaBin: [],
+      referenceBank: [],
       captions: [],
       transitions: [],
       masterVolume: 1,
@@ -471,6 +472,7 @@ describe("ProjectStore", () => {
         duration: 0,
       },
       mediaBin: [],
+      referenceBank: [],
       captions: [],
       transitions: [],
       masterVolume: 1,
@@ -614,5 +616,224 @@ describe("history granularity", () => {
     }
     expect(useProjectStore.getState().canUndo).toBe(true);
     expect(useProjectStore.getState()._history.length).toBeLessThanOrEqual(50);
+  });
+
+  it("adds, updates, and removes references", () => {
+    useProjectStore.getState().resetProject();
+    const reference = {
+      id: "ref-1",
+      name: "Host",
+      kind: "style" as const,
+      description: "A young woman with sunglasses",
+    };
+
+    useProjectStore.getState().addReference(reference);
+    expect(useProjectStore.getState().referenceBank).toHaveLength(1);
+    expect(useProjectStore.getState().referenceBank[0].name).toBe("Host");
+
+    useProjectStore.getState().updateReference("ref-1", { description: "Updated description" });
+    expect(useProjectStore.getState().referenceBank[0].description).toBe("Updated description");
+
+    useProjectStore.getState().removeReference("ref-1");
+    expect(useProjectStore.getState().referenceBank).toHaveLength(0);
+  });
+
+  it("undoes reference changes", () => {
+    useProjectStore.getState().resetProject();
+    const reference = {
+      id: "ref-2",
+      kind: "style" as const,
+      description: "Cinematic color grade",
+    };
+
+    useProjectStore.getState().addReference(reference);
+    expect(useProjectStore.getState().referenceBank).toHaveLength(1);
+
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().referenceBank).toHaveLength(0);
+
+    useProjectStore.getState().redo();
+    expect(useProjectStore.getState().referenceBank).toHaveLength(1);
+  });
+
+  it("replaces a clip's voice with a cloned audio clip and restores it", () => {
+    useProjectStore.getState().addClipToTrack("v1", {
+      assetId: "a1",
+      startTime: 2,
+      duration: 4,
+      offset: 0.5,
+      layer: 0,
+      effects: [],
+      keyframes: {},
+      opacity: 1,
+      volume: 0.8,
+      transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    });
+    const clipId = useProjectStore.getState().timeline.tracks[0].clips.at(-1)!.id;
+    expect(useProjectStore.getState().timeline.tracks[0].clips.at(-1)!.volume).toBe(0.8);
+
+    const voiceAsset = {
+      id: "voice-asset",
+      path: "/tmp/voice.mp3",
+      name: "voice.mp3",
+      duration: 4,
+      type: "audio" as const,
+    };
+    useProjectStore.getState().addAsset(voiceAsset);
+    useProjectStore.getState().replaceClipVoice(clipId, {
+      assetId: voiceAsset.id,
+      voiceId: "voice-1",
+      voiceName: "My Clone",
+      duration: 4,
+    });
+
+    const replacedState = useProjectStore.getState();
+    const sourceClip = replacedState.timeline.tracks
+      .flatMap((track) => track.clips)
+      .find((clip) => clip.id === clipId)!;
+    expect(sourceClip.volume).toBe(0);
+    expect(sourceClip.voiceReplacement?.voiceName).toBe("My Clone");
+    expect(sourceClip.voiceReplacement?.originalVolume).toBe(0.8);
+
+    const voiceTrack = replacedState.timeline.tracks.find(
+      (track) => track.id === "voice-replacements",
+    )!;
+    expect(voiceTrack.clips).toHaveLength(1);
+    expect(voiceTrack.clips[0].assetId).toBe(voiceAsset.id);
+    expect(voiceTrack.clips[0].startTime).toBe(2);
+    expect(voiceTrack.clips[0].duration).toBe(4);
+    expect(sourceClip.groupId).toBe(voiceTrack.clips[0].groupId);
+
+    useProjectStore.getState().restoreClipVoice(clipId);
+    const restoredState = useProjectStore.getState();
+    const restoredClip = restoredState.timeline.tracks
+      .flatMap((track) => track.clips)
+      .find((clip) => clip.id === clipId)!;
+    expect(restoredClip.volume).toBe(0.8);
+    expect(restoredClip.voiceReplacement).toBeUndefined();
+    expect(
+      restoredState.timeline.tracks.some((track) => track.id === "voice-replacements"),
+    ).toBe(false);
+  });
+});
+
+describe("speed curve store actions", () => {
+  const clipData = {
+    assetId: "a1",
+    startTime: 0,
+    duration: 8,
+    offset: 0,
+    layer: 0,
+    effects: [] as never[],
+    opacity: 1,
+    volume: 1,
+    transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+    keyframes: {},
+  };
+
+  const clip = () => useProjectStore.getState().timeline.tracks[0].clips[0];
+
+  beforeEach(() => {
+    const store = useProjectStore.getState();
+    store.resetProject();
+    store.addClipToTrack("v1", clipData);
+  });
+
+  it("sets a curve and normalises it to the clip duration", () => {
+    const id = clip().id;
+    useProjectStore.getState().setClipSpeedCurve(id, {
+      points: [
+        { time: 2, speed: 0.5, interpolation: "linear" },
+        { time: 6, speed: 2, interpolation: "linear" },
+      ],
+    });
+    const points = clip().speedCurve?.points ?? [];
+    expect(points[0].time).toBe(0);
+    expect(points[points.length - 1].time).toBe(8);
+    // Ends inherit the nearest point's speed.
+    expect(points[0].speed).toBe(0.5);
+    expect(points[points.length - 1].speed).toBe(2);
+  });
+
+  it("clears the curve", () => {
+    const id = clip().id;
+    useProjectStore.getState().setClipSpeedCurve(id, {
+      points: [
+        { time: 0, speed: 1, interpolation: "linear" },
+        { time: 8, speed: 2, interpolation: "linear" },
+      ],
+    });
+    useProjectStore.getState().setClipSpeedCurve(id, null);
+    expect(clip().speedCurve).toBeUndefined();
+  });
+
+  it("upserts a point by replacing the one at the same time", () => {
+    const id = clip().id;
+    useProjectStore.getState().setClipSpeedCurve(id, {
+      points: [
+        { time: 0, speed: 1, interpolation: "linear" },
+        { time: 4, speed: 1, interpolation: "linear" },
+        { time: 8, speed: 1, interpolation: "linear" },
+      ],
+    });
+    useProjectStore.getState().upsertClipSpeedPoint(id, {
+      time: 4,
+      speed: 3,
+      interpolation: "hold",
+    });
+    const points = clip().speedCurve?.points ?? [];
+    expect(points).toHaveLength(3);
+    expect(points.find((point) => point.time === 4)?.speed).toBe(3);
+  });
+
+  it("seeds a curve from the clip speed when none exists", () => {
+    const id = clip().id;
+    useProjectStore.getState().updateClipSpeed(id, 1.5);
+    useProjectStore.getState().upsertClipSpeedPoint(id, {
+      time: 4,
+      speed: 4,
+      interpolation: "linear",
+    });
+    const points = clip().speedCurve?.points ?? [];
+    expect(points[0].speed).toBe(1.5);
+    expect(points[points.length - 1].speed).toBe(1.5);
+  });
+
+  it("refuses to remove below two points", () => {
+    const id = clip().id;
+    useProjectStore.getState().setClipSpeedCurve(id, {
+      points: [
+        { time: 0, speed: 1, interpolation: "linear" },
+        { time: 8, speed: 2, interpolation: "linear" },
+      ],
+    });
+    useProjectStore.getState().removeClipSpeedPoint(id, 0);
+    expect(clip().speedCurve?.points.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("collapses a whole curve drag into one undo step", () => {
+    const id = clip().id;
+    useProjectStore.getState().setClipSpeedCurve(id, {
+      points: [
+        { time: 0, speed: 1, interpolation: "linear" },
+        { time: 8, speed: 1, interpolation: "linear" },
+      ],
+    });
+
+    beginHistoryTransaction(`speed-curve:${id}`);
+    for (let step = 1; step <= 10; step += 1) {
+      useProjectStore.getState().setClipSpeedCurve(id, {
+        points: [
+          { time: 0, speed: 1, interpolation: "linear" },
+          { time: 8, speed: 1 + step * 0.1, interpolation: "linear" },
+        ],
+      });
+    }
+    endHistoryTransaction();
+    expect(clip().speedCurve?.points.at(-1)?.speed).toBeCloseTo(2);
+
+    // One undo must land back on the pre-drag value, not on step 9 of 10.
+    useProjectStore.getState().undo();
+    expect(clip().speedCurve?.points.at(-1)?.speed).toBe(1);
   });
 });

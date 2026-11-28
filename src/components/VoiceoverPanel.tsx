@@ -1,21 +1,21 @@
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
-import { AudioLines, Loader2, Settings, Sparkles, Wand2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AudioLines, Loader2, Settings, Sparkles, Trash2, UserPlus, Wand2 } from "lucide-react";
+import { isTauri } from "@tauri-apps/api/core";
 import { api, type ElevenLabsVoice } from "../services/api";
 import { importMediaPath } from "../services/mediaImport";
 import { useProjectStore } from "../store/projectStore";
 
 interface VoiceoverPanelProps {
-  /** Whether ElevenLabs voiceovers are enabled in Settings. */
   enabled: boolean;
   defaultVoice: string;
   defaultModel: string;
   stability: number;
   similarity: number;
   style: number;
-  /** True: let elevenlabs.io decide; false: send the sliders above. */
   useAccountSettings: boolean;
   onOpenSettings: () => void;
+  selectedClipId?: string | null;
 }
 
 const MODELS = [
@@ -28,12 +28,6 @@ const MODELS = [
   { id: "eleven_monolingual_v1", name: "Monolingual v1" },
 ];
 
-/**
- * ElevenLabs voiceover generator.
- *
- * Voices are addressed by their common name ("Kevin") because that is how people
- * talk about them; the backend resolves the name to the account's voice id.
- */
 export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
   enabled,
   defaultVoice,
@@ -43,8 +37,17 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
   style,
   useAccountSettings,
   onOpenSettings,
+  selectedClipId,
 }) => {
-  const { timeline, playheadPosition, addAsset, addClipToTrack } = useProjectStore();
+  const {
+    timeline,
+    mediaBin,
+    playheadPosition,
+    addAsset,
+    addClipToTrack,
+    replaceClipVoice,
+    restoreClipVoice,
+  } = useProjectStore();
   const [text, setText] = useState("");
   const [voice, setVoice] = useState(defaultVoice);
   const [modelId, setModelId] = useState(defaultModel);
@@ -55,7 +58,15 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Keep the picker in sync with Settings when they change.
+  const [cloneName, setCloneName] = useState("");
+  const [cloneDescription, setCloneDescription] = useState("");
+  const [samplePaths, setSamplePaths] = useState<string[]>([]);
+  const [cloning, setCloning] = useState(false);
+  const [cloneStatus, setCloneStatus] = useState<string | null>(null);
+  const [replacing, setReplacing] = useState(false);
+  const [replaceStatus, setReplaceStatus] = useState<string | null>(null);
+  const sampleInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => setVoice(defaultVoice), [defaultVoice]);
   useEffect(() => setModelId(defaultModel), [defaultModel]);
 
@@ -72,7 +83,6 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
     }
   }, []);
 
-  // Pre-fetch the voice names so the datalist is useful without an extra click.
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -81,19 +91,14 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
       .then((key) => {
         if (key && !cancelled) void loadVoices(false);
       })
-      .catch(() => {
-        // No key yet; the panel explains how to add one.
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [enabled, loadVoices]);
 
-  // v4 moved style control into the script itself.
   const isV4 = defaultModel.trim().toLowerCase().startsWith("eleven_v4");
 
-  // Surface which settings a generation will use, since the sliders in Settings
-  // are ignored while the account's own settings are in charge.
   const settingsNote = useAccountSettings
     ? "Using the stability, similarity and style saved for this voice on elevenlabs.io."
     : "Using the stability, similarity and style from Settings.";
@@ -116,8 +121,6 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
         stability,
         similarityBoost: similarity,
         style,
-        // When the account's settings are in charge the sliders are not sent at
-        // all, so what the website stores is what you hear.
         useVoiceSettings: useAccountSettings,
       });
 
@@ -152,6 +155,134 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
     } finally {
       setGenerating(false);
     }
+  };
+
+  const selectedClip = selectedClipId
+    ? timeline
+        .tracks.flatMap((track) => track.clips)
+        .find((clip) => clip.id === selectedClipId)
+    : undefined;
+  const selectedAsset = selectedClip
+    ? mediaBin.find((asset) => asset.id === selectedClip.assetId)
+    : undefined;
+
+  const handlePickSamples = async () => {
+    if (isTauri()) {
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const selected = await open({
+          multiple: true,
+          filters: [
+            {
+              name: "Audio samples",
+              extensions: ["mp3", "wav", "m4a", "ogg", "flac", "webm", "aac"],
+            },
+            { name: "All files", extensions: ["*"] },
+          ],
+        });
+        if (Array.isArray(selected)) {
+          setSamplePaths(selected);
+        } else if (typeof selected === "string") {
+          setSamplePaths([selected]);
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    } else {
+      sampleInputRef.current?.click();
+    }
+  };
+
+  const handleSampleInput = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    setSamplePaths(files.map((file) => file.name));
+  };
+
+  const handleClone = async () => {
+    if (!cloneName.trim()) {
+      setError("Give the cloned voice a name.");
+      return;
+    }
+    if (samplePaths.length === 0) {
+      setError("Pick at least one audio sample.");
+      return;
+    }
+    setCloning(true);
+    setError(null);
+    setCloneStatus("Cloning voice…");
+    try {
+      const cloned = await api.cloneElevenLabsVoice({
+        name: cloneName.trim(),
+        description: cloneDescription.trim() || undefined,
+        samplePaths,
+      });
+      await loadVoices(true);
+      setVoice(cloned.name);
+      setCloneName("");
+      setCloneDescription("");
+      setSamplePaths([]);
+      setCloneStatus(`Cloned “${cloned.name}”. It is ready to use.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setCloneStatus(null);
+    } finally {
+      setCloning(false);
+    }
+  };
+
+  const handleDeleteVoice = async (entry: ElevenLabsVoice) => {
+    setError(null);
+    try {
+      await api.deleteElevenLabsVoice(entry.voiceId);
+      await loadVoices(true);
+      setCloneStatus(`Deleted “${entry.name}”.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const handleReplaceVoice = async () => {
+    if (!selectedClip || !selectedAsset?.path) {
+      setError("Select a clip with audio first.");
+      return;
+    }
+    setReplacing(true);
+    setError(null);
+    setReplaceStatus(`Replacing voice on “${selectedAsset.name}”…`);
+    try {
+      const result = await api.replaceClipVoice({
+        sourcePath: selectedAsset.path,
+        offset: selectedClip.offset,
+        duration: selectedClip.duration,
+        voice: voice.trim() || undefined,
+        useVoiceSettings: useAccountSettings,
+        stability,
+        similarityBoost: similarity,
+        style,
+      });
+      const asset = await importMediaPath(result.path);
+      addAsset(asset);
+      replaceClipVoice(selectedClip.id, {
+        assetId: asset.id,
+        voiceId: result.voiceId,
+        voiceName: result.voiceName,
+        duration: result.duration,
+      });
+      setReplaceStatus(
+        `Replaced the selected clip's voice with “${result.voiceName}”. The original audio is muted.`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setReplaceStatus(null);
+    } finally {
+      setReplacing(false);
+    }
+  };
+
+  const handleRestoreVoice = () => {
+    if (!selectedClip) return;
+    restoreClipVoice(selectedClip.id);
+    setReplaceStatus("Restored the original clip audio.");
   };
 
   if (!enabled) {
@@ -266,7 +397,142 @@ export const VoiceoverPanel: React.FC<VoiceoverPanelProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 p-3 flex flex-col gap-2 min-h-0">
+      <div className="flex-1 p-3 flex flex-col gap-2 min-h-0 overflow-y-auto">
+        <details className="rounded border border-[#2a2a2a] bg-black/30 p-2">
+          <summary className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[#ccc]">
+            <UserPlus size={12} />
+            Clone a voice
+          </summary>
+          <div className="mt-2 space-y-2">
+            <input
+              aria-label="Clone voice name"
+              data-testid="voice-clone-name"
+              value={cloneName}
+              onChange={(event) => setCloneName(event.target.value)}
+              placeholder="Voice name"
+              className="w-full rounded border border-[#2a2a2a] bg-black px-2 py-1.5 text-[11px] text-white placeholder:text-[#555] focus:border-[#3a7a9a] focus:outline-none"
+            />
+            <input
+              aria-label="Clone voice description"
+              data-testid="voice-clone-description"
+              value={cloneDescription}
+              onChange={(event) => setCloneDescription(event.target.value)}
+              placeholder="Description (optional)"
+              className="w-full rounded border border-[#2a2a2a] bg-black px-2 py-1.5 text-[11px] text-white placeholder:text-[#555] focus:border-[#3a7a9a] focus:outline-none"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="voice-clone-pick-samples"
+                onClick={() => void handlePickSamples()}
+                className="rounded border border-[#333] bg-[#1f1f1f] px-2 py-1 text-[10px] text-[#ccc] hover:bg-[#2a2a2a]"
+              >
+                Pick samples
+              </button>
+              <span className="text-[10px] text-[#777]">
+                {samplePaths.length === 0
+                  ? "No samples selected"
+                  : `${samplePaths.length} sample${samplePaths.length === 1 ? "" : "s"} selected`}
+              </span>
+            </div>
+            <input
+              ref={sampleInputRef}
+              type="file"
+              multiple
+              accept="audio/*"
+              className="hidden"
+              onChange={handleSampleInput}
+            />
+            <button
+              type="button"
+              data-testid="voice-clone-submit"
+              onClick={() => void handleClone()}
+              disabled={cloning}
+              className="w-full rounded bg-[#5b4bdb] py-1.5 text-[11px] font-semibold text-white hover:bg-[#6a5ae8] disabled:opacity-50"
+            >
+              {cloning ? "Cloning…" : "Clone voice"}
+            </button>
+            {cloneStatus && (
+              <p data-testid="voice-clone-status" className="text-[10px] text-emerald-400">
+                {cloneStatus}
+              </p>
+            )}
+          </div>
+        </details>
+
+        {voices.some((entry) => entry.category === "cloned") && (
+          <div className="space-y-1 rounded border border-[#2a2a2a] bg-black/20 p-2">
+            <p className="text-[9px] uppercase tracking-wide text-[#777]">Cloned voices</p>
+            {voices
+              .filter((entry) => entry.category === "cloned")
+              .map((entry) => (
+                <div
+                  key={entry.voiceId}
+                  className="flex items-center justify-between text-[10px] text-[#bbb]"
+                >
+                  <span className="truncate">{entry.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Delete cloned voice ${entry.name}`}
+                    onClick={() => void handleDeleteVoice(entry)}
+                    className="text-red-300 hover:text-red-200"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
+
+        <div className="rounded border border-[#2a2a2a] bg-black/30 p-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase tracking-wide text-[#777]">
+              Replace clip voice
+            </span>
+            {selectedClip?.voiceReplacement && (
+              <span className="text-[9px] text-emerald-400">replaced</span>
+            )}
+          </div>
+          {selectedClip && selectedAsset ? (
+            <>
+              <p className="mt-1 truncate text-[10px] text-[#888]">{selectedAsset.name}</p>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="voice-replace-submit"
+                  onClick={() => void handleReplaceVoice()}
+                  disabled={replacing}
+                  className="flex-1 rounded bg-[#1a7a4a] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#21945a] disabled:opacity-50"
+                >
+                  {replacing ? "Replacing…" : "Replace with voice"}
+                </button>
+                {selectedClip.voiceReplacement && (
+                  <button
+                    type="button"
+                    data-testid="voice-replace-restore"
+                    onClick={handleRestoreVoice}
+                    className="rounded border border-[#333] bg-[#1f1f1f] px-2 py-1 text-[10px] text-[#ccc] hover:bg-[#2a2a2a]"
+                  >
+                    Restore
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-[9px] text-[#666]">
+                {selectedClip.voiceReplacement ? "Voice replaced." : "Speech-to-speech keeps the timing aligned with the clip."}
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-[10px] text-[#666]">
+              Select a clip with audio to replace its voice.
+            </p>
+          )}
+          {replaceStatus && (
+            <p data-testid="voice-replace-status" className="mt-1 text-[10px] text-emerald-400">
+              {replaceStatus}
+            </p>
+          )}
+        </div>
+
         <label
           htmlFor="voiceover-script"
           className="text-[10px] uppercase tracking-wide text-[#777]"

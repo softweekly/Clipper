@@ -9,9 +9,10 @@ unrenderable (network fonts, relative media paths, random values).
 
 ## The prompt
 
-The copy-paste prompt lives in **`PROMO_PROMPT.md`** at the repo root, together
-with the 15s, vertical 9:16 and high-quality re-render variants. It is kept in one
-place only so there is no second copy to drift.
+The copy-paste prompt is kept as a local working note (`PROMO_PROMPT.md`, not
+committed) together with the 15s, vertical 9:16 and high-quality re-render
+variants, so there is no second copy to drift. The notes below capture the shape
+it needs and why.
 
 Why it is shaped that way:
 

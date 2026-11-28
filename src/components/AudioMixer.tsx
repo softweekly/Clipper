@@ -2,19 +2,20 @@ import { useEffect, useRef } from "react";
 import { useProjectStore } from "../store/projectStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { audioSourcePath, ensureAudioProxy } from "../services/audioProxies";
+import { sourceTimeAt, speedAt } from "../lib/renderSegments";
 import { Volume2 } from "lucide-react";
-import type { Clip, Keyframe, MediaAsset } from "../types/project";
+import type { Clip, MediaAsset } from "../types/project";
+import { evaluateKeyframes as evaluateKeyframeTrack } from "../utils/keyframes";
 
 interface AudioMixerProps {
   isPlaying: boolean;
   playheadPosition: number;
   isOpen: boolean;
-  /** Closes the mixer from its header button. */
   onClose?: () => void;
 }
 
 function getAudioSrc(asset: MediaAsset): string | undefined {
-  let path = asset.path;
+  const path = asset.path;
   if (!path) return undefined;
   if (path.includes(":\\") || path.startsWith("/")) {
     try {
@@ -24,26 +25,6 @@ function getAudioSrc(asset: MediaAsset): string | undefined {
     }
   }
   return path;
-}
-
-function evaluateKeyframes(keyframes: Keyframe[] | undefined, localTime: number): number {
-  if (!keyframes || keyframes.length === 0) return 1;
-  const sorted = keyframes.slice().sort((a, b) => a.time - b.time);
-  if (localTime <= sorted[0].time) return sorted[0].value;
-  if (localTime >= sorted[sorted.length - 1].time) return sorted[sorted.length - 1].value;
-
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const left = sorted[i];
-    const right = sorted[i + 1];
-    if (localTime >= left.time && localTime <= right.time) {
-      if (left.interpolation === "hold" || right.interpolation === "hold") {
-        return left.value;
-      }
-      const t = (localTime - left.time) / (right.time - left.time);
-      return left.value + (right.value - left.value) * t;
-    }
-  }
-  return sorted[sorted.length - 1].value;
 }
 
 export const AudioMixer: React.FC<AudioMixerProps> = ({
@@ -64,7 +45,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
   const elementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const gainsRef = useRef<Map<string, GainNode>>(new Map());
 
-  // Determine active audio clips at the current playhead, honoring mute/solo.
   const anySolo = timeline.tracks.some(
     (t) => (t.type === "audio" || t.type === "video") && t.solo,
   );
@@ -94,8 +74,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
       } => !!item.asset?.path,
     );
 
-  // Ask the backend for lightweight audio tracks for the clips currently being
-  // mixed, so playback never has to decode 4K video just to get sound.
   useEffect(() => {
     for (const { asset } of activeClips) {
       if (asset.type !== "video" || asset.audioProxyPath) continue;
@@ -107,21 +85,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
 
   useEffect(() => {
     if (!contextRef.current) {
-      const AudioContextClass =
-        (
-          window as typeof window &
-            {
-              AudioContext: typeof AudioContext;
-              webkitAudioContext: typeof AudioContext;
-            }
-        ).AudioContext ||
-        (
-          window as typeof window &
-            {
-              AudioContext: typeof AudioContext;
-              webkitAudioContext: typeof AudioContext;
-            }
-        ).webkitAudioContext;
+      const AudioContextClass = (window as any).AudioContext || (window as any).webkitAudioContext;
       if (AudioContextClass) {
         contextRef.current = new AudioContextClass();
       }
@@ -138,7 +102,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
 
     const activeKeys = new Set(activeClips.map((item) => `${item.trackId}-${item.clip.id}`));
 
-    // Remove elements for clips that are no longer active.
     for (const [key, el] of elementsRef.current.entries()) {
       if (!activeKeys.has(key)) {
         el.pause();
@@ -150,7 +113,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
       }
     }
 
-    // Create/update audio elements for active clips.
     for (const { trackId, clip, asset } of activeClips) {
       const key = `${trackId}-${clip.id}`;
       let el = elementsRef.current.get(key);
@@ -170,9 +132,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
           const source = context.createMediaElementSource(el);
           source.connect(gain);
           gain.connect(context.destination);
-        } catch {
-          // Already connected or context closed.
-        }
+        } catch {}
       }
 
       const src = getAudioSrc({ ...asset, path: audioSourcePath(asset) });
@@ -181,28 +141,32 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         el.load();
       }
 
-      const speed = clip.speed ?? 1;
-      if (el.playbackRate !== speed) {
-        el.playbackRate = speed;
+      const localTime = Math.max(
+        0,
+        Math.min(clip.duration, playheadPosition - clip.startTime),
+      );
+      const speed = speedAt(clip, localTime);
+      const safeSpeed = Math.max(0.0625, Math.min(16, speed));
+      if (el.playbackRate !== safeSpeed) {
+        el.playbackRate = safeSpeed;
       }
 
-      const relativeTime = clip.offset + (playheadPosition - clip.startTime) * speed;
+      const relativeTime = clip.offset + sourceTimeAt(clip, localTime);
 
       const gainNode = gainsRef.current.get(key);
       if (gainNode) {
         const localTimelineTime = playheadPosition - clip.startTime;
-        const envelope = evaluateKeyframes(clip.keyframes?.volume, localTimelineTime);
+        const envelope =
+          evaluateKeyframeTrack(clip.keyframes?.volume, localTimelineTime) ?? 1;
         const trackVolume = timeline.tracks.find((t) => t.id === trackId)?.volume ?? 1;
         const targetGain = Math.max(0, Math.min(1, clip.volume * envelope * trackVolume * masterVolume));
 
         try {
           const now = context.currentTime;
-          // Cancel scheduled ramps so we can set a new baseline.
           gainNode.gain.cancelScheduledValues(now);
           gainNode.gain.setValueAtTime(targetGain, now);
 
           if (isPlaying && clip.keyframes?.volume) {
-            // Schedule upcoming volume changes for smooth automation during playback.
             const sorted = clip.keyframes.volume
               .slice()
               .sort((a, b) => a.time - b.time)
@@ -222,9 +186,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
               }
             }
           }
-        } catch {
-          // Context may be closed.
-        }
+        } catch {}
       }
 
       if (Math.abs(el.currentTime - relativeTime) > 0.05) {
@@ -265,7 +227,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-6">
-        {/* Track Faders */}
         <div className="space-y-4">
           {timeline.tracks.map((track) => (
             <div key={track.id} className="flex items-center gap-4 group">
@@ -291,7 +252,6 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         </div>
       </div>
 
-      {/* Master Section */}
       <div className="p-4 border-t border-[#222] bg-[#1a1a1a]">
         <div className="flex items-center justify-between mb-2">
           <span className="text-[10px] font-bold uppercase text-[#aaa]">Master Volume</span>

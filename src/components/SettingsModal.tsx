@@ -5,6 +5,7 @@ import {
   FAL_IMAGE_TO_VIDEO_EXAMPLES,
   FAL_TEXT_TO_IMAGE_EXAMPLES,
   FAL_TEXT_TO_VIDEO_EXAMPLES,
+  FAL_UPSCALE_EXAMPLES,
   isLikelyFalModelId,
   normalizeFalModelId,
   type FalModelOption,
@@ -27,6 +28,8 @@ export interface AiSettings {
   falModel: string;
   falImageModel: string;
   falImageToVideoModel: string;
+/** a fal model id for neural upscaling (blank = fal-ai/topaz/upscale/video). */
+  falUpscaleModel: string;
   falEnhancePrompt: boolean;
   falDefaultDuration: number;
   elevenLabsEnabled: boolean;
@@ -36,8 +39,10 @@ export interface AiSettings {
   elevenLabsStability: number;
   elevenLabsSimilarity: number;
   elevenLabsStyle: number;
-  /** Use the per-voice settings saved on elevenlabs.io instead of the sliders. */
+  /** Use per-voice settings saved on elevenlabs.io instead of the sliders. */
   elevenLabsUseAccountSettings: boolean;
+  headlessBackendEnabled: boolean;
+  headlessBackendUrl: string;
 }
 
 interface SettingsModalProps {
@@ -242,8 +247,8 @@ const FalModelField: React.FC<{
       </datalist>
       <p className={`mt-1 text-[10px] leading-snug ${looksValid ? "text-gray-500" : "text-yellow-500/90"}`}>
         {looksValid
-          ? "Type any endpoint id, or paste the model page URL — it is reduced to the id."
-          : "That does not look like an endpoint id. They look like fal-ai/flux/dev — copy one from fal.ai/models."}
+          ? "Enter any endpoint id, or paste the model page URL."
+          : "Invalid endpoint id. Copy one from fal.ai/models."}
       </p>
     </div>
   );
@@ -557,6 +562,8 @@ interface FalSettingsSectionProps {
   setImageModel: (v: string) => void;
   imageToVideoModel: string;
   setImageToVideoModel: (v: string) => void;
+  upscaleModel: string;
+  setUpscaleModel: (v: string) => void;
   enhancePrompt: boolean;
   setEnhancePrompt: (v: boolean) => void;
   duration: number;
@@ -576,6 +583,8 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
   setImageModel,
   imageToVideoModel,
   setImageToVideoModel,
+  upscaleModel,
+  setUpscaleModel,
   enhancePrompt,
   setEnhancePrompt,
   duration,
@@ -645,6 +654,13 @@ const FalSettingsSection: React.FC<FalSettingsSectionProps> = ({
             onChange={setImageToVideoModel}
             examples={FAL_IMAGE_TO_VIDEO_EXAMPLES}
             testId="fal-i2v-model"
+          />
+          <FalModelField
+            label="Upscale Model"
+            value={upscaleModel}
+            onChange={setUpscaleModel}
+            examples={FAL_UPSCALE_EXAMPLES}
+            testId="fal-upscale-model"
           />
 
           <div className="flex items-center justify-between">
@@ -744,9 +760,9 @@ const VoiceoverSettingsSection: React.FC<VoiceoverSettingsSectionProps> = ({
       <div className="flex items-center justify-between mb-3">
         <div>
           <span className="text-sm font-semibold text-white">Voiceovers (ElevenLabs)</span>
-          <p className="text-[10px] text-gray-500">
-            Generate narration with any voice on your account — refer to it by name, e.g. “Kevin”.
-          </p>
+<p className="text-[10px] text-gray-500">
+            Generate narration with any voice on your account — refer to it by name.
+</p>
         </div>
         <Toggle checked={enabled} onChange={() => setEnabled(!enabled)} testId="elevenlabs-toggle" />
       </div>
@@ -809,10 +825,10 @@ const VoiceoverSettingsSection: React.FC<VoiceoverSettingsSectionProps> = ({
                 <option key={entry.voiceId} value={entry.name} />
               ))}
             </datalist>
-            <p className="text-[10px] text-gray-500 mt-1">
+<p className="text-[10px] text-gray-500 mt-1">
               Use the voice’s common name — “Kevin” matches “Kevin - Warm, Friendly”. A voice id
               also works.
-            </p>
+</p>
             {error && (
               <p role="alert" className="text-[10px] text-red-400 mt-1">
                 {error}
@@ -861,6 +877,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   const [falModel, setFalModel] = useState(settings.falModel ?? "fal-ai/luma-dream-machine");
   const [falImageModel, setFalImageModel] = useState(settings.falImageModel ?? "fal-ai/flux/dev");
   const [falImageToVideoModel, setFalImageToVideoModel] = useState(settings.falImageToVideoModel ?? "fal-ai/luma-dream-machine");
+  const [falUpscaleModelId, setFalUpscaleModelId] = useState(
+    settings.falUpscaleModel ?? "fal-ai/topaz/upscale/video",
+  );
   const [falEnhancePrompt, setFalEnhancePrompt] = useState(settings.falEnhancePrompt ?? true);
   const [falDefaultDuration, setFalDefaultDuration] = useState(settings.falDefaultDuration ?? 5);
   const [falKey, setFalKey] = useState("");
@@ -878,6 +897,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
   );
   const [elKey, setElKey] = useState("");
   const [elKeyStored, setElKeyStored] = useState(false);
+  const [headlessEnabled, setHeadlessEnabled] = useState(settings.headlessBackendEnabled ?? false);
+  const [headlessUrl, setHeadlessUrl] = useState(settings.headlessBackendUrl ?? "http://127.0.0.1:8000");
   const [elVoices, setElVoices] = useState<ElevenLabsVoice[]>([]);
   const [elVoicesLoading, setElVoicesLoading] = useState(false);
   const [elError, setElError] = useState<string | null>(null);
@@ -907,6 +928,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
     setElStyle(settings.elevenLabsStyle ?? 0);
     setElUseAccountSettings(settings.elevenLabsUseAccountSettings ?? true);
     setElKey("");
+    setHeadlessEnabled(settings.headlessBackendEnabled ?? false);
+    setHeadlessUrl(settings.headlessBackendUrl ?? "http://127.0.0.1:8000");
     setElVoices([]);
     setElError(null);
     void api.getFalApiKey().then((key) => setFalKeyStored(!!key)).catch(() => setFalKeyStored(false));
@@ -956,6 +979,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       falModel,
       falImageModel,
       falImageToVideoModel,
+      falUpscaleModel: falUpscaleModelId.trim() || "fal-ai/topaz/upscale/video",
       falEnhancePrompt,
       falDefaultDuration,
       elevenLabsEnabled: elEnabled,
@@ -965,6 +989,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
       elevenLabsSimilarity: elSimilarity,
       elevenLabsStyle: elStyle,
       elevenLabsUseAccountSettings: elUseAccountSettings,
+      headlessBackendEnabled: headlessEnabled,
+      headlessBackendUrl: headlessUrl.trim() || "http://127.0.0.1:8000",
     };
     try {
       localStorage.setItem("clipper-ai-settings", JSON.stringify(next));
@@ -1045,6 +1071,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
             setImageModel={setFalImageModel}
             imageToVideoModel={falImageToVideoModel}
             setImageToVideoModel={setFalImageToVideoModel}
+            upscaleModel={falUpscaleModelId}
+            setUpscaleModel={setFalUpscaleModelId}
             enhancePrompt={falEnhancePrompt}
             setEnhancePrompt={setFalEnhancePrompt}
             duration={falDefaultDuration}
@@ -1084,13 +1112,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
               className="flex items-center justify-between border-t border-gray-800 pt-3 cursor-pointer"
             >
               <span className="flex flex-col gap-0.5 pr-3">
-                <span className="text-xs text-gray-300">
+<span className="text-xs text-gray-300">
                   Use the voice settings from my ElevenLabs account
-                </span>
-                <span className="text-[10px] text-gray-500 leading-snug">
+</span>
+<span className="text-[10px] text-gray-500 leading-snug">
                   Reads the stability, similarity and style saved for this voice on
-                  elevenlabs.io. Turn this off to use the sliders above instead.
-                </span>
+                  elevenlabs.io.
+</span>
               </span>
               <Toggle
                 testId="elevenlabs-use-account-settings-toggle"
@@ -1099,6 +1127,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, s
               />
             </label>
           )}
+
+          <div className="border-t border-gray-800 pt-4 space-y-2">
+<div className="flex items-center justify-between">
+              <div>
+                <span className="text-sm font-semibold text-white">Headless Director API</span>
+                <p className="text-[10px] text-gray-500">
+                  Route AI Director calls through the Python FastAPI service.
+                </p>
+              </div>
+              <Toggle
+                testId="headless-backend-toggle"
+                checked={headlessEnabled}
+                onChange={() => setHeadlessEnabled(!headlessEnabled)}
+              />
+</div>
+            {headlessEnabled && (
+              <label className="block">
+                <span className="text-[10px] text-gray-400">API base URL</span>
+                <input
+                  type="url"
+                  value={headlessUrl}
+                  onChange={(e) => setHeadlessUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:8000"
+                  className="mt-1 w-full rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-white focus:border-blue-500 focus:outline-none"
+                />
+              </label>
+            )}
+          </div>
 
           <div className="border-t border-gray-800 pt-4 space-y-2">
             <div>

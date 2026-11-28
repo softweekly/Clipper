@@ -101,3 +101,51 @@ test.describe("Edit by text", () => {
     ).toHaveCount(1);
   });
 });
+
+test.describe("Document mode", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("stages cut and duplicate edits, then applies them in one step", async ({ page }) => {
+    const panel = await seedTranscript(page);
+    await panel.locator('[data-testid="transcript-mode-document"]').click();
+
+    const draftBar = panel.locator('[data-testid="transcript-draft-status"]');
+    await expect(draftBar).toContainText("No pending changes");
+    await expect(panel.locator('[data-testid="transcript-draft-apply"]')).toBeDisabled();
+
+    // Cut the first sentence, then repeat the remaining one.
+    await panel
+      .locator('[data-testid="transcript-segment"]')
+      .first()
+      .locator('[data-testid="transcript-delete-segment"]')
+      .click();
+    await expect(draftBar).toContainText("1 cut");
+
+    await panel
+      .locator('[data-testid="transcript-segment"]')
+      .first()
+      .locator('[data-testid="transcript-duplicate-segment"]')
+      .click();
+    await expect(draftBar).toContainText("1 duplicated");
+    await expect(panel.locator('[data-testid="transcript-segment"]')).toHaveCount(2);
+
+    // Discarding restores source order without touching the timeline.
+    await panel.locator('[data-testid="transcript-draft-reset"]').click();
+    await expect(draftBar).toContainText("No pending changes");
+
+    // Re-stage and apply for real.
+    await panel
+      .locator('[data-testid="transcript-segment"]')
+      .first()
+      .locator('[data-testid="transcript-delete-segment"]')
+      .click();
+    await panel.locator('[data-testid="transcript-draft-apply"]').click();
+    await expect(panel.locator('[data-testid="transcript-status"]')).toContainText(
+      "Applied the text edit",
+    );
+    await expect(draftBar).toContainText("No pending changes");
+  });
+});

@@ -22,6 +22,7 @@ Thumbs.db
 .env.development.local
 .env.test.local
 .env.production.local
+*.db
 
 # Logs
 *.log
@@ -58,3 +59,64 @@ src-tauri/nul
 
 # Vendored MediaPipe runtime (copied from node_modules by scripts/vendor-mediapipe.mjs)
 public/mediapipe/
+
+# Python bytecode (Blender effect harness)
+__pycache__/
+*.pyc
+.mcp.json
+.agentsroom/handoff-transcript-*.txt
+.agentsroom/handoff-summary-*.md
+.agentsroom/fork-context-*.txt
+.agentsroom/transfer-context-*.txt
+.agentsroom/handoff-context-*.txt
+
+# Local development scratch (planning notes, one-off research, downloaded packs)
+untitled*.md
+total-feature-list.md
+commercial_script.md
+RESOLVE_IMPORT_PLAN.md
+research_dembrandt.py
+/Starter Pack 2.0 (VES)/
+🎬 Video Editor Feature Audit.md
+
+# Session handoff / progress logs and local launch helper (kept on disk, not shipped)
+PROGRESS.md
+SUMMARY.md
+PROJECT_PLAN.md
+TESTING.md
+PROMO_PROMPT.md
+start_app.bat
+docs/upgrade-plan-round-2.md
+
+# Local agent tooling and runtime state
+.agents/
+skills-lock.json
+.agentsroom/
+.claude/skills/
+.claude/settings.local.json
+
+# Generated verification fixtures (see scripts/verify_auto_reframe.py)
+/tests/fixtures/auto-reframe-subject-4k.mp4
+/tests/fixtures/auto-reframe-report.json
+
+# Ingest report written next to the catalog (src/lib/resolveCatalog.json is committed)
+src/lib/resolveSkipped.json
+
+# SaaS seeds (headless FastAPI + browser client) — not part of the desktop build.
+# Un-ignore when the Clipper Cloud work starts and these need version control.
+/api/
+/web/
+
+# Tool caches in subprojects
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.next/
+.swc/
+*.tsbuildinfo
+.coverage
+htmlcov/
+
+# Local API render scratch
+api/__clipper_render_test_clips/

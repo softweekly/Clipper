@@ -1,0 +1,4 @@
+{
+  "include": ["api/clipper_api", "tools/blender_effects"],
+  "extraPaths": ["api", "tools/blender_effects"]
+}

@@ -1,3 +1,4 @@
+use crate::ai_engine::TranscriptionSegment;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -45,6 +46,7 @@ pub struct ProjectState {
     pub assets: HashMap<String, Asset>,
     pub clips: HashMap<String, Clip>,
     pub current_time: f64,
+    pub transcripts: HashMap<String, Vec<TranscriptionSegment>>,
 }
 
 impl Default for ProjectState {
@@ -59,6 +61,7 @@ impl ProjectState {
             assets: HashMap::new(),
             clips: HashMap::new(),
             current_time: 0.0,
+            transcripts: HashMap::new(),
         }
     }
 }
@@ -78,5 +81,25 @@ impl ProjectManager {
         Self {
             state: Arc::new(Mutex::new(ProjectState::new())),
         }
+    }
+
+    pub fn get_current_project(&self) -> Result<ProjectState, String> {
+        self.state
+            .lock()
+            .map(|s| ProjectState {
+                assets: s.assets.clone(),
+                clips: s.clips.clone(),
+                current_time: s.current_time,
+                transcripts: s.transcripts.clone(),
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn get_asset(&self, id: &str) -> Option<Asset> {
+        self.state.lock().ok()?.assets.get(id).cloned()
+    }
+
+    pub fn get_transcript(&self, asset_id: &str) -> Option<Vec<TranscriptionSegment>> {
+        self.state.lock().ok()?.transcripts.get(asset_id).cloned()
     }
 }

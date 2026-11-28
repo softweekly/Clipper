@@ -111,14 +111,39 @@ test.describe("Voiceovers and chat controls", () => {
 
     const height = async () => (await input.boundingBox())?.height ?? 0;
 
-    // Measure both states in the same layout: one line, then four.
-    await input.fill("one line");
-    await expect.poll(height).toBeGreaterThan(0);
-    const oneRow = await height();
+    /**
+     * Height after the box has stopped changing.
+     *
+     * Asserting `height > 0` is not enough: the box already has a height before
+     * `fill` re-renders, so a naive read captures the *previous* value (and once
+     * that was the ~140px cap, which made the growth assertion impossible).
+     */
+    const settledHeight = async (): Promise<number> => {
+      let last = -1;
+      await expect
+        .poll(
+          async () => {
+            const current = await height();
+            const settled = current > 0 && Math.abs(current - last) < 0.5;
+            last = current;
+            return settled;
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
+      return last;
+    };
+
+    // Baseline: an empty prompt is a single row.
+    await input.fill("");
+    await expect(input).toHaveValue("");
+    const empty = await settledHeight();
+    expect(empty).toBeGreaterThan(0);
 
     // A multi-line prompt is readable while writing it, not hidden in one row.
     await input.fill("Write a cold open for this clip\nsecond line\nthird line\nfourth line");
-    await expect.poll(height).toBeGreaterThan(oneRow + 20);
+    await expect(input).toHaveValue(/fourth line/);
+    expect(await settledHeight()).toBeGreaterThan(empty + 20);
 
     // Shift+Enter keeps writing; Enter sends and the box collapses again.
     await input.press("Shift+Enter");

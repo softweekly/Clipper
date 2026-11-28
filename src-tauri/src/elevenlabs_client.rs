@@ -21,6 +21,8 @@ const CREDENTIAL_USER: &str = "elevenlabs_api_key";
 pub const DEFAULT_MODEL: &str = "eleven_multilingual_v2";
 /// Model used for speech-to-text when Whisper is unavailable.
 pub const DEFAULT_STT_MODEL: &str = "scribe_v1";
+/// Model used for speech-to-speech (voice replacement).
+pub const DEFAULT_STS_MODEL: &str = "eleven_multilingual_sts_v2";
 
 /// How long a fetched voice list stays fresh.
 const VOICE_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -159,6 +161,35 @@ pub struct GeneratedVoiceover {
     pub voice_id: String,
     pub voice_name: String,
     pub model_id: String,
+}
+
+/// A clip whose audio has been converted to a cloned voice.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceReplacement {
+    pub path: String,
+    pub voice_id: String,
+    pub voice_name: String,
+    pub model_id: String,
+    /// Target duration in seconds (the source clip's duration).
+    pub duration: f64,
+}
+
+#[derive(Debug, Deserialize)]
+struct CloneVoiceResponse {
+    #[serde(alias = "voiceId")]
+    voice_id: String,
+}
+
+/// Parse the `/voices/add` response into a voice id.
+pub fn parse_clone_response(body: &str) -> Result<String, String> {
+    let parsed: CloneVoiceResponse = serde_json::from_str(body)
+        .map_err(|e| format!("could not parse the cloned voice response: {}", e))?;
+    let voice_id = parsed.voice_id.trim().to_string();
+    if voice_id.is_empty() {
+        return Err("ElevenLabs returned an empty voice id".to_string());
+    }
+    Ok(voice_id)
 }
 
 // ---------------------------------------------------------------------------
@@ -556,6 +587,159 @@ impl ElevenLabsClient {
             .map(|text| text.trim().to_string())
             .ok_or_else(|| "ElevenLabs returned no transcription text".to_string())
     }
+
+    /// Instant voice cloning from one or more sample files (`POST /voices/add`).
+    pub async fn clone_voice(
+        &self,
+        name: &str,
+        description: Option<&str>,
+        samples: &[PathBuf],
+    ) -> Result<Voice, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a name for the cloned voice is required".to_string());
+        }
+        if samples.is_empty() {
+            return Err("provide at least one audio sample to clone a voice".to_string());
+        }
+
+        let mut form = reqwest::multipart::Form::new().text("name", name.to_string());
+        if let Some(description) = description.map(str::trim).filter(|value| !value.is_empty()) {
+            form = form.text("description", description.to_string());
+        }
+        for sample in samples {
+            let bytes = std::fs::read(sample)
+                .map_err(|e| format!("could not read sample {}: {}", sample.display(), e))?;
+            let file_name = sample
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("sample.mp3")
+                .to_string();
+            let part = reqwest::multipart::Part::bytes(bytes)
+                .file_name(file_name)
+                .mime_str("application/octet-stream")
+                .map_err(|e| e.to_string())?;
+            form = form.part("files", part);
+        }
+
+        let response = self
+            .client
+            .post(format!("{}/voices/add", ELEVENLABS_API_BASE))
+            .header("xi-api-key", &self.api_key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("could not read ElevenLabs response: {}", e))?;
+        if !status.is_success() {
+            return Err(response_error(status, &body));
+        }
+
+        let voice_id = parse_clone_response(&body)?;
+        Ok(Voice {
+            voice_id,
+            name: name.to_string(),
+            category: "cloned".to_string(),
+            description: description.map(|value| value.to_string()),
+            preview_url: None,
+            labels: serde_json::json!({}),
+        })
+    }
+
+    /// Delete a cloned voice (`DELETE /voices/{id}`).
+    pub async fn delete_voice(&self, voice_id: &str) -> Result<(), String> {
+        let response = self
+            .client
+            .delete(format!("{}/voices/{}", ELEVENLABS_API_BASE, voice_id))
+            .header("xi-api-key", &self.api_key)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .map_err(|e| format!("could not read ElevenLabs response: {}", e))?;
+        if !status.is_success() {
+            return Err(response_error(status, &body));
+        }
+        Ok(())
+    }
+
+    /// Convert `audio` to another voice while preserving timing.
+    pub async fn speech_to_speech(
+        &self,
+        audio: &Path,
+        voice_id: &str,
+        model_id: &str,
+        settings: Option<&VoiceSettings>,
+        remove_background_noise: bool,
+    ) -> Result<Vec<u8>, String> {
+        let bytes = std::fs::read(audio)
+            .map_err(|e| format!("could not read the source audio: {}", e))?;
+        if bytes.is_empty() {
+            return Err("the source audio is empty".to_string());
+        }
+        let file_name = audio
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("audio.wav")
+            .to_string();
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(file_name)
+            .mime_str("application/octet-stream")
+            .map_err(|e| e.to_string())?;
+        let mut form = reqwest::multipart::Form::new()
+            .part("audio", part)
+            .text("model_id", model_id.to_string());
+        if let Some(settings) = settings {
+            let settings = settings.clamped();
+            let json = serde_json::json!({
+                "stability": settings.stability,
+                "similarity_boost": settings.similarity_boost,
+                "style": settings.style,
+                "use_speaker_boost": settings.use_speaker_boost,
+            });
+            form = form.text("voice_settings", json.to_string());
+        }
+        if remove_background_noise {
+            form = form.text("remove_background_noise", "true".to_string());
+        }
+
+        let response = self
+            .client
+            .post(format!(
+                "{}/speech-to-speech/{}?output_format=mp3_44100_128",
+                ELEVENLABS_API_BASE, voice_id
+            ))
+            .header("xi-api-key", &self.api_key)
+            .header("accept", "audio/mpeg")
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| format!("could not reach ElevenLabs: {}", e))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(response_error(status, &body));
+        }
+
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| format!("could not download the converted audio: {}", e))?;
+        if bytes.is_empty() {
+            return Err("ElevenLabs returned an empty converted audio file".to_string());
+        }
+        Ok(bytes.to_vec())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +773,13 @@ pub async fn voices_cached(force_refresh: bool) -> Result<Vec<Voice>, String> {
         *guard = Some((Instant::now(), voices.clone()));
     }
     Ok(voices)
+}
+
+/// Invalidate the cached voice list (after cloning or deleting a voice).
+pub fn clear_voice_cache() {
+    if let Ok(mut guard) = voice_cache().lock() {
+        *guard = None;
+    }
 }
 
 fn voiceover_dir() -> Result<PathBuf, String> {
@@ -632,6 +823,148 @@ pub async fn generate_voiceover(
         voice_id: voice.voice_id,
         voice_name: voice.name,
         model_id: model,
+    })
+}
+
+/// Clone a voice from sample media and invalidate the cached voice list.
+pub async fn clone_voice(
+    name: &str,
+    description: Option<&str>,
+    sample_paths: &[PathBuf],
+) -> Result<Voice, String> {
+    let client = ElevenLabsClient::from_keyring()?;
+    let voice = client.clone_voice(name, description, sample_paths).await?;
+    clear_voice_cache();
+    Ok(voice)
+}
+
+/// Delete a cloned voice and invalidate the cached voice list.
+pub async fn delete_voice(voice_id: &str) -> Result<(), String> {
+    let client = ElevenLabsClient::from_keyring()?;
+    client.delete_voice(voice_id).await?;
+    clear_voice_cache();
+    Ok(())
+}
+
+fn extract_audio_segment(
+    source: &Path,
+    offset: f64,
+    duration: f64,
+    output: &Path,
+) -> Result<(), String> {
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-ss",
+            &offset.to_string(),
+            "-t",
+            &duration.to_string(),
+            "-i",
+            source.to_str().ok_or("invalid source path")?,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-c:a",
+            "pcm_s16le",
+            output.to_str().ok_or("invalid output path")?,
+        ])
+        .output()
+        .map_err(|e| format!("ffmpeg failed: {}", e))?;
+    if status.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "could not extract the clip audio: {}",
+            String::from_utf8_lossy(&status.stderr)
+        ))
+    }
+}
+
+fn fit_audio_duration(input: &Path, output: &Path, duration: f64) -> Result<(), String> {
+    let duration = duration.max(0.05);
+    let filter = format!("apad,atrim=start=0:end={:.3}", duration);
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-i",
+            input.to_str().ok_or("invalid input path")?,
+            "-af",
+            &filter,
+            "-t",
+            &format!("{:.3}", duration),
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            output.to_str().ok_or("invalid output path")?,
+        ])
+        .output()
+        .map_err(|e| format!("ffmpeg failed: {}", e))?;
+    if status.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "could not fit the converted audio: {}",
+            String::from_utf8_lossy(&status.stderr)
+        ))
+    }
+}
+
+/// Replace the voice in `source[offset..offset+duration]` with a cloned voice.
+#[allow(clippy::too_many_arguments)]
+pub async fn replace_voice(
+    source: &Path,
+    offset: f64,
+    duration: f64,
+    voice_query: Option<&str>,
+    model_id: Option<&str>,
+    settings: Option<VoiceSettings>,
+    remove_background_noise: bool,
+) -> Result<VoiceReplacement, String> {
+    if duration <= 0.0 {
+        return Err("the clip has no duration".to_string());
+    }
+    if !crate::media_engine::input_has_audio(source) {
+        return Err("the selected clip has no audio to replace".to_string());
+    }
+
+    let client = ElevenLabsClient::from_keyring()?;
+    let voices = voices_cached(false).await?;
+    let voice = resolve_voice(&voices, voice_query.unwrap_or(""))?;
+
+    let dir = voiceover_dir()?;
+    let base = uuid();
+    let source_audio = dir.join(format!("voice-source-{}.wav", base));
+    let converted = dir.join(format!("voice-converted-{}.mp3", base));
+    let fitted = dir.join(format!("voice-replacement-{}.mp3", base));
+
+    extract_audio_segment(source, offset, duration, &source_audio)?;
+    let model = model_id.unwrap_or(DEFAULT_STS_MODEL).to_string();
+    let bytes = client
+        .speech_to_speech(
+            &source_audio,
+            &voice.voice_id,
+            &model,
+            settings.as_ref(),
+            remove_background_noise,
+        )
+        .await?;
+    std::fs::write(&converted, bytes)
+        .map_err(|e| format!("could not save the converted audio: {}", e))?;
+    fit_audio_duration(&converted, &fitted, duration)?;
+
+    // Keep only the fitted replacement; the intermediates are temporary.
+    let _ = std::fs::remove_file(&source_audio);
+    let _ = std::fs::remove_file(&converted);
+
+    Ok(VoiceReplacement {
+        path: fitted.to_string_lossy().to_string(),
+        voice_id: voice.voice_id,
+        voice_name: voice.name,
+        model_id: model,
+        duration,
     })
 }
 
@@ -908,5 +1241,19 @@ mod tests {
         );
         assert!(message.contains("401"));
         assert!(message.contains("Invalid API key"));
+    }
+
+    #[test]
+    fn parses_cloned_voice_ids() {
+        assert_eq!(
+            parse_clone_response(r#"{"voice_id":"abc"}"#).expect("voice id"),
+            "abc"
+        );
+        assert_eq!(
+            parse_clone_response(r#"{"voiceId":"def"}"#).expect("camel voice id"),
+            "def"
+        );
+        assert!(parse_clone_response(r#"{"voice_id":"   "}"#).is_err());
+        assert!(parse_clone_response("not json").is_err());
     }
 }

@@ -256,3 +256,202 @@ test.describe("Viewer and panel controls", () => {
     }
   });
 });
+
+test.describe("Freeform speed curve", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("enables a curve, shows the graph, and applies a preset", async ({ page }) => {
+    const clip = await addSampleClip(page);
+    await clip.click();
+
+    await page.locator("header").getByRole("button", { name: "Effects", exact: true }).click();
+
+    // The freeform toggle seeds a flat curve from the clip's current speed.
+    await page.getByLabel("Speed curve").check();
+    const graph = page.locator('[data-testid="speed-curve-editor"]');
+    await expect(graph).toBeVisible();
+
+    // Seeding from a constant rate gives exactly two control points.
+    await expect(graph.locator("circle")).toHaveCount(2);
+
+    // A preset rewrites the curve and adds control points.
+    await page.locator('[data-testid="speed-curve-presets"]').selectOption("speed-burst");
+    await expect
+      .poll(async () => graph.locator("circle").count())
+      .toBeGreaterThan(2);
+
+    // Removing the curve brings the linear ramp controls back.
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(graph).toHaveCount(0);
+    await expect(page.getByLabel("Speed ramp")).toBeVisible();
+  });
+});
+
+test.describe("Upscale dialog", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("offers local and neural engines and shows the target size", async ({ page }) => {
+    await page.locator('[data-testid="media-import-button"]').click();
+    await page.locator('[data-testid="media-asset"]').first().click();
+    await page.getByRole("button", { name: "Upscale", exact: true }).click();
+
+    const dialog = page.locator('[data-testid="upscale-dialog"]');
+    await expect(dialog).toBeVisible();
+
+    // Local is the default and is always available.
+    const localCard = dialog.getByRole("button", { name: /Local \(Lanczos\)/ });
+    const neuralCard = dialog.getByRole("button", { name: /Neural \(fal\.ai\)/ });
+    await expect(localCard).toHaveAttribute("aria-pressed", "true");
+
+    // Without a fal key the neural path must be explained, not silently broken.
+    await expect(neuralCard).toBeDisabled();
+    await expect(neuralCard).toContainText(/API key/i);
+
+    // The factor slider drives the reported output path and target size.
+    await dialog.getByLabel("Upscale factor").fill("3");
+    await expect(dialog).toContainText("_upscaled.");
+  });
+
+  test("closes without upscaling", async ({ page }) => {
+    await page.locator('[data-testid="media-import-button"]').click();
+    await page.locator('[data-testid="media-asset"]').first().click();
+    await page.getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect(page.locator('[data-testid="upscale-dialog"]')).toBeVisible();
+
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.locator('[data-testid="upscale-dialog"]')).toHaveCount(0);
+    // Nothing was sent to the backend.
+    expect(
+      await page.evaluate(() => (window as Window & { __lastUpscale?: unknown }).__lastUpscale),
+    ).toBeUndefined();
+  });
+});
+
+test.describe("Match to reference", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  test("grades a clip toward another asset and reports what it did", async ({ page }) => {
+    // Import twice so there is a second asset to match against; the clip's own
+    // source is excluded from the picker.
+    await page.locator('[data-testid="media-import-button"]').click();
+    await page.locator('[data-testid="media-import-button"]').click();
+    await expect(page.locator('[data-testid="media-asset"]')).toHaveCount(2);
+
+    const tracks = page.locator('[data-testid="tracks-area"]');
+    await page.locator('[data-testid="media-asset"]').first().dragTo(tracks);
+    const clip = tracks.locator('[data-testid="timeline-clip"]').first();
+    await expect(clip).toHaveCount(1);
+    await clip.click();
+
+    await page.locator("header").getByRole("button", { name: "Effects", exact: true }).click();
+
+    const picker = page.locator('[data-testid="color-match-reference"]');
+    await expect(picker).toBeVisible();
+    // Exactly one eligible reference (the other asset) plus the placeholder.
+    await expect(picker.locator("option")).toHaveCount(2);
+
+    const apply = page.getByRole("button", { name: "Match to reference", exact: true });
+    await expect(apply).toBeDisabled();
+
+    await picker.selectOption({ index: 1 });
+    await expect(apply).toBeEnabled();
+    await apply.click();
+
+    // The panel explains the size of the shift and what differed.
+    const note = page.locator('[data-testid="color-match-note"]');
+    await expect(note).toContainText(/shift|close match/);
+    await expect(note).toContainText("brighter");
+
+    // The request carried real paths and sample times, not placeholders.
+    const sent = await page.evaluate(
+      () => (window as Window & { __lastColorMatch?: Record<string, unknown> }).__lastColorMatch,
+    );
+    expect(String(sent?.targetPath)).toMatch(/sample\.mp4$/);
+    expect(String(sent?.referencePath)).toMatch(/sample\.mp4$/);
+    expect(Number(sent?.targetAt)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("the picker is empty when there is nothing to match against", async ({ page }) => {
+    await page.locator('[data-testid="media-import-button"]').click();
+    const tracks = page.locator('[data-testid="tracks-area"]');
+    await page.locator('[data-testid="media-asset"]').first().dragTo(tracks);
+    await tracks.locator('[data-testid="timeline-clip"]').first().click();
+
+    await page.locator("header").getByRole("button", { name: "Effects", exact: true }).click();
+
+    const picker = page.locator('[data-testid="color-match-reference"]');
+    await expect(picker).toBeVisible();
+    // Only the placeholder: the clip cannot reference its own source.
+    await expect(picker.locator("option")).toHaveCount(1);
+    await expect(picker).toContainText(/Add another clip or reference first/);
+    await expect(page.getByRole("button", { name: "Match to reference", exact: true })).toBeDisabled();
+  });
+});
+
+test.describe("Text-based reordering", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await page.waitForSelector('[data-testid="app-container"]');
+  });
+
+  /** Import a clip and produce the mock's two-sentence transcript. */
+  async function openTranscript(page: Page) {
+    await page.locator('[data-testid="media-import-button"]').click();
+    const tracks = page.locator('[data-testid="tracks-area"]');
+    await page.locator('[data-testid="media-asset"]').first().dragTo(tracks);
+    await expect(tracks.locator('[data-testid="timeline-clip"]')).toHaveCount(1);
+
+    await page.locator("header").getByRole("button", { name: "Transcript", exact: true }).click();
+    await page.locator('[data-testid="transcript-generate"]').click();
+
+    const rows = page.locator('[data-testid="transcript-segment"]');
+    await expect(rows).toHaveCount(2);
+    return { tracks, rows };
+  }
+
+  test("dragging a sentence reorders the sequence and rebuilds the clips", async ({ page }) => {
+    const { tracks, rows } = await openTranscript(page);
+
+    // Source order: "hello world", then "welcome back".
+    await expect(rows.nth(0)).toContainText("hello world");
+    await expect(rows.nth(1)).toContainText("welcome back");
+
+    // Drag sentence two above sentence one (HTML5 drag and drop).
+    await rows.nth(1).dragTo(rows.nth(0));
+
+    await expect(page.locator('[data-testid="transcript-status"]')).toContainText(
+      /Reordered 2 sentence/i,
+    );
+
+    // The list shows the sequence that was built, not source order.
+    await expect(rows.nth(0)).toContainText("welcome back");
+    await expect(rows.nth(1)).toContainText("hello world");
+
+    // The clips were rebuilt from the transcript, one per sentence.
+    await expect(tracks.locator('[data-testid="timeline-clip"]')).toHaveCount(2);
+    await expect(page.locator('[data-testid="transcript-error"]')).toHaveCount(0);
+  });
+
+  test("a second drag composes with the first", async ({ page }) => {
+    const { rows } = await openTranscript(page);
+
+    await rows.nth(1).dragTo(rows.nth(0));
+    await expect(rows.nth(0)).toContainText("welcome back");
+
+    // Drag it back: the order must return to source order, not compound into a
+    // bogus permutation.
+    await rows.nth(0).dragTo(rows.nth(1));
+    await expect(rows.nth(0)).toContainText("hello world");
+    await expect(rows.nth(1)).toContainText("welcome back");
+    await expect(page.locator('[data-testid="transcript-error"]')).toHaveCount(0);
+  });
+});

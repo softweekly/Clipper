@@ -26,7 +26,11 @@ export async function installMcpToolHandler(
   options: InstallOptions,
 ): Promise<() => void> {
   const handle = async ({ id, tool, args }: McpToolRequest) => {
-    const outcome = await executeTool(tool, args, options.getContext());
+    const outcome = await executeTool(tool, args, {
+      ...options.getContext(),
+      // External MCP clients drive Clipper the way the Director does.
+      actor: "director",
+    });
     const payload = outcome.ok
       ? { ok: true, result: outcome.result }
       : { ok: false, error: outcome.error };

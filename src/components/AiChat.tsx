@@ -1,22 +1,37 @@
 import type React from "react";
 import { useState, useRef, useEffect } from "react";
-import { Loader2, Mic, Plus, Square } from "lucide-react";
-import { api } from "../services/api";
-import { useProjectStore } from "../store/projectStore";
+import { Loader2, Mic, Plus, Square, Brain, Workflow } from "lucide-react";
+import { api, type DirectorAgentResult, type DirectorAgentToolCall } from "../services/api";
+import { directorApi } from "../services/directorApi";
+import { useProjectStore, type ProjectStore } from "../store/projectStore";
 import { parseDirectorResponse } from "../utils/aiDirector";
+import { DirectorMemoryDialog } from "./DirectorMemoryDialog";
 
-/**
- * `field-sizing: content` lets the textarea size itself, which is immune to the
- * panel slide-in animation that made a JS measurement read the wrong width.
- * Older engines fall back to measuring in an effect.
- */
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" &&
   typeof CSS.supports === "function" &&
   CSS.supports("field-sizing", "content");
 import { executeTool } from "../services/toolRegistry";
-
+import { executeBlueprint, type ProjectBlueprint } from "../utils/blueprint";
+import { ChatArtifact } from "./ChatArtifact";
+import { extractArtifacts } from "../lib/chatArtifacts";
+import type { ChatArtifact as ChatArtifactModel } from "../types/chat";
+import { importMediaPath } from "../services/mediaImport";
 import type { AiSettings } from "./SettingsModal";
+import type { ProjectState } from "../types/project";
+import type { MemoryEntry } from "../services/api";
+
+const selectProjectState = (store: ProjectStore): ProjectState => ({
+  id: store.id,
+  name: store.name,
+  resolution: store.resolution,
+  timeline: store.timeline,
+  mediaBin: store.mediaBin,
+  referenceBank: store.referenceBank,
+  captions: store.captions,
+  transitions: store.transitions,
+  masterVolume: store.masterVolume,
+});
 
 interface AiChatProps {
   settings: AiSettings;
@@ -25,16 +40,47 @@ interface AiChatProps {
 
 export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
   const [messages, setMessages] = useState<
-    { role: "user" | "ai" | "status"; text: string }[]
+    { role: "user" | "ai" | "status"; text: string; artifacts?: ChatArtifactModel[] }[]
   >([]);
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   /** Tallest the prompt box grows before it starts scrolling. */
   const MAX_INPUT_HEIGHT = 140;
   const [isLoading, setIsLoading] = useState(false);
+  const [mode, setMode] = useState<"chat" | "blueprint" | "workflow" | "auto">("chat");
+  const [pendingBlueprint, setPendingBlueprint] = useState<ProjectBlueprint | null>(null);
+  const [pendingBlueprintMode, setPendingBlueprintMode] = useState<"blueprint" | "auto">("blueprint");
+  const [pendingWorkflow, setPendingWorkflow] = useState<DirectorAgentResult[] | null>(null);
+  const [pendingRefinement, setPendingRefinement] = useState<{
+    summary: string;
+    toolCalls: { tool: string; args: Record<string, unknown>; notes?: string | null }[];
+    memorySuggestions: { category: string; key: string; value: string; context?: string | null }[];
+  } | null>(null);
+  const [pendingFinishing, setPendingFinishing] = useState<{
+    summary: string;
+    actions: Array<{
+      kind: string;
+      assetId?: string;
+      clipId?: string;
+      startTime?: number;
+      duration?: number;
+      volume?: number;
+      edge?: string;
+      outputPath?: string;
+    }>;
+  } | null>(null);
+  const [conversationContext, setConversationContext] = useState<{
+    originalBrief: string;
+    previousBlueprint: ProjectBlueprint | null;
+    mode: "blueprint" | "auto";
+  } | null>(null);
+  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
   const [useFal, setUseFal] = useState(settings.falEnabled ?? false);
   const [falStatus, setFalStatus] = useState<string | null>(null);
   const [micState, setMicState] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [directorMemory, setDirectorMemory] = useState<MemoryEntry[]>([]);
+  /** Vision capability per model id, so the check runs once per model. */
+  const visionCacheRef = useRef(new Map<string, boolean>());
   const scrollRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
@@ -47,7 +93,12 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
 
   // Editing capabilities now live in the shared tool registry, so the chat only
   // needs read access for the project context it sends to the model.
-  const { mediaBin, timeline, resolution } = useProjectStore();
+  const { mediaBin, timeline, resolution, referenceBank } = useProjectStore();
+  const projectState = useProjectStore(selectProjectState);
+
+  useEffect(() => {
+    directorApi.configure(settings.headlessBackendUrl);
+  }, [settings.headlessBackendUrl]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -66,6 +117,19 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
     return () => {
       mounted = false;
       unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    api.loadDirectorMemory().then((memory) => {
+      if (!mounted) return;
+      setDirectorMemory(memory.entries);
+    }).catch((err) => {
+      console.error("Failed to load Director memory:", err);
+    });
+    return () => {
+      mounted = false;
     };
   }, []);
 
@@ -93,12 +157,20 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
         offset: c.offset,
       })),
     );
+    const references = referenceBank.map((r) => ({
+      id: r.id,
+      name: r.name,
+      kind: r.kind,
+      description: r.description,
+    }));
     return JSON.stringify({
       assets,
       clips,
+      references,
       resolution,
       duration: timeline.duration,
       selectedClipId,
+      directorMemory,
       falEnabled: useFal,
       falModel: settings.falModel,
       falImageModel: settings.falImageModel,
@@ -106,12 +178,6 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
     });
   };
 
-  /**
-   * Execute one director tool call through the shared registry.
-   *
-   * The registry is also what the MCP bridge uses, so the in-app director and
-   * external MCP clients run identical code with identical validation.
-   */
   const runDirectorTool = async (tool: string, args: Record<string, unknown>) => {
       const enriched =
         tool === "generate_video_with_fal" || tool === "generate_image_with_fal"
@@ -120,6 +186,9 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
 
       const outcome = await executeTool(tool, enriched, {
         selectedClipId,
+        // Everything executed from a chat turn belongs to the Director, so an
+        // undo of it can be attributed correctly.
+        actor: "director",
         fal: {
           enabled: useFal,
           videoModel: settings.falModel,
@@ -134,23 +203,90 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
       return outcome.ok ? outcome.result : { error: outcome.error };
   };
 
+  /** Whether the active model accepts images (cached per model id). */
+  const modelSeesImages = async (model: string): Promise<boolean> => {
+    const cached = visionCacheRef.current.get(model);
+    if (cached !== undefined) return cached;
+    try {
+      const capabilities = await api.modelCapabilities(model);
+      visionCacheRef.current.set(model, capabilities.vision);
+      return capabilities.vision;
+    } catch {
+      // Older backends have no capability probe; assume text-only.
+      return false;
+    }
+  };
+
+  const continueWithFrames = async (
+    artifacts: ChatArtifactModel[],
+    results: Record<string, unknown>[],
+    context: string,
+  ) => {
+    const imagePaths = artifacts
+      .flatMap((artifact) => (artifact.kind === "image" ? [artifact.path] : []))
+      .slice(0, 4);
+    if (imagePaths.length === 0) return;
+    if (!(await modelSeesImages(settings.model))) return;
+
+    const summary = results
+      .map((entry) => `${String(entry.tool)} → ${JSON.stringify(entry.result).slice(0, 1200)}`)
+      .join("\n");
+    const prompt = [
+      "Tool results from your last step:",
+      summary,
+      "",
+      `Attached: ${imagePaths.length} captured frame image(s), in the same order as the tool calls above.`,
+      "Look at them and continue: state what you actually see (exposure, framing, subject, text, continuity) and take the next editing step with tool calls, or say the cut is ready. Do not capture more frames this turn.",
+    ].join("\n");
+
+    const reply = await api.chatWithAi(settings.model, prompt, context, imagePaths);
+    const parsed = parseDirectorResponse(reply);
+    if (!parsed.ok) return;
+
+    const followUp = ((parsed.response.tool_calls ?? []) as DirectorAgentToolCall[])
+      .filter(
+        (call) =>
+          call.tool !== "capture_frame" &&
+          call.tool !== "contact_sheet" &&
+          call.tool !== "probe_clip_frames",
+      )
+      .slice(0, 6);
+
+    const followUpArtifacts: ChatArtifactModel[] = [];
+    const executed: string[] = [];
+    for (const call of followUp) {
+      const result = await runDirectorTool(call.tool, call.args);
+      followUpArtifacts.push(...extractArtifacts(result));
+      executed.push(call.tool);
+    }
+
+    const text = parsed.response.response?.trim() || "Reviewed the captured frames.";
+    const suffix =
+      executed.length > 0
+        ? `\n\nExecuted ${executed.length} follow-up tool(s): ${executed.join(", ")}.`
+        : "";
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: "ai" as const,
+        text: `${text}${suffix}`,
+        ...(followUpArtifacts.length > 0 ? { artifacts: followUpArtifacts } : {}),
+      },
+    ]);
+  };
+
   /**
    * Send a prompt to the director.
    *
    * `override` lets dictation send the transcribed text without waiting for the
    * input state to settle.
    */
-  // Grow with the text, up to a limit, then scroll. A single-row input made
-  // multi-line prompts unreadable while they were being written.
   useEffect(() => {
-    // Browsers with field-sizing size the box themselves; nothing to measure.
     if (SUPPORTS_FIELD_SIZING) return;
     const element = inputRef.current;
     if (!element) return;
 
     const resize = () => {
-      // Collapse to zero first: the box sits in a stretching flex row, so
-      // `height: auto` would report the row height, not the content height.
       element.style.height = "0px";
       const content = element.scrollHeight;
       element.style.height = `${Math.min(content, MAX_INPUT_HEIGHT)}px`;
@@ -159,9 +295,6 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
 
     resize();
 
-    // The panel slides in, so the first measurement can happen at a narrow width
-    // where the placeholder wraps and the box looks full. Re-measure whenever the
-    // container's width changes, and ignore the height changes we cause ourselves.
     let lastWidth = element.clientWidth;
     const parent = element.parentElement;
     const observer = new ResizeObserver(() => {
@@ -186,26 +319,168 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
 
     try {
       const context = buildContext();
-      const reply = await api.chatWithAi(settings.model, prompt, context);
+      const headless = settings.headlessBackendEnabled ?? false;
 
-      const parsed = parseDirectorResponse(reply);
-      if (!parsed.ok) {
+      if (mode === "blueprint" || mode === "auto") {
+        let blueprint: ProjectBlueprint;
+        if (headless) {
+          const result = (await directorApi.generateBlueprint({
+            projectId: projectState.id,
+            prompt,
+            state: projectState,
+            selectedClipId,
+          })) as { ok?: boolean; blueprint?: ProjectBlueprint; error?: string };
+          if (!result.ok || !result.blueprint) {
+            throw new Error(result.error || "headless blueprint generation failed");
+          }
+          blueprint = result.blueprint;
+        } else {
+          blueprint = mode === "auto"
+            ? ((await api.generateEditFromSource(settings.model, prompt, context)) as ProjectBlueprint)
+            : ((await api.generateBlueprint(settings.model, prompt, context)) as ProjectBlueprint);
+        }
+        setPendingBlueprint(blueprint);
+        setPendingBlueprintMode(mode === "auto" ? "auto" : "blueprint");
+        setConversationContext({ originalBrief: prompt, previousBlueprint: blueprint, mode: mode === "auto" ? "auto" : "blueprint" });
+        setPendingRefinement(null);
+        setMessages((prev) => [
+          ...prev,
+          { role: "ai" as const, text: formatBlueprintSummary(blueprint, mode === "auto") },
+        ]);
+        return;
+      }
+
+      // Refinement feedback after a blueprint/auto-edit has been executed.
+      if (conversationContext && !pendingBlueprint) {
+        if (/^\s*done\s*$/i.test(prompt)) {
+          setConversationContext(null);
+          setMessages((prev) => [
+            ...prev,
+            { role: "ai" as const, text: "Got it. The edit is ready for you to review. Let me know if you want to make any other changes." },
+          ]);
+          return;
+        }
+
+        if (/^\s*finish\s*$/i.test(prompt)) {
+          const audioLibraryPath = localStorage.getItem("clipper-audio-library-path");
+          const plan = await api.suggestFinishingPass(
+            settings.model,
+            conversationContext.originalBrief,
+            context,
+            audioLibraryPath,
+          );
+          setPendingFinishing(plan);
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: "ai" as const,
+              text: `${plan.summary}\n\nProposed ${plan.actions.length} finishing action(s):\n${plan.actions
+                .map((a) => `- ${a.kind}`)
+                .join("\n")}`,
+            },
+          ]);
+          return;
+        }
+
+        const plan = await api.generateRefinementPlan(
+          settings.model,
+          conversationContext.originalBrief,
+          JSON.stringify(conversationContext.previousBlueprint),
+          context,
+          prompt,
+        );
+        setPendingRefinement(plan);
+
+        if (plan.questions.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: "ai" as const,
+              text: `${plan.summary}\n\n${plan.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`,
+            },
+          ]);
+        } else if (plan.toolCalls.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: "ai" as const,
+              text: `${plan.summary}\n\nProposed ${plan.toolCalls.length} edit(s):\n${plan.toolCalls
+                .map((c) => `- ${c.tool}: ${JSON.stringify(c.args)}`)
+                .join("\n")}`,
+            },
+          ]);
+        } else {
+          setMessages((prev) => [...prev, { role: "ai" as const, text: plan.summary }]);
+        }
+        return;
+      }
+
+      if (mode === "workflow") {
+        const result = await api.runDirectorWorkflow(settings.model, prompt, context);
+        const allCalls = result.tasks.flatMap((task) => task.tool_calls ?? []);
+        setPendingWorkflow(result.tasks);
         setMessages((prev) => [
           ...prev,
           {
             role: "ai" as const,
-            text: parsed.raw || `Error parsing AI response: ${parsed.error}`,
+            text: formatWorkflowSummary(result.summary, result.tasks),
           },
         ]);
-        setIsLoading(false);
+        if (allCalls.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: "status" as const,
+              text: `${allCalls.length} tool call(s) ready. Click "Run Workflow" to execute.`,
+            },
+          ]);
+        }
         return;
       }
 
-      const { response: directorResponse, tool_calls } = parsed.response;
+      let tool_calls: DirectorAgentToolCall[] = [];
+      let directorResponse = "";
+      if (headless) {
+        const result = (await directorApi.chat({
+          projectId: projectState.id,
+          prompt,
+          state: projectState,
+          selectedClipId,
+          execute: false,
+        })) as {
+          ok?: boolean;
+          response?: string;
+          tool_calls?: DirectorAgentToolCall[];
+          error?: string;
+        };
+        if (!result.ok) {
+          throw new Error(result.error || "headless chat failed");
+        }
+        directorResponse = result.response ?? "";
+        tool_calls = result.tool_calls ?? [];
+      } else {
+        const reply = await api.chatWithAi(settings.model, prompt, context);
+        const parsed = parseDirectorResponse(reply);
+        if (!parsed.ok) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: "ai" as const,
+              text: parsed.raw || `Error parsing AI response: ${parsed.error}`,
+            },
+          ]);
+          return;
+        }
+        directorResponse = parsed.response.response || "";
+        tool_calls = parsed.response.tool_calls as DirectorAgentToolCall[];
+      }
+
       const results: Record<string, unknown>[] = [];
+      const artifacts: ChatArtifactModel[] = [];
       for (const call of tool_calls) {
         const result = await runDirectorTool(call.tool, call.args);
         results.push({ tool: call.tool, result });
+        artifacts.push(...extractArtifacts(result));
       }
 
       let displayText = directorResponse || "";
@@ -217,12 +492,333 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
 
       setMessages((prev) => [
         ...prev,
-        { role: "ai" as const, text: displayText.trim() },
+        {
+          role: "ai" as const,
+          text: displayText.trim(),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        },
       ]);
+
+      // Let the Director look at what it captured, once.
+      if (!headless && tool_calls.length > 0 && artifacts.some((a) => a.kind === "image")) {
+        await continueWithFrames(artifacts, results, context);
+      }
     } catch (error) {
       setMessages((prev) => [
         ...prev,
         { role: "ai" as const, text: `Error: ${error}` },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  /**
+   * Render a short, human-readable summary of a generated blueprint.
+   */
+  const formatBlueprintSummary = (blueprint: ProjectBlueprint, autoEdit = false): string => {
+    const refs = blueprint.references
+      .map((r) => `- ${r.id}: ${r.description}`)
+      .join("\n") || "None";
+    const scenes = blueprint.scenes
+      .map(
+        (s) =>
+          `- ${s.id}: ${s.start_time}s → ${s.end_time}s | ${s.description}`,
+      )
+      .join("\n") || "No scenes";
+    return [
+      `${autoEdit ? "Auto Edit" : "Blueprint"}: ${blueprint.title}`,
+      `Duration: ${blueprint.duration}s`,
+      `Style: ${blueprint.global_style ?? "none"}`,
+      `References:\n${refs}`,
+      `Scenes:\n${scenes}`,
+      `\nClick "Execute ${autoEdit ? "Auto Edit" : "Blueprint"}" to build this production.`,
+    ].join("\n");
+  };
+
+  /**
+   * Execute the pending blueprint step-by-step through the tool registry.
+   */
+  const runBlueprint = async () => {
+    if (!pendingBlueprint) return;
+    setIsLoading(true);
+    try {
+      const results = await executeBlueprint(pendingBlueprint, {
+        selectedClipId,
+        fal: {
+          enabled: useFal,
+          videoModel: settings.falModel,
+          imageModel: settings.falImageModel,
+          imageToVideoModel: settings.falImageToVideoModel,
+          defaultDuration: settings.falDefaultDuration ?? 5,
+          enhancePrompt: settings.falEnhancePrompt ?? true,
+        },
+        confirm: (message) => window.confirm(message),
+      });
+
+      const summary = results
+        .map((r) => `${r.tool}: ${r.ok ? "✓" : `✗ ${r.error}`}`)
+        .join("\n");
+      const artifacts = results.flatMap((r) => extractArtifacts(r.result));
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Executed ${results.length} blueprint step(s):\n${summary}\n\nWhat would you like to change? Describe the edits or say "done" to finish.`,
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        },
+      ]);
+      setPendingBlueprint(null);
+      // Keep conversationContext alive so the next message becomes refinement feedback.
+      setPendingRefinement(null);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Error executing blueprint: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  /**
+   * Render a short, human-readable summary of a generated workflow.
+   */
+  const formatWorkflowSummary = (summary: string, tasks: DirectorAgentResult[]): string => {
+    const lines = tasks.map((task) => {
+      const calls = task.tool_calls?.length ?? 0;
+      const concerns = task.concerns?.length ?? 0;
+      return `- ${task.role}: ${task.summary}${calls > 0 ? ` (${calls} tool call${calls === 1 ? "" : "s"})` : ""}${concerns > 0 ? ` [${concerns} concern${concerns === 1 ? "" : "s"}]` : ""}`;
+    });
+    return [`Workflow: ${summary}`, "", ...lines, "", 'Click "Run Workflow" to execute the tool calls.'].join("\n");
+  };
+
+  /**
+   * Execute all pending workflow tool calls sequentially.
+   */
+  const runWorkflow = async () => {
+    if (!pendingWorkflow) return;
+    const calls = pendingWorkflow.flatMap((task) => task.tool_calls ?? []);
+    if (calls.length === 0) {
+      setPendingWorkflow(null);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const results: { tool: string; ok: boolean; error?: string }[] = [];
+      const artifacts: ChatArtifactModel[] = [];
+      for (const call of calls) {
+        try {
+          const result = await runDirectorTool(call.tool, call.args);
+          artifacts.push(...extractArtifacts(result));
+          results.push({ tool: call.tool, ok: true });
+        } catch (error) {
+          results.push({
+            tool: call.tool,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      const summary = results.map((r) => `${r.tool}: ${r.ok ? "✓" : `✗ ${r.error}`}`).join("\n");
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Executed ${results.length} workflow tool call(s):\n${summary}`,
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        },
+      ]);
+      setPendingWorkflow(null);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Error executing workflow: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  /**
+   * Apply the pending refinement plan: execute tool calls and save memory suggestions.
+   */
+  const applyRefinement = async () => {
+    if (!pendingRefinement) return;
+    setIsLoading(true);
+    try {
+      const results: { tool: string; ok: boolean; error?: string }[] = [];
+      const artifacts: ChatArtifactModel[] = [];
+      for (const call of pendingRefinement.toolCalls) {
+        try {
+          const result = await runDirectorTool(call.tool, call.args);
+          artifacts.push(...extractArtifacts(result));
+          results.push({ tool: call.tool, ok: true });
+        } catch (error) {
+          results.push({
+            tool: call.tool,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      for (const suggestion of pendingRefinement.memorySuggestions) {
+        try {
+          await api.saveDirectorMemoryEntry({
+            category: suggestion.category,
+            key: suggestion.key,
+            value: suggestion.value,
+            context: suggestion.context ?? null,
+            source: "refinement",
+          });
+        } catch (err) {
+          console.error("Failed to save memory suggestion:", err);
+        }
+      }
+
+      // Refresh memory in state after saving suggestions.
+      try {
+        const memory = await api.loadDirectorMemory();
+        setDirectorMemory(memory.entries);
+      } catch (err) {
+        console.error("Failed to reload Director memory:", err);
+      }
+
+      const summary = results.map((r) => `${r.tool}: ${r.ok ? "✓" : `✗ ${r.error}`}`).join("\n");
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: [
+            `Applied ${results.length} refinement(s):`,
+            summary,
+            pendingRefinement.memorySuggestions.length > 0
+              ? `\nSaved ${pendingRefinement.memorySuggestions.length} preference(s) to Director memory.`
+              : "",
+            "\nTell me what else you'd like to change, or say 'done' to finish.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        },
+      ]);
+      setPendingRefinement(null);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Error applying refinement: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  /**
+   * Apply the pending finishing pass actions to the timeline.
+   */
+  const applyFinishingPass = async () => {
+    if (!pendingFinishing) return;
+    setIsLoading(true);
+    try {
+      const results: { action: string; ok: boolean; error?: string }[] = [];
+      for (const action of pendingFinishing.actions) {
+        try {
+          switch (action.kind) {
+            case "add_music":
+            case "add_sfx": {
+              if (!action.assetId) throw new Error("missing asset path");
+              const asset = await importMediaPath(action.assetId);
+              useProjectStore.getState().addAsset(asset);
+              let trackId = useProjectStore.getState().timeline.tracks.find((t) => t.type === "audio")?.id;
+              if (!trackId) {
+                useProjectStore.getState().addTrack("audio");
+                trackId = useProjectStore.getState().timeline.tracks.find((t) => t.type === "audio")?.id;
+              }
+              if (!trackId) throw new Error("could not create audio track");
+              const duration = action.duration ?? asset.duration;
+              useProjectStore.getState().addClipToTrack(trackId, {
+                assetId: asset.id,
+                startTime: action.startTime ?? 0,
+                duration,
+                offset: 0,
+                layer: 0,
+                effects: [],
+                opacity: 1,
+                volume: action.volume ?? 1,
+                transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 },
+                keyframes: {},
+                speed: 1,
+              });
+              break;
+            }
+            case "auto_color": {
+              await runDirectorTool("auto_color", {
+                clip_id: action.clipId,
+                asset_id: action.assetId,
+              });
+              break;
+            }
+            case "generate_captions": {
+              if (!action.assetId) throw new Error("missing asset id");
+              await runDirectorTool("generate_captions", { asset_id: action.assetId, add_to_project: true });
+              break;
+            }
+            case "audio_fade": {
+              if (!action.clipId) throw new Error("missing clip id");
+              const preset = action.edge === "in" ? "fade_in" : "fade_out";
+              await runDirectorTool("apply_audio_preset", { clip_id: action.clipId, preset });
+              break;
+            }
+            case "normalize_audio": {
+              if (!action.clipId) throw new Error("missing clip id");
+              await runDirectorTool("apply_audio_preset", { clip_id: action.clipId, preset: "normalize" });
+              break;
+            }
+            case "export": {
+              if (!action.outputPath) throw new Error("missing output path");
+              await runDirectorTool("export_timeline", { output_path: action.outputPath });
+              break;
+            }
+            default:
+              throw new Error(`unknown finishing action: ${action.kind}`);
+          }
+          results.push({ action: action.kind, ok: true });
+        } catch (error) {
+          results.push({
+            action: action.kind,
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      const summary = results.map((r) => `${r.action}: ${r.ok ? "✓" : `✗ ${r.error}`}`).join("\n");
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Applied ${results.length} finishing action(s):\n${summary}`,
+        },
+      ]);
+      setPendingFinishing(null);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "ai" as const,
+          text: `Error applying finishing pass: ${error instanceof Error ? error.message : String(error)}`,
+        },
       ]);
     } finally {
       setIsLoading(false);
@@ -370,6 +966,12 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
     setInput("");
     setFalStatus(null);
     setMicState("idle");
+    setPendingBlueprint(null);
+    setPendingBlueprintMode("blueprint");
+    setPendingWorkflow(null);
+    setPendingRefinement(null);
+    setPendingFinishing(null);
+    setConversationContext(null);
   };
 
   return (
@@ -380,6 +982,34 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
           AI Director
         </div>
         <div className="flex items-center gap-2">
+          <select
+            value={mode}
+            onChange={(e) => {
+              setMode(e.target.value as "chat" | "blueprint" | "workflow" | "auto");
+              setPendingBlueprint(null);
+              setPendingBlueprintMode("blueprint");
+              setPendingWorkflow(null);
+              setPendingRefinement(null);
+              setPendingFinishing(null);
+              setConversationContext(null);
+            }}
+            title="Director mode"
+            className="bg-[#1a1a1a] border border-[#333] text-[#aaa] rounded px-2 py-1 text-[10px] font-medium normal-case hover:border-[#555] focus:outline-none focus:border-purple-500 transition"
+          >
+            <option value="chat">Chat</option>
+            <option value="blueprint">Blueprint</option>
+            <option value="auto">Auto Edit</option>
+            <option value="workflow">Workflow</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setMemoryDialogOpen(true)}
+            title="Manage Director memory"
+            className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium normal-case text-[#aaa] hover:text-white hover:bg-[#222] transition"
+          >
+            <Brain size={12} />
+            Memory
+          </button>
           <button
             type="button"
             data-testid="ai-new-chat"
@@ -428,6 +1058,13 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
               }`}
             >
               {msg.text}
+              {msg.artifacts && msg.artifacts.length > 0 && (
+                <div className="mt-2 space-y-2" data-testid="chat-artifacts">
+                  {msg.artifacts.map((artifact, index) => (
+                    <ChatArtifact key={`${msg.role}-${index}`} artifact={artifact} />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -471,6 +1108,99 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
             {micState === "recording"
               ? "Listening… click the mic again to stop and send."
               : "Transcribing your note…"}
+          </p>
+        )}
+        {pendingBlueprint && (
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-[10px] text-[#aaa]">
+              {pendingBlueprintMode === "auto" ? "Auto edit" : "Blueprint"} ready:{" "}
+              <strong className="text-white">{pendingBlueprint.title}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => void runBlueprint()}
+              disabled={isLoading}
+              className="bg-purple-600 hover:bg-purple-700 text-white px-2 py-1 rounded text-[10px] font-medium transition disabled:opacity-50"
+            >
+              {pendingBlueprintMode === "auto" ? "Execute Auto Edit" : "Execute Blueprint"}
+            </button>
+          </div>
+        )}
+        {pendingWorkflow && (
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-[10px] text-[#aaa]">
+              Workflow ready with{" "}
+              <strong className="text-white">
+                {pendingWorkflow.flatMap((t) => t.tool_calls ?? []).length}
+              </strong>{" "}
+              tool call(s)
+            </span>
+            <button
+              type="button"
+              onClick={() => void runWorkflow()}
+              disabled={isLoading}
+              className="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-[10px] font-medium transition disabled:opacity-50 flex items-center gap-1"
+            >
+              <Workflow size={12} />
+              Run Workflow
+            </button>
+          </div>
+        )}
+        {pendingRefinement && pendingRefinement.toolCalls.length > 0 && (
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-[10px] text-[#aaa]">
+              Refinement ready with{" "}
+              <strong className="text-white">{pendingRefinement.toolCalls.length}</strong> edit(s)
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void applyRefinement()}
+                disabled={isLoading}
+                className="bg-green-600 hover:bg-green-700 text-white px-2 py-1 rounded text-[10px] font-medium transition disabled:opacity-50"
+              >
+                Apply Edits
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingRefinement(null)}
+                disabled={isLoading}
+                className="bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-[10px] font-medium transition disabled:opacity-50"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {pendingFinishing && pendingFinishing.actions.length > 0 && (
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-[10px] text-[#aaa]">
+              Finishing pass ready with{" "}
+              <strong className="text-white">{pendingFinishing.actions.length}</strong> action(s)
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void applyFinishingPass()}
+                disabled={isLoading}
+                className="bg-green-600 hover:bg-green-700 text-white px-2 py-1 rounded text-[10px] font-medium transition disabled:opacity-50"
+              >
+                Apply Finishing
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingFinishing(null)}
+                disabled={isLoading}
+                className="bg-[#333] hover:bg-[#444] text-white px-2 py-1 rounded text-[10px] font-medium transition disabled:opacity-50"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+        {conversationContext && !pendingBlueprint && !pendingRefinement && !pendingFinishing && (
+          <p className="text-[10px] text-[#888] mb-1 px-1">
+            Refinement mode: describe what you want changed, say &quot;finish&quot; for an automated finishing pass, or &quot;done&quot; to finish.
           </p>
         )}
         <div className="flex gap-2">
@@ -537,6 +1267,10 @@ export const AiChat: React.FC<AiChatProps> = ({ settings, selectedClipId }) => {
           </button>
         </div>
       </div>
+      <DirectorMemoryDialog
+        isOpen={memoryDialogOpen}
+        onClose={() => setMemoryDialogOpen(false)}
+      />
     </div>
   );
 };

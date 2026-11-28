@@ -18,7 +18,6 @@ import { Plus, Search, Film, Music, Image as ImageIcon, FolderOpen, Type } from 
 export interface MediaBinProps {
   onImport?: (assets: MediaAsset[]) => void;
   onSelectAsset?: (assetId: string) => void;
-  /** Opens the screen-recording panel from the "Rec" button. */
   onOpenRecord?: () => void;
 }
 
@@ -27,8 +26,6 @@ export const MediaBin: React.FC<MediaBinProps> = ({
   onSelectAsset,
   onOpenRecord,
 }) => {
-  // The project store owns the media bin, so assets added anywhere (recordings,
-  // AI generations, voiceovers, stickers) show up here automatically.
   const assets = useProjectStore((state) => state.mediaBin);
   const [thumbnails, setThumbnails] = useState<Record<string, string | null>>({});
   const [search, setSearch] = useState("");
@@ -60,7 +57,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({
     for (const file of Array.from(files)) {
       const path = file.name;
       try {
-        const metadata = (await api.fetchMediaMetadata(path)) as RawMediaMetadata;
+        const metadata = await api.fetchMediaMetadata(path) as RawMediaMetadata;
         const type = file.type.startsWith("video")
           ? "video"
           : file.type.startsWith("audio")
@@ -92,7 +89,7 @@ export const MediaBin: React.FC<MediaBinProps> = ({
 
       for (const path of paths) {
         try {
-          const metadata = (await api.fetchMediaMetadata(path)) as RawMediaMetadata;
+          const metadata = await api.fetchMediaMetadata(path) as RawMediaMetadata;
           const name = path.split(/[\\/]/).pop() || path;
           newAssets.push(createMediaAsset(path, metadata, { name }));
         } catch (e) {
@@ -205,7 +202,6 @@ export const MediaBin: React.FC<MediaBinProps> = ({
         }
       }}
     >
-      {/* Header */}
       <div className="p-3 border-b border-[#222]">
         <h2 className="text-sm font-bold text-[#ddd] mb-3">Project Media</h2>
 
@@ -249,7 +245,6 @@ export const MediaBin: React.FC<MediaBinProps> = ({
         </div>
       </div>
 
-      {/* Media list */}
       <div className="flex-1 overflow-y-auto p-3">
         {importError && (
           <div role="alert" className="mb-3 rounded border border-red-800 bg-red-950/50 p-2 text-xs text-red-300">

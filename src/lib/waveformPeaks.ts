@@ -27,3 +27,40 @@ export function slicePeaks(
   const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil(endRatio * peaks.length)));
   return peaks.slice(from, to);
 }
+
+/**
+ * Resample peaks through a time mapping, so a speed ramp or freeform curve draws
+ * the seconds it actually plays.
+ *
+ * `sourceTimeAt(localTime)` returns the source timestamp (seconds, offset
+ * included) shown at clip-relative `localTime`. Slicing linearly would stretch
+ * a slow-motion section's peaks, making a visually slow passage look dense.
+ */
+export function warpPeaks(
+  peaks: number[],
+  count: number,
+  sourceDurationSeconds: number,
+  timelineDurationSeconds: number,
+  sourceTimeAt: (localTime: number) => number,
+): number[] {
+  if (peaks.length === 0) return [];
+  const bars = Math.max(1, Math.floor(count));
+  const duration = Math.max(0, timelineDurationSeconds);
+  const source =
+    Number.isFinite(sourceDurationSeconds) && sourceDurationSeconds > 0
+      ? sourceDurationSeconds
+      : Math.max(0.001, duration);
+  const lastIndex = peaks.length - 1;
+
+  const out: number[] = [];
+  for (let i = 0; i < bars; i++) {
+    const localTime = bars <= 1 ? 0 : (i / (bars - 1)) * duration;
+    const sourceTime = Math.max(0, Math.min(source, sourceTimeAt(localTime)));
+    const index = Math.max(
+      0,
+      Math.min(lastIndex, Math.round((sourceTime / source) * lastIndex)),
+    );
+    out.push(peaks[index]);
+  }
+  return out;
+}

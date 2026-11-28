@@ -106,6 +106,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "crc32fast",
  "dirs 5.0.1",
  "hex",
  "image",
@@ -119,6 +120,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
  "tokio",
  "tract-onnx",
 ]

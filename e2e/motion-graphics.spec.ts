@@ -7,17 +7,17 @@ test.describe("Motion graphics (HyperFrames)", () => {
   });
 
   test("renders a motion graphic from the Titles panel onto the overlay track", async ({ page }) => {
-    // The panel prompts for the template's primary variable.
-    page.on("dialog", async (dialog) => {
-      await dialog.accept("Ada Lovelace");
-    });
-
     await page.locator("header").getByRole("button", { name: "Titles", exact: true }).click();
     await expect(page.getByText("Motion Graphics (HyperFrames)")).toBeVisible();
 
     // "Lower Third" also exists as a static title template, so target the
-    // motion-graphic entry explicitly.
+    // motion-graphic entry explicitly. Selecting it opens the variable dialog.
     await page.locator('[data-library-item="mg:lower-third"]').click();
+
+    const dialog = page.locator('[data-testid="motion-graphic-dialog"]');
+    await expect(dialog).toBeVisible();
+    await dialog.locator('[data-testid="mg-var-name"]').fill("Ada Lovelace");
+    await dialog.locator('[data-testid="mg-render"]').click();
 
     const status = page.locator('[data-testid="titles-status"]');
     await expect(status).toContainText("Added");

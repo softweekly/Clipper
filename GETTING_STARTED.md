@@ -387,6 +387,4 @@ Projects save the timeline, media references, effects, keyframes, captions, and 
 
 ### Still stuck?
 
-- Check `PROGRESS.md` for the current feature set and known limitations.
-- Review `TESTING.md` for verification commands.
 - See `PACKAGING.md` for advanced signing and installer configuration.

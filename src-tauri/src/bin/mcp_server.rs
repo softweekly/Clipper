@@ -316,6 +316,7 @@ impl LocalServer {
                     args.get("bitrate").and_then(|value| value.as_str()),
                     None,
                     None,
+                    None,
                 )?;
                 Ok(json!({
                     "output_path": output_path,

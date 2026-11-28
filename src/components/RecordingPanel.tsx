@@ -55,13 +55,6 @@ function formatElapsed(seconds: number): string {
   return `${minutes.toString().padStart(2, "0")}:${rest.toString().padStart(2, "0")}`;
 }
 
-/**
- * Screen / webcam / microphone recorder.
- *
- * Webcam recordings can have their background removed either live (green screen
- * keyed by the existing chroma-key effect, so it also survives export) or after
- * the fact with the neural segmentation engine.
- */
 export const RecordingPanel: React.FC = () => {
   const { timeline, addAsset, addClipToTrack } = useProjectStore();
 
@@ -75,7 +68,6 @@ export const RecordingPanel: React.FC = () => {
   const [background, setBackground] = useState<BackgroundMode>("none");
   const [resolution, setResolution] = useState<"720p" | "1080p" | "native">("720p");
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
-  // "" means the whole desktop; otherwise a monitor name from `displays`.
   const [displayName, setDisplayName] = useState("");
   const [outputPath, setOutputPath] = useState("clipper-recording.mp4");
   const [pathIsCustom, setPathIsCustom] = useState(false);
@@ -95,7 +87,6 @@ export const RecordingPanel: React.FC = () => {
   const matteRef = useRef<LiveMatteSession | null>(null);
   const [matteState, setMatteState] = useState<"off" | "starting" | "running" | "failed">("off");
   const [matteFps, setMatteFps] = useState(0);
-  // Live matte settings persist between sessions.
   const [livePrefs, setLivePrefs] = useState<LiveMattePreferences>(() => loadLivePreferences());
   const updatePrefs = (patch: Partial<LiveMattePreferences>) => {
     setLivePrefs((current) => {
@@ -105,7 +96,6 @@ export const RecordingPanel: React.FC = () => {
     });
   };
 
-  // MediaRecorder pipeline (used by the live matte; screen/webcam otherwise use FFmpeg).
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -136,7 +126,6 @@ export const RecordingPanel: React.FC = () => {
       try {
         setDisplays(await api.listDisplays());
       } catch {
-        // Monitor enumeration can be unavailable; "All screens" still works.
         setDisplays([]);
       }
     } catch (cause) {
@@ -150,19 +139,15 @@ export const RecordingPanel: React.FC = () => {
     void loadDevices();
   }, [loadDevices]);
 
-  // Choosing system audio implies a loopback capture device; pick the first one
-  // instead of silently leaving a microphone selected.
   useEffect(() => {
     setAudioDevice((current) => preferredAudioDevice(devices, audioSource, current));
   }, [audioSource, devices]);
 
-  // Output extension follows the mode.
   useEffect(() => {
     if (pathIsCustom) return;
     setOutputPath(mode === "audio" ? "clipper-voiceover.m4a" : "clipper-recording.mp4");
   }, [mode, pathIsCustom]);
 
-  // Elapsed timer while recording.
   useEffect(() => {
     if (!isRecording) return;
     const startedAt = Date.now();
@@ -182,8 +167,6 @@ export const RecordingPanel: React.FC = () => {
   }, []);
 
   const startPreview = useCallback(async () => {
-    // The live matte records from the canvas, so the camera must stay open while
-    // recording; the FFmpeg path needs it released.
     if (mode !== "webcam" || (isRecording && background !== "live")) return;
     stopPreview();
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -192,7 +175,6 @@ export const RecordingPanel: React.FC = () => {
     }
 
     try {
-      // Prefer the camera whose label matches the selected capture device.
       let constraints: MediaStreamConstraints = { video: true, audio: false };
       try {
         const found = await navigator.mediaDevices.enumerateDevices();
@@ -206,7 +188,6 @@ export const RecordingPanel: React.FC = () => {
           constraints = { video: { deviceId: { exact: match.deviceId } }, audio: false };
         }
       } catch {
-        // Label matching needs permission; fall back to the default camera.
       }
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -236,7 +217,6 @@ export const RecordingPanel: React.FC = () => {
     return () => stopPreview();
   }, [mode, isRecording, background, videoDevice, startPreview, stopPreview]);
 
-  // Push slider changes into the running matte without restarting the model.
   useEffect(() => {
     matteRef.current?.update({
       smoothing: livePrefs.smoothing / 100,
@@ -245,7 +225,6 @@ export const RecordingPanel: React.FC = () => {
     });
   }, [livePrefs.smoothing, livePrefs.lowLight, livePrefs.backdrop, livePrefs.blurStrength]);
 
-  // Start/stop the MediaPipe matte whenever the camera is live and "live" is selected.
   useEffect(() => {
     if (mode !== "webcam" || background !== "live" || !previewActive) {
       matteRef.current?.stop();
@@ -341,10 +320,6 @@ export const RecordingPanel: React.FC = () => {
     return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
   };
 
-  /**
-   * Record the composited canvas (person over green) instead of the raw camera.
-   * The green is keyed out by the Chroma Key effect on the imported clip.
-   */
   const startLiveCapture = async () => {
     const session = matteRef.current;
     if (!session) throw new Error("Live background removal is still starting — try again in a moment.");
@@ -388,7 +363,6 @@ export const RecordingPanel: React.FC = () => {
 
       const base64 = await fileToBase64(blob);
       const path = await api.saveCaptureBlob(base64, "webm");
-      // A green backdrop is keyed on import; a blurred backdrop is already baked.
       const keyTheGreen = needsChromaKey(livePrefs.backdrop);
       const asset = await importRecording(path, keyTheGreen);
       setStatus(
@@ -471,7 +445,6 @@ export const RecordingPanel: React.FC = () => {
       ? (timeline.tracks.find((track) => track.type === "audio")?.id ?? "a1")
       : (timeline.tracks.find((track) => track.type === "video")?.id ?? "v1");
 
-    // Append after the existing takes instead of covering the previous one.
     const targetTrack = timeline.tracks.find((track) => track.id === trackId);
     const startTime = appendStartForTrack(targetTrack?.clips ?? []);
 
@@ -542,7 +515,6 @@ export const RecordingPanel: React.FC = () => {
     }
   };
 
-  // Stop the camera preview when the panel closes.
   useEffect(() => () => stopPreview(), [stopPreview]);
 
   const modeButton = (value: RecordingMode, label: string, icon: React.ReactNode) => (
@@ -592,8 +564,7 @@ export const RecordingPanel: React.FC = () => {
           {modeButton("audio", "Mic", <Mic size={12} />)}
         </div>
 
-        {/* Webcam preview */}
-        {mode === "webcam" && (
+          {mode === "webcam" && (
           <div className="relative aspect-video bg-black rounded border border-[#2a2a2a] overflow-hidden">
             <video
               ref={previewRef}
@@ -615,8 +586,7 @@ export const RecordingPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Devices */}
-        {mode !== "audio" && (
+          {mode !== "audio" && (
           <div className="space-y-1">
             <label className="text-[10px] uppercase tracking-wide text-[#777]">
               {mode === "webcam" ? "Camera" : "Screen"}
@@ -695,7 +665,6 @@ export const RecordingPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Audio */}
         {mode === "screen" && (
           <div className="space-y-1">
             <label className="text-[10px] uppercase tracking-wide text-[#777]">Audio</label>
@@ -760,7 +729,6 @@ export const RecordingPanel: React.FC = () => {
           </label>
         )}
 
-        {/* Background removal */}
         {mode === "webcam" && (
           <div className="space-y-1">
             <label className="text-[10px] uppercase tracking-wide text-[#777]">Background</label>
@@ -890,7 +858,6 @@ export const RecordingPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Output */}
         <div className="space-y-1">
           <label className="text-[10px] uppercase tracking-wide text-[#777]">Output file</label>
           <div className="flex gap-2">

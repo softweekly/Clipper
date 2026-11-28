@@ -10,6 +10,7 @@ export const AUDIO_EXTENSIONS = ["mp3", "wav", "aac", "flac", "ogg", "m4a"];
 export interface RawMediaMetadata {
   format?: { duration?: number };
   streams?: { width?: number; height?: number }[];
+  is_vfr?: boolean;
 }
 
 function extensionOf(path: string): string {
@@ -51,6 +52,7 @@ export function createMediaAsset(
       width: metadata.streams?.[0]?.width ?? 0,
       height: metadata.streams?.[0]?.height ?? 0,
     },
+    isVfr: metadata.is_vfr,
   };
 }
 

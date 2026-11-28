@@ -4,6 +4,12 @@ Welcome to **Clipper**. This document provides everything you need to get the pr
 
 ## 🆕 What changed recently
 
+- **Audit Phases 1–3** — VFR-safe rendering, crash-recovery snapshots, ripple/roll/slip/slide
+  trimming, LUFS presets, a keyframe curve editor with bezier handles, `.cube` LUTs (import +
+  four bundled looks), live scopes, SRT/VTT import/export, eased speed ramps, per-sentence
+  transcript deletion, auto-reframe (9:16/1:1/4:5 + subject track), one-click color match,
+  local upscaling, and transcript translation/dubbing.
+
 - **Timeline** — the time ruler labels itself at any zoom; **+V / +A** in its corner add tracks;
   deleting a track now deletes its clips too (undo restores both); clips drag onto other tracks of
   the same kind; the source panel and timeline sizes are draggable; **every track with sound shows
@@ -187,6 +193,50 @@ as an audio clip. You can also ask the AI Director, for example:
 - *“Narrate this script with Rachel and put it at 12 seconds.”*
 
 > ElevenLabs is a paid API — each generation consumes credits from your account.
+
+### Cloning a voice from your own media
+
+1. Open the **Voiceover** tab.
+2. Expand **Clone a voice**.
+3. Type a **name** — this is how you will refer to the voice later.
+4. Click **Pick samples** and choose one or more clean audio files (MP3, WAV,
+   M4A, OGG, FLAC or WebM). A minute of clear speech is a good starting point;
+   more samples generally improve the likeness.
+5. Optionally add a description, then click **Clone voice**.
+
+The cloned voice is added to your ElevenLabs account and appears in the
+**Cloned voices** list and the voice suggestion box immediately — no restart.
+Use the trash button next to a cloned voice to delete it from the account.
+
+> Voice cloning and speech-to-speech are paid ElevenLabs features. Your plan
+> must allow instant voice cloning; Clipper shows the API's error message if it
+> does not.
+
+### Replacing a clip's voice
+
+You can swap the speaker on a clip for a cloned voice without re-recording it.
+ElevenLabs **speech-to-speech** converts the existing performance, so pauses,
+emphasis and timing stay where they are.
+
+1. Select a video or audio clip on the timeline that has audio.
+2. In the **Voiceover** tab, make sure the voice field names the cloned voice
+   you want (or pick it from the suggestions).
+3. Click **Replace with voice**.
+
+Clipper extracts the clip's audio, converts it to the chosen voice, fits the
+result to the clip's exact duration, and places it on a dedicated
+**voice-replacements** audio track. The original clip audio is muted, and the
+new audio clip is grouped with the original so moving one moves both. Export
+and preview use the replacement automatically.
+
+- **Restore** brings back the original audio and removes the replacement clip.
+- Splitting or deleting a voice-replaced clip removes its replacement audio
+  clip as well.
+- The replacement is a normal audio clip: you can trim it, adjust its volume in
+  the mixer, or move it with its group.
+
+> The first replacement can take a little longer because Clipper extracts and
+> re-encodes the clip audio before calling ElevenLabs.
 
 ### Talking to the AI Director (dictation)
 
@@ -498,6 +548,13 @@ Settings are saved to `localStorage` and also synced to the Tauri backend when t
    - *"Generate a 5-second clip of a sunset over the ocean."* (requires fal.ai)
    - *"Generate captions for the current clip."*
    - *"Export the project."*
+   - *"Clone a voice from C:/samples/host.wav and call it Host."*
+   - *"Replace the voice on this clip with Host."*
+
+The Director is built to take a brief all the way to a release-ready export. It can add tracks,
+group clips, correct captions, balance the mix, clone a voice, replace a speaker on a clip, remove
+backgrounds, and keep references consistent — then save and export. You can still adjust anything
+by hand; the chat and the panels edit the same project.
 
 ### 5. MCP Integration (External Clients)
 
@@ -509,7 +566,7 @@ cargo build --bin mcp_server
 cargo run --bin mcp_server     # speaks JSON-RPC over stdin/stdout
 ```
 
-- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (48 tools).
+- **Tool catalog**: `mcp/tools.json` — one manifest shared by the app, the bridge, and the standalone server (69 tools).
 - **When Clipper is running**, the standalone server detects the app's bridge port (`mcp-port.txt` in the local app-data folder) and proxies every call to the live project, credentials, and media engine.
 - **When Clipper is not running**, it serves the standalone subset (`get_media_metadata`, `get_environment_status`, `generate_captions`, `suggest_cuts`, `analyze_color`, `list_stickers`, `add_asset`, `add_clip`, `export_timeline`) against a small in-memory project, and returns a clear error for app-only tools.
 - Every call is validated against the manifest first: wrong argument names, types, enum values, or out-of-range numbers produce an error naming the argument.

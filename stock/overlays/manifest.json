@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "generator": "tools/blender_effects/render.py",
+  "format": {
+    "container": "webm",
+    "codec": "vp9",
+    "pixel_format": "yuva420p",
+    "note": "Alpha is in a VP9 side channel; decode with `-c:v libvpx-vp9` or every frame reads back opaque."
+  },
+  "effects": [
+    {
+      "id": "lightning_core",
+      "label": "Lightning Strike",
+      "category": "Energy",
+      "module": "lightning",
+      "file": "lightning_core.webm",
+      "duration": 1.2,
+      "fps": 30,
+      "resolution": [
+        1280,
+        720
+      ],
+      "blend": "screen",
+      "loop": false,
+      "description": "A branching vertical bolt jags through the frame and flashes four times against a transparent background. Each flash re-rolls the geometry, so successive strikes differ. Starts and ends empty, so it is trim-safe.",
+      "params": {
+        "seed": 1,
+        "branches": 8,
+        "thickness": 0.011,
+        "color": [
+          0.72,
+          0.84,
+          1.0
+        ],
+        "flickers": 4,
+        "wander": 0.16,
+        "segments": 26,
+        "glow": 0
+      },
+      "presets": [
+        {
+          "label": "Cold blue",
+          "params": {
+            "color": [
+              0.72,
+              0.84,
+              1.0
+            ],
+            "seed": 1
+          }
+        },
+        {
+          "label": "White strike",
+          "params": {
+            "color": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "branches": 8,
+            "seed": 7
+          }
+        },
+        {
+          "label": "Arc welder",
+          "params": {
+            "color": [
+              0.9,
+              0.95,
+              0.7
+            ],
+            "flickers": 8,
+            "seed": 42
+          }
+        },
+        {
+          "label": "Single fork",
+          "params": {
+            "branches": 1,
+            "flickers": 1,
+            "seed": 3
+          }
+        }
+      ],
+      "notes": "glow is 0 by design: emissive geometry writes alpha=1 across its footprint, so stacked glow tubes composite into an opaque blob. Use the 'screen' blend mode for lift instead.",
+      "render": {
+        "samples": 12,
+        "reason": "opaque tubes; no stochastic transparency"
+      }
+    },
+    {
+      "id": "light_leak",
+      "label": "Light Leak",
+      "category": "Light",
+      "module": "light_leak",
+      "file": "light_leak.webm",
+      "duration": 1.5,
+      "fps": 30,
+      "resolution": [
+        1280,
+        720
+      ],
+      "blend": "screen",
+      "loop": false,
+      "description": "A soft warm wash sweeps left to right. Soft radial alpha, trim-safe at both ends.",
+      "params": {
+        "seed": 1,
+        "color": [
+          1.0,
+          0.62,
+          0.28
+        ],
+        "strength": 1.6,
+        "softness": 0.45,
+        "count": 2,
+        "speed": 1.0,
+        "angle": 0.35
+      },
+      "presets": [
+        {
+          "label": "Warm amber",
+          "params": {
+            "color": [
+              1.0,
+              0.62,
+              0.28
+            ]
+          }
+        },
+        {
+          "label": "Cool cyan leak",
+          "params": {
+            "color": [
+              0.35,
+              0.75,
+              1.0
+            ]
+          }
+        },
+        {
+          "label": "Magenta flash",
+          "params": {
+            "color": [
+              1.0,
+              0.35,
+              0.7
+            ],
+            "speed": 1.6
+          }
+        }
+      ],
+      "render": {
+        "samples": 48,
+        "reason": "soft alpha: low samples add grain and double the file size"
+      }
+    },
+    {
+      "id": "dust_motes",
+      "label": "Dust Motes",
+      "category": "Particles",
+      "module": "dust_motes",
+      "file": "dust_motes.webm",
+      "duration": 1.5,
+      "fps": 30,
+      "resolution": [
+        1280,
+        720
+      ],
+      "blend": "screen",
+      "loop": false,
+      "description": "Small glowing particles drift upward. Deterministic for a given seed.",
+      "params": {
+        "seed": 1,
+        "count": 90,
+        "size": 0.006,
+        "drift": 0.9,
+        "sway": 0.12,
+        "color": [
+          1.0,
+          0.94,
+          0.82
+        ],
+        "strength": 5.0
+      },
+      "presets": [
+        {
+          "label": "Warm dust",
+          "params": {
+            "color": [
+              1.0,
+              0.94,
+              0.82
+            ]
+          }
+        },
+        {
+          "label": "Cold sparks",
+          "params": {
+            "color": [
+              0.8,
+              0.9,
+              1.0
+            ],
+            "count": 140
+          }
+        },
+        {
+          "label": "Sparse",
+          "params": {
+            "count": 35,
+            "size": 0.009
+          }
+        }
+      ],
+      "render": {
+        "samples": 12,
+        "reason": "opaque spheres"
+      }
+    },
+    {
+      "id": "lens_flare",
+      "label": "Lens Flare",
+      "category": "Optics",
+      "module": "lens_flare",
+      "file": "lens_flare.webm",
+      "duration": 1.2,
+      "fps": 30,
+      "resolution": [
+        1280,
+        720
+      ],
+      "blend": "screen",
+      "loop": true,
+      "description": "Hot core, ghost discs and a thin anamorphic streak. Constant, so loop it.",
+      "render": {
+        "samples": 48,
+        "reason": "soft alpha discs"
+      },
+      "params": {
+        "seed": 1,
+        "color": [
+          0.9,
+          0.95,
+          1.0
+        ],
+        "strength": 6.0,
+        "ghosts": 4,
+        "spread": 0.55,
+        "streak": 0.9
+      },
+      "presets": [
+        {
+          "label": "Cool daylight",
+          "params": {
+            "color": [
+              0.9,
+              0.95,
+              1.0
+            ]
+          }
+        },
+        {
+          "label": "Warm sun",
+          "params": {
+            "color": [
+              1.0,
+              0.82,
+              0.5
+            ],
+            "spread": 0.8
+          }
+        },
+        {
+          "label": "Streak only",
+          "params": {
+            "ghosts": 0,
+            "streak": 1.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "film_burn",
+      "label": "Film Burn",
+      "category": "Film",
+      "module": "film_burn",
+      "file": "film_burn.webm",
+      "duration": 1.2,
+      "fps": 30,
+      "resolution": [
+        1280,
+        720
+      ],
+      "blend": "screen",
+      "loop": false,
+      "description": "A white-hot core blooms outward through yellow, orange and red layers.",
+      "render": {
+        "samples": 48,
+        "reason": "soft alpha bloom"
+      },
+      "params": {
+        "seed": 1,
+        "strength": 9.0,
+        "lobes": 2,
+        "expand": 1.6
+      },
+      "presets": [
+        {
+          "label": "Classic burn",
+          "params": {
+            "expand": 1.6
+          }
+        },
+        {
+          "label": "Slow bloom",
+          "params": {
+            "expand": 2.4,
+            "lobes": 4
+          }
+        },
+        {
+          "label": "Small gate flare",
+          "params": {
+            "expand": 1.2,
+            "lobes": 1
+          }
+        }
+      ]
+    }
+  ]
+}

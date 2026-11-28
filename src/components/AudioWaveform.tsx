@@ -1,7 +1,9 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { getWaveform } from "../services/waveforms";
-import { slicePeaks } from "../lib/waveformPeaks";
+import { slicePeaks, warpPeaks } from "../lib/waveformPeaks";
+import type { Clip } from "../types/project";
+import { activeSpeedPoints, sourceTimeAtPoints } from "../lib/speedCurve";
 
 interface AudioWaveformProps {
   path?: string;
@@ -13,6 +15,12 @@ interface AudioWaveformProps {
   duration?: number;
   sourceDuration?: number;
   speed?: number;
+  /**
+   * Clip whose speed ramp/curve defines the time mapping. When the clip has a
+   * variable rate the peaks are resampled instead of sliced, so slow motion
+   * draws fewer peaks across the same pixels.
+   */
+  speedClip?: Clip;
   /** Strip height in pixels. */
   height?: number;
   /** Draw flatter when the track is muted, so the picture tells the truth. */
@@ -35,6 +43,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({
   duration = 0,
   sourceDuration = 0,
   speed = 1,
+  speedClip,
   height = 36,
   muted = false,
 }) => {
@@ -70,17 +79,25 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({
       return;
     }
 
-    // Only the trimmed window of the source belongs to this clip.
-    const visible =
-      duration > 0
-        ? slicePeaks(data, offset, duration, sourceDuration, speed)
-        : data;
-
-    ctx.clearRect(0, 0, width, height);
     const barWidth = 2;
     const gap = 1;
     const center = height / 2;
     const bars = Math.max(1, Math.floor(width / (barWidth + gap)));
+
+    // Only the trimmed window of the source belongs to this clip. A variable
+    // rate is resampled per column; a constant rate is a simple slice.
+    const speedPoints = speedClip ? activeSpeedPoints(speedClip) : undefined;
+    const visible =
+      duration <= 0
+        ? data
+        : speedPoints && speedPoints.length > 1
+          ? warpPeaks(data, bars, sourceDuration, duration, (localTime) =>
+              (speedClip?.offset ?? 0) +
+              sourceTimeAtPoints(speedPoints, localTime, duration),
+            )
+          : slicePeaks(data, offset, duration, sourceDuration, speed);
+
+    ctx.clearRect(0, 0, width, height);
     const step = visible.length / bars;
 
     ctx.fillStyle = muted ? "rgba(120, 160, 190, 0.35)" : color;
@@ -90,7 +107,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({
       const x = i * (barWidth + gap);
       ctx.fillRect(x, center - amplitude / 2, barWidth, amplitude);
     }
-  }, [data, seed, targetWidth, color, height, muted, offset, duration, sourceDuration, speed]);
+  }, [data, seed, targetWidth, color, height, muted, offset, duration, sourceDuration, speed, speedClip]);
 
   return (
     <canvas

@@ -1,11 +1,5 @@
 import { useProjectStore } from "../store/projectStore";
 
-/**
- * Timeline commands shared by the toolbar buttons and the keyboard shortcuts, so
- * both paths do exactly the same thing.
- */
-
-/** Split the clip under the playhead on the first unlocked track that has one. */
 export function splitAtPlayhead(): { split: boolean; clipId?: string } {
   const state = useProjectStore.getState();
   const { playheadPosition, timeline } = state;
@@ -25,10 +19,6 @@ export function splitAtPlayhead(): { split: boolean; clipId?: string } {
   return { split: false };
 }
 
-/**
- * Delete the current selection, or the clip under the playhead when nothing is
- * selected. Returns the ids that were removed.
- */
 export function deleteSelectionOrClipAtPlayhead(): string[] {
   const state = useProjectStore.getState();
   const { selectedClipIds, timeline, playheadPosition, removeClip } = state;
@@ -62,7 +52,6 @@ export function deleteSelectionOrClipAtPlayhead(): string[] {
   return [];
 }
 
-/** Move the playhead by a whole number of frames, clamped at zero. */
 export function stepPlayhead(frames: number, fps: number): number {
   const state = useProjectStore.getState();
   const frameDuration = 1 / Math.max(1, fps);

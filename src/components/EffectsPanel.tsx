@@ -1,9 +1,26 @@
 import type React from "react";
+import { useState } from "react";
+import { Wand2 } from "lucide-react";
 import { useProjectStore } from "../store/projectStore";
-import type { Transform, Effect } from "../types/project";
+import { api } from "../services/api";
+import type { Transform, Effect, SpeedCurve } from "../types/project";
 import { EFFECT_CATALOG } from "../lib/effectsCatalog";
+import {
+  buildColorMatchCandidates,
+  colorSampleTime,
+  describeColorMatch,
+} from "../lib/colorMatch";
+import {
+  SPEED_CURVE_PRESETS,
+  SPEED_MAX,
+  SPEED_MIN,
+  clipSourceTimeAt,
+  rampToCurve,
+  speedCurvePreset,
+} from "../lib/speedCurve";
 import { LibraryPanel, type LibraryItem, type LibraryCategory } from "./LibraryPanel";
 import { KeyframesEditor } from "./KeyframesEditor";
+import { SpeedCurveEditor } from "./SpeedCurveEditor";
 
 interface EffectsPanelProps {
   selectedClipId: string | null;
@@ -60,20 +77,145 @@ function effectFromItem(item: LibraryItem): Effect {
 export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) => {
   const {
     timeline,
+    mediaBin,
     updateClipEffects,
     updateClipOpacity,
     updateClipTransform,
     updateClipVolume,
     updateClipSpeed,
+    setClipSpeedRamp,
+    setClipSpeedCurve,
     setClipKeyframe,
     removeClipKeyframe,
     applyClipAudioPreset,
     playheadPosition,
+    referenceBank,
   } = useProjectStore();
 
   const selectedClip = selectedClipId
     ? timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === selectedClipId)
     : null;
+
+  const [colorMatchBusy, setColorMatchBusy] = useState(false);
+  const [colorMatchNote, setColorMatchNote] = useState<string | null>(null);
+  const [matchRefKey, setMatchRefKey] = useState("");
+  const [matchBusy, setMatchBusy] = useState(false);
+  const [matchNote, setMatchNote] = useState<string | null>(null);
+
+  const matchCandidates = buildColorMatchCandidates(
+    mediaBin,
+    referenceBank ?? [],
+    selectedClip?.assetId,
+  );
+
+  const applyColorMatch = (
+    clipId: string,
+    match: { brightnessEffect: number; contrastEffect: number; saturationEffect: number },
+  ) => {
+    updateClipEffects(clipId, {
+      id: "brightness",
+      type: "color",
+      params: { value: match.brightnessEffect },
+      enabled: true,
+    });
+    updateClipEffects(clipId, {
+      id: "contrast",
+      type: "color",
+      params: { value: match.contrastEffect },
+      enabled: true,
+    });
+    updateClipEffects(clipId, {
+      id: "saturate",
+      type: "color",
+      params: { value: match.saturationEffect },
+      enabled: true,
+    });
+  };
+
+  const handleMatchToReference = async () => {
+    if (!selectedClip) return;
+    const candidate = matchCandidates.find((entry) => entry.key === matchRefKey);
+    if (!candidate) {
+      setMatchNote("Pick a reference first.");
+      return;
+    }
+    const asset = mediaBin.find((entry) => entry.id === selectedClip.assetId);
+    if (!asset?.path) {
+      setMatchNote("This clip's source file is missing.");
+      return;
+    }
+
+    const localTime = Math.max(
+      0,
+      Math.min(selectedClip.duration, playheadPosition - selectedClip.startTime),
+    );
+    const targetSourceTime = selectedClip.offset + clipSourceTimeAt(selectedClip, localTime);
+
+    setMatchBusy(true);
+    setMatchNote(null);
+    try {
+      const match = await api.matchColorToReference(
+        asset.path,
+        Math.max(0, targetSourceTime),
+        candidate.path,
+        colorSampleTime(candidate.duration),
+      );
+      applyColorMatch(selectedClip.id, match);
+      setMatchNote(describeColorMatch(match.difference, match.diagnosis));
+    } catch (e) {
+      setMatchNote(`Match failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setMatchBusy(false);
+    }
+  };
+
+  const handleColorMatch = async () => {
+    if (!selectedClip) return;
+    const asset = mediaBin.find(
+      (candidate) => candidate.id === selectedClip.assetId,
+    );
+    if (!asset?.path) {
+      setColorMatchNote("This clip's source file is missing.");
+      return;
+    }
+    const localTime = Math.max(
+      0,
+      Math.min(selectedClip.duration, playheadPosition - selectedClip.startTime),
+    );
+    const sourceTime = selectedClip.offset + clipSourceTimeAt(selectedClip, localTime);
+
+    setColorMatchBusy(true);
+    setColorMatchNote(null);
+    try {
+      const stats = await api.analyzeMediaColor(
+        asset.path,
+        Math.max(0, sourceTime),
+      );
+      updateClipEffects(selectedClip.id, {
+        id: "brightness",
+        type: "color",
+        params: { value: stats.brightnessEffect },
+        enabled: true,
+      });
+      updateClipEffects(selectedClip.id, {
+        id: "contrast",
+        type: "color",
+        params: { value: stats.contrastEffect },
+        enabled: true,
+      });
+      updateClipEffects(selectedClip.id, {
+        id: "saturate",
+        type: "color",
+        params: { value: stats.saturationEffect },
+        enabled: true,
+      });
+      setColorMatchNote(stats.diagnosis);
+    } catch (error) {
+      setColorMatchNote(error instanceof Error ? error.message : String(error));
+    } finally {
+      setColorMatchBusy(false);
+    }
+  };
 
   const getEffectValue = (effectId: string) => {
     const effect = selectedClip?.effects.find((e) => e.id === effectId && e.enabled !== false);
@@ -90,14 +232,12 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
   };
 
   const handleChange = (effectId: string, value: number) => {
-    if (!selectedClipId) return;
-    updateClipEffects(selectedClipId, { id: effectId, type: "color", params: { value }, enabled: getEffectEnabled(effectId) });
+    updateClipEffects(selectedClipId!, { id: effectId, type: "color", params: { value }, enabled: getEffectEnabled(effectId) });
   };
 
   const toggleEffect = (effectId: string) => {
-    if (!selectedClipId) return;
     const effect = selectedClip?.effects.find((e) => e.id === effectId);
-    updateClipEffects(selectedClipId, {
+    updateClipEffects(selectedClipId!, {
       id: effectId,
       type: "color",
       params: { value: effect?.params.value ?? COLOR_EFFECTS.find((e) => e.id === effectId)?.defaultValue ?? 0 },
@@ -106,15 +246,13 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
   };
 
   const resetEffect = (effectId: string) => {
-    if (!selectedClipId) return;
     const def = COLOR_EFFECTS.find((e) => e.id === effectId);
     if (!def) return;
-    updateClipEffects(selectedClipId, { id: effectId, type: "color", params: { value: def.defaultValue }, enabled: true });
+    updateClipEffects(selectedClipId!, { id: effectId, type: "color", params: { value: def.defaultValue }, enabled: true });
   };
 
   const updateTransformField = (field: keyof Transform, value: number) => {
-    if (!selectedClipId) return;
-    updateClipTransform(selectedClipId, { [field]: value } as Partial<Transform>);
+    updateClipTransform(selectedClipId!, { [field]: value } as Partial<Transform>);
   };
 
   const transform = selectedClip?.transform ?? { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0 };
@@ -124,6 +262,8 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
   const blendMode = (selectedClip?.effects.find((e) => e.id === "blend-mode")?.params.value as string) || "normal";
   const lutPath = (selectedClip?.effects.find((e) => e.id === "lut")?.params.value as string) || "";
   const speed = selectedClip?.speed ?? 1;
+  const speedRamp = selectedClip?.speedRamp;
+  const speedCurve = selectedClip?.speedCurve;
   const chromaKeyEffect = selectedClip?.effects.find((e) => e.id === "chroma-key");
   const chromaKey = {
     enabled: chromaKeyEffect?.enabled ?? false,
@@ -178,6 +318,59 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
           />
         </div>
 
+        {/* AI color match */}
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => void handleColorMatch()}
+            disabled={colorMatchBusy}
+            className="w-full flex items-center justify-center gap-1.5 bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-[#3a3a3a] disabled:opacity-40 text-[#ddd] text-[10px] font-bold py-1.5 rounded transition"
+          >
+            <Wand2 size={11} />
+            {colorMatchBusy ? "Analyzing…" : "Auto color match"}
+          </button>
+          {colorMatchNote ? (
+            <p className="text-[9px] text-[#888]">{colorMatchNote}</p>
+          ) : null}
+
+          {/* Match to a reference clip or Reference Bank look */}
+          <select
+            value={matchRefKey}
+            aria-label="Color match reference"
+            data-testid="color-match-reference"
+            onChange={(event) => {
+              setMatchRefKey(event.target.value);
+              setMatchNote(null);
+            }}
+            className="w-full bg-[#0f0f0f] border border-[#2a2a2a] rounded px-1.5 py-1 text-[9px] text-white focus:outline-none"
+          >
+            <option value="">
+              {matchCandidates.length > 0
+                ? "Match to a reference…"
+                : "Add another clip or reference first"}
+            </option>
+            {matchCandidates.map((candidate) => (
+              <option key={candidate.key} value={candidate.key}>
+                {candidate.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => void handleMatchToReference()}
+            disabled={matchBusy || !matchRefKey}
+            className="w-full flex items-center justify-center gap-1.5 bg-[#1f1f1f] hover:bg-[#2a2a2a] border border-[#3a3a3a] disabled:opacity-40 text-[#ddd] text-[10px] font-bold py-1.5 rounded transition"
+          >
+            <Wand2 size={11} />
+            {matchBusy ? "Matching…" : "Match to reference"}
+          </button>
+          {matchNote ? (
+            <p data-testid="color-match-note" className="text-[9px] text-[#888]">
+              {matchNote}
+            </p>
+          ) : null}
+        </div>
+
         {/* Opacity */}
         <div className="space-y-1">
           <label className="text-[11px] font-medium text-[#aaa]">Opacity</label>
@@ -202,28 +395,187 @@ export const EffectsPanel: React.FC<EffectsPanelProps> = ({ selectedClipId }) =>
           <div className="flex items-center gap-2">
             <input
               type="range"
-              min={0.125}
-              max={8}
+              min={SPEED_MIN}
+              max={SPEED_MAX}
               step={0.125}
               value={speed}
+              disabled={Boolean(speedCurve)}
               onChange={(e) => updateClipSpeed(selectedClipId, parseFloat(e.target.value))}
-              className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
+              className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500 disabled:opacity-40"
             />
             <input
               type="number"
-              min={0.125}
-              max={8}
+              min={SPEED_MIN}
+              max={SPEED_MAX}
               step={0.125}
               value={speed}
+              disabled={Boolean(speedCurve)}
               onChange={(e) => updateClipSpeed(selectedClipId, parseFloat(e.target.value) || 1)}
-              className="w-16 bg-[#1a1a1a] border border-[#333] rounded text-[11px] px-2 py-1 text-[#ccc]"
+              className="w-16 bg-[#1a1a1a] border border-[#333] rounded text-[11px] px-2 py-1 text-[#ccc] disabled:opacity-40"
             />
           </div>
           <div className="flex justify-between text-[10px] text-[#888]">
-            <span>0.125×</span>
+            <span>{SPEED_MIN}×</span>
             <span className="text-[#ccc]">{speed.toFixed(3)}×</span>
-            <span>8×</span>
+            <span>{SPEED_MAX}×</span>
           </div>
+
+          {/* Freeform curve toggle */}
+          <label className="flex items-center gap-1.5 text-[10px] text-[#777] cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={Boolean(speedCurve)}
+              aria-label="Speed curve"
+              onChange={(event) => {
+                if (!selectedClipId) return;
+                if (!event.target.checked) {
+                  setClipSpeedCurve(selectedClipId, null);
+                  return;
+                }
+                const seeded = speedRamp
+                  ? rampToCurve(speedRamp, selectedClip.duration)
+                  : {
+                      points: [
+                        { time: 0, speed, interpolation: "linear" as const },
+                        { time: selectedClip.duration, speed, interpolation: "linear" as const },
+                      ],
+                    };
+                setClipSpeedCurve(selectedClipId, seeded);
+              }}
+              className="accent-[#0d9488]"
+            />
+            Speed curve
+            <span className="text-[9px] text-[#555]">freeform</span>
+          </label>
+
+          {speedCurve ? (
+            <div className="space-y-1.5 pt-1">
+              <SpeedCurveEditor
+                clipId={selectedClipId}
+                points={speedCurve.points}
+                duration={selectedClip.duration}
+                playheadTime={Math.max(0, playheadPosition - selectedClip.startTime)}
+                onChange={(points) => setClipSpeedCurve(selectedClipId, { points })}
+              />
+              <div className="flex items-center gap-1.5">
+                <select
+                  value=""
+                  aria-label="Speed curve preset"
+                  data-testid="speed-curve-presets"
+                  onChange={(event) => {
+                    const preset = speedCurvePreset(
+                      event.target.value,
+                      selectedClip.duration,
+                      speed,
+                    );
+                    if (preset) setClipSpeedCurve(selectedClipId, preset);
+                  }}
+                  className="flex-1 bg-[#0f0f0f] border border-[#2a2a2a] rounded px-1.5 py-0.5 text-[9px] text-white focus:outline-none"
+                >
+                  <option value="">Apply a preset…</option>
+                  {SPEED_CURVE_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id} title={preset.description}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setClipSpeedCurve(selectedClipId, null)}
+                  className="px-1.5 py-0.5 rounded border border-[#3a3a3a] text-[9px] text-[#999] hover:bg-[#222]"
+                >
+                  Remove
+                </button>
+              </div>
+              <p className="text-[9px] text-[#666]">Audio pitch is preserved per segment.</p>
+            </div>
+          ) : (
+            <>
+              <label className="flex items-center gap-1.5 text-[10px] text-[#777] cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={Boolean(speedRamp)}
+                  aria-label="Speed ramp"
+                  onChange={(event) => {
+                    if (!selectedClipId) return;
+                    setClipSpeedRamp(
+                      selectedClipId,
+                      event.target.checked ? { start: speed, end: speed } : null,
+                    );
+                  }}
+                  className="accent-[#1a7a4a]"
+                />
+                Speed ramp
+              </label>
+
+              {speedRamp ? (
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[9px] text-[#777] w-8">Start</span>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={4}
+                      step={0.05}
+                      value={speedRamp.start}
+                      onChange={(event) => {
+                        if (!selectedClipId) return;
+                        setClipSpeedRamp(selectedClipId, {
+                          ...speedRamp,
+                          start: parseFloat(event.target.value),
+                        });
+                      }}
+                      className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
+                    />
+                    <span className="text-[9px] font-mono text-[#888] w-10 text-right">
+                      {speedRamp.start.toFixed(2)}×
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[9px] text-[#777] w-8">End</span>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={4}
+                      step={0.05}
+                      value={speedRamp.end}
+                      onChange={(event) => {
+                        if (!selectedClipId) return;
+                        setClipSpeedRamp(selectedClipId, {
+                          ...speedRamp,
+                          end: parseFloat(event.target.value),
+                        });
+                      }}
+                      className="flex-1 h-1 bg-[#333] rounded-lg appearance-none cursor-pointer accent-blue-500"
+                    />
+                    <span className="text-[9px] font-mono text-[#888] w-10 text-right">
+                      {speedRamp.end.toFixed(2)}×
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[9px] text-[#777] w-8">Curve</span>
+                    <select
+                      value={speedRamp.curve ?? "linear"}
+                      onChange={(event) => {
+                        if (!selectedClipId) return;
+                        setClipSpeedRamp(selectedClipId, {
+                          ...speedRamp,
+                          curve: event.target.value as SpeedCurve,
+                        });
+                      }}
+                      className="flex-1 bg-[#0f0f0f] border border-[#2a2a2a] rounded px-1.5 py-0.5 text-[9px] text-white focus:outline-none"
+                    >
+                      <option value="linear">Linear</option>
+                      <option value="ease">Ease</option>
+                      <option value="ease-in">Ease in</option>
+                      <option value="ease-out">Ease out</option>
+                    </select>
+                  </div>
+                  <p className="text-[9px] text-[#666]">Audio pitch is preserved per segment.</p>
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
         {/* Volume */}
         <div className="space-y-2">

@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { BarChart3 } from "lucide-react";
 import { useProjectStore } from "../store/projectStore";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Clip, MediaAsset, Effect } from "../types/project";
 import { evaluateKeyframes } from "../utils/keyframes";
+import { sourceTimeAt, speedAt } from "../lib/renderSegments";
+import { clipTimelineTimeForSource } from "../lib/speedCurve";
 import { previewPathFor, type PreviewQuality } from "../services/proxies";
+import { ScopesPanel } from "./ScopesPanel";
 
 interface VideoPreviewProps {
   isPlaying: boolean;
@@ -129,9 +133,12 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const sourceMediaRef = useRef<HTMLMediaElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const offscreenCanvases = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const rafRef = useRef<number | null>(null);
   const [activeLayers, setActiveLayers] = useState<ActiveLayer[]>([]);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [showScopes, setShowScopes] = useState(false);
+  const [scopesVideo, setScopesVideo] = useState<HTMLVideoElement | null>(null);
   const sourceAsset = sourceAssetId
     ? mediaBin.find((asset) => asset.id === sourceAssetId)
     : undefined;
@@ -140,6 +147,12 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   useEffect(() => {
     setPlaybackError(null);
   }, [sourceSrc]);
+
+  // Feed the scopes panel the video element of the first visual layer.
+  useEffect(() => {
+    const first = activeLayers.find((layer) => !layer.isText && !layer.isImage);
+    setScopesVideo(first ? videoRefs.current.get(first.clip.id) ?? null : null);
+  }, [activeLayers]);
 
   // Determine active clips per video track at the current playhead,
   // or a single source asset if in source preview mode.
@@ -207,8 +220,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     for (const layer of activeLayers) {
       const video = videoRefs.current.get(layer.clip.id);
       if (!video) continue;
-      const speed = layer.clip.speed ?? 1;
-      const relativeTime = layer.clip.offset + (playheadPosition - layer.clip.startTime) * speed;
+      const localTime = Math.max(
+        0,
+        Math.min(layer.clip.duration, playheadPosition - layer.clip.startTime),
+      );
+      const relativeTime = layer.clip.offset + sourceTimeAt(layer.clip, localTime);
       if (Math.abs(video.currentTime - relativeTime) > 0.05) {
         video.currentTime = Math.max(0, relativeTime);
       }
@@ -236,10 +252,6 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     for (const layer of activeLayers) {
       const video = videoRefs.current.get(layer.clip.id);
       if (!video) continue;
-      const speed = layer.clip.speed ?? 1;
-      if (video.playbackRate !== speed) {
-        video.playbackRate = speed;
-      }
       if (isPlaying) {
         video.play().catch(() => {});
       } else {
@@ -247,6 +259,25 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       }
     }
   }, [isPlaying, activeLayers, sourceAssetId, onSourcePlaybackState]);
+
+  // Keep the playback rate in sync with the speed ramp as the playhead moves.
+  useEffect(() => {
+    for (const layer of activeLayers) {
+      const video = videoRefs.current.get(layer.clip.id);
+      if (!video) continue;
+      const clip = layer.clip;
+      const localTime = Math.max(
+        0,
+        Math.min(clip.duration, playheadPosition - clip.startTime),
+      );
+      // Follow the curve's instantaneous rate (ramp, freeform or constant).
+      const speed = speedAt(clip, localTime);
+      const safeSpeed = Math.max(0.0625, Math.min(16, speed));
+      if (video.playbackRate !== safeSpeed) {
+        video.playbackRate = safeSpeed;
+      }
+    }
+  }, [activeLayers, playheadPosition]);
 
   const needsCanvas = activeLayers.some((layer) => hasChromaKey(layer.clip.effects));
 
@@ -278,10 +309,14 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
         const params = getChromaKeyParams(layer.clip.effects);
         if (params) {
-          const off = document.createElement("canvas");
-          off.width = video.videoWidth || canvas.width;
-          off.height = video.videoHeight || canvas.height;
-          const offCtx = off.getContext("2d");
+          let off = offscreenCanvases.current.get(layer.clip.id);
+          if (!off || off.width !== video.videoWidth || off.height !== video.videoHeight) {
+            off = document.createElement("canvas");
+            off.width = video.videoWidth || canvas.width;
+            off.height = video.videoHeight || canvas.height;
+            offscreenCanvases.current.set(layer.clip.id, off);
+          }
+          const offCtx = off.getContext("2d", { willReadFrequently: true });
           if (!offCtx) continue;
           offCtx.drawImage(video, 0, 0, off.width, off.height);
           const imageData = offCtx.getImageData(0, 0, off.width, off.height);
@@ -309,8 +344,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       onTimeUpdate(video.currentTime);
       return;
     }
-    const speed = layer.clip.speed ?? 1;
-    const absoluteTime = layer.clip.startTime + (video.currentTime - layer.clip.offset) / speed;
+    // Inverse of the curve: the playback element advances in source time, so a
+    // constant `speed` divisor is wrong for a ramped or freeform clip.
+    const absoluteTime =
+      layer.clip.startTime +
+      clipTimelineTimeForSource(layer.clip, video.currentTime - layer.clip.offset);
     onTimeUpdate(absoluteTime);
   };
 
@@ -324,6 +362,19 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden"
       style={{ willChange: "contents" }}
     >
+      <button
+        type="button"
+        onClick={() => setShowScopes((value) => !value)}
+        className={`absolute right-3 top-3 z-40 flex items-center gap-1 rounded border px-2 py-1 text-[10px] transition ${
+          showScopes
+            ? "bg-[#1a3a2a] border-[#2a4a2a] text-green-400"
+            : "bg-[#161616]/80 border-[#2a2a2a] text-[#777] hover:text-[#aaa]"
+        }`}
+      >
+        <BarChart3 size={11} />
+        Scopes
+      </button>
+
       {sourceAsset?.type === "image" && sourceSrc ? (
         <img
           data-testid="source-preview-image"
@@ -500,6 +551,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
           <span>No media at current playhead</span>
         </div>
       )}
+      {showScopes && <ScopesPanel video={scopesVideo} />}
     </div>
   );
 };

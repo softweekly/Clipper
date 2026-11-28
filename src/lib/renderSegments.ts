@@ -1,23 +1,21 @@
 import type { Clip, Effect, MediaAsset, Track, Transition } from "../types/project";
 import type { AudioMixClip, RenderLayer, RenderSegment } from "../services/api";
+import {
+  SPEED_MAX,
+  SPEED_MIN,
+  activeSpeedPoints,
+  clipSourceTimeAt,
+  hasSpeedCurve,
+  speedAtPoints,
+} from "./speedCurve";
 
-/**
- * Effect shape used by the filter helpers. `type` is optional so both full
- * `Effect` objects and minimal test literals are accepted.
- */
+/** Effect shape used by the filter helpers. */
 export type EffectLike = Pick<Effect, "id" | "params"> & {
   enabled?: boolean;
   type?: Effect["type"];
 };
 
-/**
- * Collect the audio-only clips (music beds, voiceovers) that must be mixed on
- * top of the rendered video.
- *
- * Audio tracks are not part of the video segmentation, so they travel to the
- * renderer separately. Muted tracks are dropped, and if anything is soloed only
- * soloed tracks survive — matching what the mixer plays.
- */
+/** Collect audio-only clips to be mixed over the rendered video. */
 export const buildAudioMixClips = (
   tracks: Track[],
   assets: MediaAsset[],
@@ -69,27 +67,112 @@ export const buildRenderSegments = (
   return buildMultiTrackSegments(videoTracks, assets, allTransitions);
 };
 
+/** Source time consumed by a clip up to timeline time `t`. */
+export const sourceTimeAt = clipSourceTimeAt;
+
+/** Average playback speed over `[t0, t1]`. */
+export function speedOver(clip: Clip, t0: number, t1: number): number {
+  if (t1 <= t0) return clip.speed ?? 1;
+  return (sourceTimeAt(clip, t1) - sourceTimeAt(clip, t0)) / (t1 - t0);
+}
+
+/** Playback rate at a single clip-relative time. */
+export function speedAt(clip: Clip, t: number): number {
+  const points = activeSpeedPoints(clip);
+  if (!points) return Math.max(0.0625, Math.min(16, clip.speed ?? 1));
+  return Math.max(
+    0.0625,
+    Math.min(16, speedAtPoints(points, t, clip.duration, clip.speed ?? 1)),
+  );
+}
+
+/** Equal subdivisions used for the legacy two-ended ramp. */
+const SPEED_RAMP_STEPS = 8;
+
+/** Longest slice of a freeform curve before it is re-flattened to one rate. */
+const SPEED_CURVE_MAX_STEP = 0.2;
+
+/** Hard cap so an over-eager curve cannot explode the render segment count. */
+const SPEED_CURVE_MAX_STEPS = 64;
+
+/** Cut points at which the playback rate is re-sampled. */
+export function speedCurveBoundaries(clip: Clip): number[] {
+  const points = clip.speedCurve?.points;
+  const duration = clip.duration;
+  if (!points || points.length === 0 || duration <= 0) {
+    return [0, Math.max(0, duration)];
+  }
+
+  const times = new Set<number>([0, duration]);
+  for (const point of points) {
+    if (point.time > 0 && point.time < duration) times.add(point.time);
+  }
+
+  const sorted = Array.from(times).sort((a, b) => a - b);
+  const boundaries: number[] = [sorted[0]];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const start = sorted[i];
+    const end = sorted[i + 1];
+    const span = end - start;
+    const steps = Math.max(1, Math.min(SPEED_CURVE_MAX_STEPS, Math.ceil(span / SPEED_CURVE_MAX_STEP)));
+    for (let step = 1; step <= steps; step++) {
+      boundaries.push(start + (span * step) / steps);
+    }
+  }
+  return boundaries;
+}
+
+/** `atempo` cannot go below `SPEED_MIN`, so emitted rates are clamped. */
+const clampExportSpeed = (speed: number): number =>
+  Math.max(SPEED_MIN, Math.min(SPEED_MAX, speed));
+
+/** Clip-relative slice boundaries for rendering. */
+function renderBoundaries(clip: Clip): number[] {
+  if (hasSpeedCurve(clip)) return speedCurveBoundaries(clip);
+  if (clip.speedRamp && clip.duration > 0) {
+    return Array.from(
+      { length: SPEED_RAMP_STEPS + 1 },
+      (_, index) => (clip.duration * index) / SPEED_RAMP_STEPS,
+    );
+  }
+  return [0, Math.max(0, clip.duration)];
+}
+
 const buildSingleTrackSegments = (track: Track, assets: MediaAsset[]): RenderSegment[] => {
   const sortedClips = [...track.clips].sort((a, b) => a.startTime - b.startTime);
-  return sortedClips
-    .map((clip) => {
-      const asset = assets.find((a) => a.id === clip.assetId);
-      if (!asset?.path) return null;
-      const layerDuration = clip.duration * (clip.speed ?? 1);
-      const kfs = buildClipKeyframes(clip, 0, clip.duration);
-      return {
-        duration: clip.duration,
+  const segments: RenderSegment[] = [];
+  for (const clip of sortedClips) {
+    const asset = assets.find((a) => a.id === clip.assetId);
+    if (!asset?.path) continue;
+
+    const boundaries = renderBoundaries(clip);
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const t0 = boundaries[i];
+      const t1 = boundaries[i + 1];
+      const stepDuration = t1 - t0;
+      if (stepDuration <= 0.0005) continue;
+      const speed = clampExportSpeed(speedOver(clip, t0, t1));
+      const sourceOffset = clip.offset + sourceTimeAt(clip, t0);
+      const sourceDuration = sourceTimeAt(clip, t1) - sourceTimeAt(clip, t0);
+      const kfs = buildClipKeyframes(clip, t0, stepDuration);
+      segments.push({
+        duration: stepDuration,
         layers: [
           {
             path: asset.path,
-            offset: clip.offset,
-            duration: layerDuration,
+            offset: sourceOffset,
+            duration: sourceDuration,
             opacity: clip.opacity,
             opacityKeyframes: kfs.opacityKeyframes,
             volume: clip.volume,
-            volumeKeyframes: clip.keyframes?.volume,
+            volumeKeyframes: adjustVolumeKeyframes(
+              clip.keyframes?.volume,
+              0,
+              t0,
+              stepDuration,
+            ),
             audioFilter: getAudioFilter(clip.effects),
-            speed: clip.speed,
+            speed,
             transform: clip.transform,
             transformXKeyframes: kfs.transformXKeyframes,
             transformYKeyframes: kfs.transformYKeyframes,
@@ -101,11 +184,13 @@ const buildSingleTrackSegments = (track: Track, assets: MediaAsset[]): RenderSeg
             filter: effectsToFfmpegFilter(clip.effects),
           },
         ],
-      };
-    })
-    .filter((seg): seg is NonNullable<typeof seg> => seg !== null);
+      });
+    }
+  }
+  return segments;
 };
 
+/** Generates audio filters for a clip. */
 const getAudioFilter = (
   effects: { id: string; params: Record<string, unknown>; enabled?: boolean }[],
 ): string | undefined => {
@@ -125,26 +210,27 @@ const getAudioFilter = (
 
 const adjustVolumeKeyframes = (
   keyframes:
-    | { time: number; value: number; interpolation: "linear" | "hold" }[]
+    | { time: number; value: number; interpolation: "linear" | "hold" | "ease" | "ease-in" | "ease-out" | "bezier" }[]
     | undefined,
   clipOffset: number,
   layerOffset: number,
   duration: number,
 ):
-  | { time: number; value: number; interpolation: "linear" | "hold" }[]
+  | { time: number; value: number; interpolation: "linear" | "hold" | "ease" | "ease-in" | "ease-out" | "bezier" }[]
   | undefined => {
   return adjustKeyframes(keyframes, clipOffset, layerOffset, duration);
 };
 
+/** Adjusts keyframes for a render layer. */
 export const adjustKeyframes = (
   keyframes:
-    | { time: number; value: number; interpolation: "linear" | "hold" }[]
+    | { time: number; value: number; interpolation: "linear" | "hold" | "ease" | "ease-in" | "ease-out" | "bezier" }[]
     | undefined,
   clipOffset: number,
   layerOffset: number,
   duration: number,
 ):
-  | { time: number; value: number; interpolation: "linear" | "hold" }[]
+  | { time: number; value: number; interpolation: "linear" | "hold" | "ease" | "ease-in" | "ease-out" | "bezier" }[]
   | undefined => {
   if (!keyframes || keyframes.length === 0) return undefined;
   const offset = layerOffset - clipOffset;
@@ -154,6 +240,7 @@ export const adjustKeyframes = (
     .map((kf) => ({ ...kf, time: Math.max(0, kf.time) }));
 };
 
+/** Builds keyframes for a render layer. */
 export const buildClipKeyframes = (
   clip: Clip,
   layerOffsetInClipTime: number,
@@ -174,10 +261,11 @@ export const buildClipKeyframes = (
           k.replace("effects.", ""),
           adjustKeyframes(v, 0, layerOffsetInClipTime, layerDuration),
         ]),
-    ) as Record<string, { time: number; value: number; interpolation: "linear" | "hold" }[]>,
+    ) as Record<string, { time: number; value: number; interpolation: "linear" | "hold" | "ease" | "ease-in" | "ease-out" | "bezier" }[]>,
   };
 };
 
+/** Multi-track interval compositing. */
 const buildMultiTrackSegments = (
   videoTracks: Track[],
   assets: MediaAsset[],
@@ -193,6 +281,15 @@ const buildMultiTrackSegments = (
   for (const clip of allClips) {
     boundaries.add(clip.startTime);
     boundaries.add(clip.startTime + clip.duration);
+    // Speed ramps and freeform curves need extra cut points so each interval
+    // can carry its own average speed instead of one constant rate per clip.
+    if (activeSpeedPoints(clip)) {
+      for (const localTime of renderBoundaries(clip)) {
+        if (localTime > 0 && localTime < clip.duration) {
+          boundaries.add(clip.startTime + localTime);
+        }
+      }
+    }
   }
   for (const t of allTransitions) {
     const fromClip = allClips.find((c) => c.id === t.fromClipId);
@@ -243,11 +340,15 @@ const buildMultiTrackSegments = (
             const nextAsset = nextOnTrack && assets.find((a) => a.id === nextOnTrack.assetId);
             if (nextAsset?.path) {
               const layerOffsetInClipTime = clipAtStart.duration - half;
-              const layerDuration = intervalDuration * (clipAtStart.speed ?? 1);
+              const layerDuration = speedOver(
+                clipAtStart,
+                layerOffsetInClipTime,
+                layerOffsetInClipTime + intervalDuration,
+              ) * intervalDuration;
               const kfs = buildClipKeyframes(clipAtStart, layerOffsetInClipTime, intervalDuration);
               layers.push({
                 path: asset.path,
-                offset: clipAtStart.offset + layerOffsetInClipTime * (clipAtStart.speed ?? 1),
+                offset: clipAtStart.offset + sourceTimeAt(clipAtStart, layerOffsetInClipTime),
                 duration: layerDuration,
                 opacity: clipAtStart.opacity,
                 opacityKeyframes: kfs.opacityKeyframes,
@@ -259,7 +360,13 @@ const buildMultiTrackSegments = (
                   intervalDuration,
                 ),
                 audioFilter: getAudioFilter(clipAtStart.effects),
-                speed: clipAtStart.speed,
+                speed: clampExportSpeed(
+                  speedOver(
+                    clipAtStart,
+                    layerOffsetInClipTime,
+                    layerOffsetInClipTime + intervalDuration,
+                  ),
+                ),
                 transform: clipAtStart.transform,
                 transformXKeyframes: kfs.transformXKeyframes,
                 transformYKeyframes: kfs.transformYKeyframes,
@@ -282,11 +389,17 @@ const buildMultiTrackSegments = (
         }
 
         const layerOffsetInClipTime = start - clipAtStart.startTime;
-        const layerDuration = intervalDuration * (clipAtStart.speed ?? 1);
+        const endInClipTime = end - clipAtStart.startTime;
+        const speed = clampExportSpeed(speedOver(clipAtStart, layerOffsetInClipTime, endInClipTime));
+        const sourceOffset =
+          clipAtStart.offset + sourceTimeAt(clipAtStart, layerOffsetInClipTime);
+        const layerDuration =
+          sourceTimeAt(clipAtStart, endInClipTime) -
+          sourceTimeAt(clipAtStart, layerOffsetInClipTime);
         const kfs = buildClipKeyframes(clipAtStart, layerOffsetInClipTime, intervalDuration);
         layers.push({
           path: asset.path,
-          offset: clipAtStart.offset + layerOffsetInClipTime * (clipAtStart.speed ?? 1),
+          offset: sourceOffset,
           duration: layerDuration,
           opacity: clipAtStart.opacity,
           opacityKeyframes: kfs.opacityKeyframes,
@@ -298,7 +411,7 @@ const buildMultiTrackSegments = (
             intervalDuration,
           ),
           audioFilter: getAudioFilter(clipAtStart.effects),
-          speed: clipAtStart.speed,
+          speed,
           transform: clipAtStart.transform,
           transformXKeyframes: kfs.transformXKeyframes,
           transformYKeyframes: kfs.transformYKeyframes,
@@ -320,6 +433,7 @@ const buildMultiTrackSegments = (
   return mergeIdenticalSegments(segments);
 };
 
+/** Merge consecutive segments with identical layers. */
 export const mergeIdenticalSegments = (segments: RenderSegment[]): RenderSegment[] => {
   if (segments.length === 0) return [];
   const merged: RenderSegment[] = [segments[0]];
@@ -335,6 +449,7 @@ export const mergeIdenticalSegments = (segments: RenderSegment[]): RenderSegment
   return merged;
 };
 
+/** Check if two layer sets are identical. */
 export const layerSetsEqual = (a?: RenderLayer[], b?: RenderLayer[]): boolean => {
   if (!a || !b || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -357,11 +472,21 @@ export const layerSetsEqual = (a?: RenderLayer[], b?: RenderLayer[]): boolean =>
   return true;
 };
 
+/** Get the blend mode from clip effects. */
 export const getBlendMode = (effects: EffectLike[]): string => {
   const blend = effects.find((e) => e.id === "blend-mode" && e.enabled !== false);
   return (blend?.params.value as string) || "normal";
 };
 
+/** Escape filesystem paths for FFmpeg filter options. */
+export function escapeFilterPath(path: string): string {
+  return path
+    .replace(/\\/g, "/")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'");
+}
+
+/** Convert clip effects to an FFmpeg filter string. */
 export const effectsToFfmpegFilter = (effects: EffectLike[]): string | undefined => {
   const parts: string[] = [];
   for (const effect of effects) {
@@ -393,8 +518,22 @@ export const effectsToFfmpegFilter = (effects: EffectLike[]): string | undefined
         if ((value as number) > 0) parts.push(`negate`);
         break;
       case "lut": {
-        const path = (value as string).replace(/'/g, "'\\''");
-        if (path) parts.push(`lut3d=file='${path}'`);
+        const path = escapeFilterPath(String(value ?? ""));
+        if (!path) break;
+        const strength = Math.max(
+          0,
+          Math.min(1, Number(effect.params.strength ?? 1)),
+        );
+        if (strength >= 0.999) {
+          parts.push(`lut3d=file='${path}'`);
+        } else {
+          // Split the frame so the graded and original images can be mixed at
+          // the requested strength (FFmpeg's lut3d has no opacity option).
+          const label = `lut${parts.length}`;
+          parts.push(
+            `split=2[${label}a][${label}b];[${label}b]lut3d=file='${path}'[${label}c];[${label}a][${label}c]blend=all_mode=normal:all_opacity=${strength.toFixed(3)}`,
+          );
+        }
         break;
       }
       case "chroma-key": {
