@@ -80,12 +80,13 @@ research_dembrandt.py
 🎬 Video Editor Feature Audit.md
 
 # Session handoff / progress logs and local launch helper (kept on disk, not shipped)
-PROGRESS.md
-SUMMARY.md
-PROJECT_PLAN.md
-TESTING.md
-PROMO_PROMPT.md
-start_app.bat
+# UN-IGNORED: We want these in the repo for project continuity.
+# PROGRESS.md
+# SUMMARY.md
+# PROJECT_PLAN.md
+# TESTING.md
+# PROMO_PROMPT.md
+# start_app.bat
 docs/upgrade-plan-round-2.md
 
 # Local agent tooling and runtime state
